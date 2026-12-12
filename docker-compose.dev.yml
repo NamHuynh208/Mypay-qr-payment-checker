@@ -1,0 +1,16 @@
+version: '3'
+volumes:
+  redis-data:
+    driver: local
+services:
+  redis:
+    image: redis:6.2-alpine
+    volumes:
+      - redis-data:/data
+    ports:
+      - 6380:6379
+  # Serves /resolver (VCB captcha) on 1234 and /relay + /captcha for VCB_SIDECAR_URL.
+  vcb-sidecar:
+    build: ./vcb-sidecar
+    ports:
+      - 127.0.0.1:1234:8000

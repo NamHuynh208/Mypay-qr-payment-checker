@@ -1,0 +1,43 @@
+version: '3'
+volumes:
+  redis-data:
+    driver: local
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      # whole dir: config is saved via rename(), which fails (EBUSY) on a single-file bind mount
+      - ./config:/app/config
+      - ./.browser-data:/app/.browser-data
+    stdin_open: true
+    tty: true
+    ports:
+      - ${PORT}:${PORT}
+    depends_on:
+      - redis
+      - vcb-sidecar
+    environment:
+      - PORT=${PORT}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # MB/ACB need another captcha resolver: set CAPTCHA_API_BASE_URL_DOCKER to it
+      - CAPTCHA_API_BASE_URL=${CAPTCHA_API_BASE_URL_DOCKER:-http://vcb-sidecar:8000}
+      - VCB_SIDECAR_URL=http://vcb-sidecar:8000
+      - ACB_MANUAL_LOGIN=${ACB_MANUAL_LOGIN:-false}
+      - ACB_SAFEKEY_CONSOLE=${ACB_SAFEKEY_CONSOLE:-false}
+      - GATEWAY_AUTO_CRON=${GATEWAY_AUTO_CRON:-false}
+      - GATEWAY_PRELOGIN=${GATEWAY_PRELOGIN:-true}
+      - TECHCOMBANK_HEADLESS=${TECHCOMBANK_HEADLESS:-false}
+      - TECHCOMBANK_LOGIN_TIMEOUT_MS=${TECHCOMBANK_LOGIN_TIMEOUT_MS:-300000}
+      - PAYMENT_CHECK_TIMEOUT_SEC=${PAYMENT_CHECK_TIMEOUT_SEC:-30}
+      - PAYMENT_CHECK_INTERVAL_SEC=${PAYMENT_CHECK_INTERVAL_SEC:-15}
+      - PAYMENT_CHECK_MAX_ATTEMPTS=${PAYMENT_CHECK_MAX_ATTEMPTS:-2}
+  redis:
+    image: redis:6.2-alpine
+    volumes:
+      - redis-data:/data
+  vcb-sidecar:
+    build: ./vcb-sidecar
+    restart: unless-stopped
