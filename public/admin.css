@@ -370,6 +370,10 @@ pre {
   height: 46px;
 }
 
+.stat > .mini-bars {
+  flex: 0 0 auto;
+}
+
 .mini-bars span {
   width: 7px;
   border-radius: 4px;
@@ -851,6 +855,15 @@ pre {
   gap: 8px;
 }
 
+.captcha {
+  display: block;
+  height: 64px;
+  margin: 14px 0;
+  padding: 8px;
+  border-radius: 10px;
+  background: #fff;
+}
+
 .item-error {
   width: 100%;
   font-size: 0.8rem;
@@ -1201,7 +1214,7 @@ pre code {
   }
 
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .rail {

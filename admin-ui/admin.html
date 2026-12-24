@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/admin.css?v=3" />
+    <link rel="stylesheet" href="/admin.css?v=4" />
   </head>
   <body>
     <div class="app">
@@ -429,6 +429,11 @@
                   <option value="ACBBANK">ACB</option>
                   <option value="TPBANK">TPBank</option>
                   <option value="TECHCOMBANK">Techcombank</option>
+                  <option value="VPBANK">VPBank</option>
+                  <option value="VIETINBANK">VietinBank</option>
+                  <option value="BIDV">BIDV</option>
+                  <option value="OCB">OCB</option>
+                  <option value="TIMO">Timo</option>
                 </select>
               </div>
             </div>
@@ -604,10 +609,15 @@
                 <option value="ACBBANK">ACB</option>
                 <option value="TPBANK">TPBank</option>
                 <option value="TECHCOMBANK">Techcombank</option>
+                <option value="VPBANK">VPBank</option>
+                <option value="VIETINBANK">VietinBank</option>
+                <option value="BIDV">BIDV</option>
+                <option value="OCB">OCB</option>
+                <option value="TIMO">Timo</option>
               </select>
             </label>
             <label
-              >Tên đăng nhập
+              ><span id="bank-login-id-label">Tên đăng nhập</span>
               <input
                 name="loginId"
                 id="bank-login-id"
@@ -616,7 +626,7 @@
               />
             </label>
             <label
-              >Mật khẩu ngân hàng
+              ><span id="bank-password-label">Mật khẩu ngân hàng</span>
               <input
                 name="password"
                 id="bank-password"
@@ -646,6 +656,7 @@
               <input name="userAgent" id="bank-user-agent" autocomplete="off" />
             </label>
           </div>
+          <p class="muted small hidden" id="bank-hint"></p>
           <label class="check">
             <input name="enabled" type="checkbox" checked />
             <span id="bank-enabled-label"
@@ -662,6 +673,48 @@
             </button>
           </div>
         </form>
+      </section>
+    </div>
+
+    <!-- Bank login modal -->
+    <div class="modal-backdrop hidden" id="login-modal">
+      <section
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-modal-title"
+      >
+        <div class="modal-head">
+          <h2 id="login-modal-title">Kết nối ngân hàng</h2>
+          <button
+            class="round-button small"
+            data-close-modal
+            type="button"
+            aria-label="Đóng"
+          >
+            ×
+          </button>
+        </div>
+        <p id="login-message" role="status"></p>
+        <form class="hidden" id="login-form">
+          <img class="captcha hidden" id="login-image" alt="Ảnh captcha" />
+          <div class="form-grid">
+            <label class="wide"
+              >Mã xác nhận
+              <input
+                name="value"
+                id="login-value"
+                autocomplete="one-time-code"
+                pattern="[a-zA-Z0-9]{1,20}"
+                required
+              />
+            </label>
+          </div>
+          <div class="modal-actions">
+            <button class="btn primary" type="submit">Gửi mã</button>
+          </div>
+        </form>
+        <p class="form-error hidden" id="login-error" role="alert"></p>
       </section>
     </div>
 
@@ -748,6 +801,6 @@
     </div>
 
     <div class="toast hidden" id="toast" role="status"></div>
-    <script src="/admin.js?v=3" defer></script>
+    <script src="/admin.js?v=4" defer></script>
   </body>
 </html>

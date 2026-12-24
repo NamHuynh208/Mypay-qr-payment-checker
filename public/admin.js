@@ -2,6 +2,8 @@ const apiBase = '/api/admin';
 const $ = (selector) => document.querySelector(selector);
 const bankModal = $('#bank-modal');
 const bankForm = $('#bank-form');
+const loginModal = $('#login-modal');
+const loginForm = $('#login-form');
 const webhookModal = $('#webhook-modal');
 const webhookForm = $('#webhook-form');
 const defaultVcbUserAgent =
@@ -12,6 +14,21 @@ const bankNames = {
   ACBBANK: ['ACB', 'ACB'],
   TPBANK: ['TPBank', 'TP'],
   TECHCOMBANK: ['Techcombank', 'TCB'],
+  VPBANK: ['VPBank', 'VPB'],
+  VIETINBANK: ['VietinBank', 'CTG'],
+  BIDV: ['BIDV', 'BIDV'],
+  OCB: ['OCB', 'OCB'],
+  TIMO: ['Timo', 'Timo'],
+};
+// These banks need their owner at login: captcha, OTP or approval in the app.
+const interactiveBanks = ['VIETINBANK', 'BIDV', 'OCB', 'TIMO'];
+const bankHints = {
+  VPBANK:
+    'Trong app VPBank NEO, bật chia sẻ biến động số dư rồi lấy mã chia sẻ và PIN. Không cần mật khẩu ngân hàng.',
+  BIDV: 'Tên đăng nhập là số điện thoại. Sau khi lưu, bấm “Kết nối”. Mở app BIDV trên điện thoại sẽ làm phiên này bị thoát.',
+  VIETINBANK: 'Sau khi lưu, bấm “Kết nối” để nhập captcha.',
+  OCB: 'Sau khi lưu, bấm “Kết nối” để nhập OTP hoặc duyệt trên app OCB OMNI.',
+  TIMO: 'Tên đăng nhập là số điện thoại. Sau khi lưu, bấm “Kết nối” để nhập OTP.',
 };
 const subtitles = {
   overview: 'Theo dõi dòng tiền và hoạt động các tài khoản của bạn',
@@ -237,6 +254,13 @@ function renderBanks() {
             <div class="item-foot">
               ${statusBadge(bank.status)}
               <div class="actions">
+                ${
+                  bank.enabled && interactiveBanks.includes(bank.type)
+                    ? `<button class="btn primary small" data-bank-login="${escapeHtml(
+                        bank.name,
+                      )}" type="button">Kết nối</button>`
+                    : ''
+                }
                 <button class="btn ghost small" data-bank-edit="${escapeHtml(
                   bank.name,
                 )}" type="button">Sửa</button>
@@ -319,9 +343,23 @@ function updateBankFields(setDefaultBankId = true) {
     TPBANK: '970423',
     VCBBANK: '970436',
     TECHCOMBANK: '970407',
+    VPBANK: '970432',
+    VIETINBANK: '970415',
+    BIDV: '970418',
+    OCB: '970448',
+    TIMO: '963388',
   };
   if (setDefaultBankId) $('#bank-id').value = defaults[type];
   const requiresDevice = type === 'TPBANK' || type === 'VCBBANK';
+  const isShare = type === 'VPBANK';
+  $('#bank-login-id-label').textContent = isShare
+    ? 'Mã chia sẻ (KeyShare)'
+    : 'Tên đăng nhập';
+  $('#bank-password-label').textContent = isShare
+    ? 'PIN chia sẻ'
+    : 'Mật khẩu ngân hàng';
+  $('#bank-hint').textContent = bankHints[type] || '';
+  $('#bank-hint').classList.toggle('hidden', !bankHints[type]);
   const requiresUserAgent = type === 'VCBBANK';
   const requiresCredentials = type !== 'TECHCOMBANK';
   $('#bank-login-id').required = requiresCredentials && !editingBankName;
@@ -366,8 +404,82 @@ bankForm.addEventListener('submit', async (event) => {
     showToast(
       wasEditing
         ? 'Đã cập nhật, đang đăng nhập lại.'
+        : interactiveBanks.includes(payload.type)
+        ? 'Đã thêm ngân hàng. Bấm “Kết nối” để đăng nhập.'
         : 'Đã thêm ngân hàng, đang đăng nhập nền.',
     );
+  }
+});
+
+// ---------- Bank login ----------
+let loginBankName = null;
+let loginChallengeId = null;
+
+async function openLoginModal(name) {
+  loginBankName = name;
+  $('#login-modal-title').textContent = `Kết nối ${name}`;
+  showLoginState({ connecting: true });
+  loginModal.classList.remove('hidden');
+  await pollLogin(name, 'POST');
+}
+
+async function pollLogin(name, method = 'GET') {
+  try {
+    const state = await api(`/banks/${encodeURIComponent(name)}/login`, {
+      method,
+    });
+    // The modal may have been closed or reopened for another bank meanwhile.
+    if (loginBankName !== name) return;
+    if (state.connected) {
+      closeModals();
+      showToast('Đã kết nối ngân hàng');
+      await refreshAll();
+      return;
+    }
+    showLoginState(state);
+    if (state.connecting)
+      setTimeout(() => {
+        if (loginBankName === name) pollLogin(name);
+      }, 1500);
+    else await refreshAll();
+  } catch (error) {
+    if (loginBankName === name) showLoginState({ error: error.message });
+  }
+}
+
+function showLoginState({ connecting, challenge, error }) {
+  const needsCode = Boolean(challenge) && challenge.kind !== 'approve';
+  $('#login-message').textContent =
+    challenge?.message || (connecting ? 'Đang liên hệ ngân hàng…' : '');
+  loginForm.classList.toggle('hidden', !needsCode);
+  $('#login-error').textContent = error || '';
+  $('#login-error').classList.toggle('hidden', !error);
+  // Polling must not wipe a code that is being typed.
+  if (loginChallengeId === (challenge?.id || null)) return;
+  loginChallengeId = challenge?.id || null;
+  loginForm.reset();
+  const image = $('#login-image');
+  image.classList.toggle('hidden', !challenge?.image);
+  if (challenge?.image) image.src = challenge.image;
+  if (needsCode) $('#login-value').focus();
+}
+
+loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = loginForm.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  try {
+    await api(`/banks/${encodeURIComponent(loginBankName)}/login/answer`, {
+      method: 'POST',
+      body: JSON.stringify({
+        id: loginChallengeId,
+        value: $('#login-value').value.trim(),
+      }),
+    });
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    submit.disabled = false;
   }
 });
 
@@ -569,6 +681,8 @@ async function submitForm(form, errorSelector, request) {
 function closeModals() {
   bankModal.classList.add('hidden');
   webhookModal.classList.add('hidden');
+  loginModal.classList.add('hidden');
+  loginBankName = null;
   editingBankName = null;
   editingWebhookName = null;
 }
@@ -624,6 +738,7 @@ document.addEventListener('click', (event) => {
   else if (dataset.openPage) setPage(dataset.openPage);
   else if (dataset.action === 'add-bank') openBankModal();
   else if (dataset.bankEdit) openBankModal(dataset.bankEdit);
+  else if (dataset.bankLogin) openLoginModal(dataset.bankLogin);
   else if (dataset.webhookEdit) openWebhookModal(dataset.webhookEdit);
   else if (dataset.webhookTest) testWebhook(target);
   else if (dataset.webhookDelete) deleteWebhook(dataset.webhookDelete);
@@ -634,7 +749,7 @@ document.addEventListener('change', (event) => {
   if (event.target.dataset.bankToggle) toggleBank(event.target);
 });
 
-[bankModal, webhookModal].forEach((modal) =>
+[bankModal, webhookModal, loginModal].forEach((modal) =>
   modal.addEventListener('click', (event) => {
     if (event.target === modal) closeModals();
   }),

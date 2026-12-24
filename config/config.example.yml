@@ -1,0 +1,115 @@
+bots:
+  test_telegram_bot:
+    type: 'TELEGRAM'
+    token: '--'
+    chat_chanel_id: '222'
+    conditions:
+      content_regex: '.*?'
+      account_regex: '.*?'
+    # only support in telegram
+    # admin_ids can use /stopCron command
+    admin_ids:
+      - '123456789'
+  test_discord_bot:
+    type: 'DISCORD'
+    token: '--'
+    chat_chanel_id: '111'
+    conditions:
+      content_regex: '.*?'
+      account_regex: '.*?'
+webhooks:
+  test_webhook:
+    url: 'http://localhost:4000/api/payment/callback'
+    token: 'local-secret'
+    conditions:
+      content_regex: '.*?'
+      account_regex: '^456$'
+proxies:
+  proxy_1:
+    schema: 'http'
+    ip: '127.0.0.1'
+    port: '60000'
+    username: ''
+    password: ''
+    change_url: ''
+    change_interval_in_sec: 1800
+  proxy_2:
+    schema: 'https'
+    ip: '0.0.0.0'
+    port: '11222'
+    username: 'proxyusername'
+    password: 'proxypass'
+    change_url: ''
+    change_interval_in_sec: 1800
+
+gateways:
+  tp_bank_1:
+    type: 'TPBANK'
+    enabled: true
+    password: 'MAT_KHAU_DANG_NHAP'
+    account: 'SO_TAI_KHOAN'
+    login_id: 'TEN_DANG_NHAP'
+    device_id: 'abcxyz'
+    repeat_interval_in_sec: 30
+    proxy: 'proxy_1'
+    get_transaction_day_limit: 7
+    get_transaction_count_limit: 10
+  mb_bank_1:
+    type: 'MBBANK'
+    enabled: true
+    password: 'MAT_KHAU_DANG_NHAP'
+    account: 'SO_TAI_KHOAN'
+    account_name: 'TEN CHU TAI KHOAN KHONG DAU'
+    bank_id: '970422'
+    login_id: 'TEN_DANG_NHAP'
+    repeat_interval_in_sec: 10
+    proxy: 'proxy_1'
+  abc_bank_1:
+    type: 'ACBBANK'
+    enabled: true
+    password: 'MAT_KHAU_DANG_NHAP'
+    account: 'SO_TAI_KHOAN'
+    account_name: 'TEN CHU TAI KHOAN KHONG DAU'
+    bank_id: '970416'
+    login_id: 'TEN_DANG_NHAP'
+    repeat_interval_in_sec: 10
+  vcb_bank_1:
+    type: 'VCBBANK'
+    enabled: true
+    password: 'MAT_KHAU_DANG_NHAP'
+    account: 'SO_TAI_KHOAN'
+    account_name: 'TEN CHU TAI KHOAN KHONG DAU'
+    bank_id: '970436'
+    login_id: 'TEN_DANG_NHAP'
+    device_id: 'DEVICE_ID_DA_DUOC_VCB_XAC_THUC'
+    user_agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.56 Safari/537.36'
+    repeat_interval_in_sec: 10
+    get_transaction_day_limit: 14
+    get_transaction_count_limit: 100
+  techcombank_1:
+    type: 'TECHCOMBANK'
+    enabled: true
+    login_id: 'TEN_DANG_NHAP'
+    password: 'MAT_KHAU_DANG_NHAP'
+    account: 'SO_TAI_KHOAN'
+    account_name: 'TEN CHU TAI KHOAN KHONG DAU'
+    bank_id: '970407'
+    repeat_interval_in_sec: 10
+    get_transaction_day_limit: 14
+    get_transaction_count_limit: 100
+  # VIETINBANK, BIDV, OCB, TIMO dùng cùng các trường này; bấm "Kết nối" trên dashboard.
+  vpbank_1:
+    type: 'VPBANK'
+    enabled: true
+    login_id: 'MA_CHIA_SE_KEYSHARE'
+    password: 'PIN_CHIA_SE'
+    account: 'SO_TAI_KHOAN'
+    account_name: 'TEN CHU TAI KHOAN KHONG DAU'
+    bank_id: '970432'
+    repeat_interval_in_sec: 10
+    get_transaction_day_limit: 14
+    get_transaction_count_limit: 100
+  tron_usdt_1:
+    type: 'TRON_USDT_BLOCKCHAIN'
+    account: 'DIA_CHI_VI'
+    repeat_interval_in_sec: 10

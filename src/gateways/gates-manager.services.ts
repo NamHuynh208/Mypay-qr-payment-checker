@@ -12,7 +12,11 @@ import { Gate } from 'src/gateways/gates.services';
 import { PaymentConfigService } from 'src/payment-config/payment-config.services';
 import { ProxyService } from '../proxy/proxy.service';
 import { GateConfig, GateType } from './gate.interface';
+import { InteractiveGate } from './interactive.gate';
 import { GateFactory } from './gateway-factory/gate.factory';
+
+// BIDV drops a session after 5 idle minutes; each drop costs the owner a login.
+const KEEP_ALIVE_MS = 2 * 60 * 1000;
 
 @Injectable()
 export class GatesManagerService implements OnApplicationBootstrap {
@@ -97,6 +101,11 @@ export class GatesManagerService implements OnApplicationBootstrap {
           GateType.ACBBANK,
           GateType.TPBANK,
           GateType.VCBBANK,
+          GateType.VPBANK,
+          GateType.VIETINBANK,
+          GateType.BIDV,
+          GateType.OCB,
+          GateType.TIMO,
         ],
         then: Joi.required(),
       }),
@@ -106,6 +115,11 @@ export class GatesManagerService implements OnApplicationBootstrap {
           GateType.ACBBANK,
           GateType.TPBANK,
           GateType.VCBBANK,
+          GateType.VPBANK,
+          GateType.VIETINBANK,
+          GateType.BIDV,
+          GateType.OCB,
+          GateType.TIMO,
         ],
         then: Joi.required(),
       }),
@@ -185,6 +199,11 @@ export class GatesManagerService implements OnApplicationBootstrap {
         bankId: '970407',
         bankName: 'Techcombank',
       },
+      [GateType.VPBANK]: { bankId: '970432', bankName: 'VPBank' },
+      [GateType.VIETINBANK]: { bankId: '970415', bankName: 'VietinBank' },
+      [GateType.BIDV]: { bankId: '970418', bankName: 'BIDV' },
+      [GateType.OCB]: { bankId: '970448', bankName: 'OCB' },
+      [GateType.TIMO]: { bankId: '963388', bankName: 'Timo' },
     };
 
     return this.gates
@@ -232,6 +251,60 @@ export class GatesManagerService implements OnApplicationBootstrap {
       });
     this.gateScans.set(name, scan);
     return scan;
+  }
+
+  /** Starts a login that the owner finishes through answerLogin or their app. */
+  startLogin(name: string) {
+    const gate = this.getInteractiveGate(name);
+    if (!gate.getLoginState().connecting) {
+      this.setGateStatus(name, 'connecting');
+      gate
+        .connect()
+        .then(() => {
+          if (!this.gates.includes(gate)) return;
+          this.setGateStatus(name, 'ready');
+          this.keepAlive(gate);
+        })
+        .catch((error) => {
+          if (!this.gates.includes(gate)) return;
+          this.setGateStatus(name, 'error', error.message);
+        });
+    }
+    return gate.getLoginState();
+  }
+
+  getLoginState(name: string) {
+    return this.getInteractiveGate(name).getLoginState();
+  }
+
+  answerLogin(name: string, id: string, value: string) {
+    return this.getInteractiveGate(name).answerChallenge(id, value);
+  }
+
+  private getInteractiveGate(name: string) {
+    const gate = this.gates.find((item) => item.getName() === name);
+    if (!(gate instanceof InteractiveGate)) {
+      throw new NotFoundException(
+        'Gateway đang tắt hoặc không cần đăng nhập từng bước',
+      );
+    }
+    return gate;
+  }
+
+  private keptAlive = new WeakSet<Gate>();
+  private keepAlive(gate: InteractiveGate) {
+    if (this.keptAlive.has(gate)) return;
+    this.keptAlive.add(gate);
+    const timer = setInterval(() => {
+      if (!this.gates.includes(gate) || !gate.hasSession()) {
+        clearInterval(timer);
+        this.keptAlive.delete(gate);
+        return;
+      }
+      // Through the shared scan, so it never overlaps a checkout scan.
+      this.scanGateOnce(gate.getName()).catch(() => undefined);
+    }, KEEP_ALIVE_MS);
+    timer.unref();
   }
 
   stopCron(name: string, timeInSec: number) {

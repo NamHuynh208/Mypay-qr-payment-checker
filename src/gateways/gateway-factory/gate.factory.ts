@@ -10,6 +10,11 @@ import { TronUsdtBlockchainService } from './usdt-blockchain/tron-usdt-blockchai
 import { VCBBankService } from './vcb/vcbbank.services';
 import { Bep20UsdtBlockchainService } from './usdt-blockchain/bep20-usdt-blockchain.services';
 import { TechcombankService } from './techcombank.services';
+import { VPBankService } from './vpbank.services';
+import { VietinBankService } from './vietinbank.services';
+import { BidvService } from './bidv.services';
+import { OcbService } from './ocb.services';
+import { TimoService } from './timo.services';
 
 export class GateFactory {
   create(
@@ -59,6 +64,21 @@ export class GateFactory {
           proxies,
         );
         return techcombank;
+      case GateType.VPBANK:
+        return new VPBankService(config, eventEmitter, captchaSolver, proxies);
+      case GateType.VIETINBANK:
+        return new VietinBankService(
+          config,
+          eventEmitter,
+          captchaSolver,
+          proxies,
+        );
+      case GateType.BIDV:
+        return new BidvService(config, eventEmitter, captchaSolver, proxies);
+      case GateType.OCB:
+        return new OcbService(config, eventEmitter, captchaSolver, proxies);
+      case GateType.TIMO:
+        return new TimoService(config, eventEmitter, captchaSolver, proxies);
       case GateType.TRON_USDT_BLOCKCHAIN:
         const tronUsdtBlockchain = new TronUsdtBlockchainService(
           config,

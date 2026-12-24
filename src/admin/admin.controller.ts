@@ -12,11 +12,24 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { readFileSync } from 'fs';
 import * as path from 'path';
 import { GateType } from 'src/gateways/gate.interface';
 import { WebhookService } from 'src/webhook/webhook.service';
 import { AdminSessionGuard } from './admin-session.guard';
 import { AdminService } from './admin.service';
+
+const DEMO_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  'font-src https://fonts.gstatic.com',
+  "img-src 'self' data:",
+  "connect-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
 
 @Controller()
 @UseGuards(AdminSessionGuard)
@@ -26,6 +39,37 @@ export class AdminPageController {
     return response.sendFile(
       path.join(process.cwd(), 'admin-ui', 'admin.html'),
     );
+  }
+}
+
+@Controller('demo')
+export class DemoController {
+  @Get()
+  showDemo(@Res() response: Response) {
+    const html = readFileSync(
+      path.join(process.cwd(), 'admin-ui', 'admin.html'),
+      'utf8',
+    )
+      .replace(/href="\/admin\.css(\?[^"]*)?"/, 'href="/demo/admin.css$1"')
+      .replace(
+        /<script\s+src="\/admin\.js(\?[^"]*)?"(\s+defer)?><\/script>/,
+        '<script src="/demo/kit.js" defer></script>\n    <script src="/demo/demo.js" defer></script>\n    <script src="/demo/admin.js$1"$2></script>',
+      );
+    return response
+      .setHeader('Content-Security-Policy', DEMO_CSP)
+      .setHeader('X-Robots-Tag', 'noindex, nofollow')
+      .type('html')
+      .send(html);
+  }
+
+  @Get('admin.js')
+  sendAdminJs(@Res() response: Response) {
+    return response.sendFile(path.join(process.cwd(), 'public', 'admin.js'));
+  }
+
+  @Get('admin.css')
+  sendAdminCss(@Res() response: Response) {
+    return response.sendFile(path.join(process.cwd(), 'public', 'admin.css'));
   }
 }
 
@@ -93,6 +137,24 @@ export class AdminController {
     },
   ) {
     return this.adminService.updateBank(name, body);
+  }
+
+  @Post('banks/:name/login')
+  startBankLogin(@Param('name') name: string) {
+    return this.adminService.startBankLogin(name);
+  }
+
+  @Get('banks/:name/login')
+  getBankLogin(@Param('name') name: string) {
+    return this.adminService.getBankLogin(name);
+  }
+
+  @Post('banks/:name/login/answer')
+  answerBankLogin(
+    @Param('name') name: string,
+    @Body() body: { id: string; value: string },
+  ) {
+    return this.adminService.answerBankLogin(name, body.id, body.value);
   }
 
   @Get('transactions')

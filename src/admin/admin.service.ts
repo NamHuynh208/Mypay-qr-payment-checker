@@ -36,6 +36,11 @@ export class AdminService {
     GateType.TPBANK,
     GateType.VCBBANK,
     GateType.TECHCOMBANK,
+    GateType.VPBANK,
+    GateType.VIETINBANK,
+    GateType.BIDV,
+    GateType.OCB,
+    GateType.TIMO,
   ];
 
   constructor(
@@ -190,6 +195,25 @@ export class AdminService {
     return this.getBank(name);
   }
 
+  startBankLogin(name: string) {
+    return this.gatesManagerService.startLogin(name);
+  }
+
+  getBankLogin(name: string) {
+    return this.gatesManagerService.getLoginState(name);
+  }
+
+  answerBankLogin(name: string, id: unknown, value: unknown) {
+    const answer = typeof value === 'string' ? value.trim() : '';
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9]{1,20}$/.test(answer)) {
+      throw new BadRequestException('Mã chỉ gồm chữ và số');
+    }
+    if (!this.gatesManagerService.answerLogin(name, id, answer)) {
+      throw new ConflictException('Mã đã hết hạn, hãy nhập mã mới');
+    }
+    return this.gatesManagerService.getLoginState(name);
+  }
+
   getTransactions(query?: string, gate?: string, limit = 200) {
     const normalizedQuery = (query || '').trim().toLowerCase();
     return this.paymentService
@@ -223,6 +247,11 @@ export class AdminService {
       [GateType.TPBANK]: '970423',
       [GateType.VCBBANK]: '970436',
       [GateType.TECHCOMBANK]: '970407',
+      [GateType.VPBANK]: '970432',
+      [GateType.VIETINBANK]: '970415',
+      [GateType.BIDV]: '970418',
+      [GateType.OCB]: '970448',
+      [GateType.TIMO]: '963388',
     }[type];
   }
 
