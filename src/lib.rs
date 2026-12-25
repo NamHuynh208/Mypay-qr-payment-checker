@@ -1,4 +1,4 @@
-//! Mypay: VietQR payment gateway that reads your own bank accounts.
+//! Mypay: confirms VietQR transfers by reading your own bank accounts.
 #![cfg_attr(test, allow(clippy::type_complexity))]
 
 pub mod app;

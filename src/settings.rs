@@ -2,12 +2,15 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Everything read from the environment, checked once at startup.
 #[derive(Debug, Clone)]
 pub struct Settings {
+    /// Address to listen on; only this computer unless MYPAY_HOST says otherwise.
+    pub host: Ipv4Addr,
     pub port: u16,
     /// Folder holding config.yml, mypay.env and mypay.db.
     pub config_path: PathBuf,
@@ -108,7 +111,13 @@ impl Settings {
         }
 
         Ok(Self {
-            port: number("PORT", 3000.0, 0.0, 65535.0)? as u16,
+            host: match text("MYPAY_HOST") {
+                Some(host) => host
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("MYPAY_HOST must be an IPv4 address"))?,
+                None => Ipv4Addr::LOCALHOST,
+            },
+            port: number("PORT", 3001.0, 0.0, 65535.0)? as u16,
             config_path: config_path(vars),
             browser_data_dir: PathBuf::from(".browser-data"),
             captcha_api_base_url: text("CAPTCHA_API_BASE_URL")
@@ -147,6 +156,10 @@ impl Settings {
         settings
     }
 
+    pub fn address(&self) -> SocketAddrV4 {
+        SocketAddrV4::new(self.host, self.port)
+    }
+
     pub fn database_path(&self) -> PathBuf {
         self.config_path.with_file_name("mypay.db")
     }
@@ -177,9 +190,9 @@ pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()>
     let config_dir = config_path.parent().unwrap_or(cwd).to_path_buf();
     std::fs::create_dir_all(&config_dir)?;
     if !config_path.exists() {
-        std::fs::write(
+        crate::payment_config::write_private(
             &config_path,
-            "gateways: {}\nwebhooks: {}\nbots: {}\nproxies: {}\n",
+            b"gateways: {}\nwebhooks: {}\nbots: {}\nproxies: {}\n",
         )?;
     }
 
@@ -367,12 +380,14 @@ mod tests {
         assert!(prepare_env(dir.path(), &mut sample).is_err());
 
         let token = ("GATEWAY_API_TOKEN", "abcdefghijabcdefghijabcdefghij12");
-        assert!(Settings::from_vars(&vars(&[token])).is_ok());
+        let settings = Settings::from_vars(&vars(&[token])).unwrap();
+        assert_eq!(settings.address().to_string(), "127.0.0.1:3001");
         for bad in [
             ("GATEWAY_API_TOKEN", "short"),
             ("ADMIN_PASSWORD", "short"),
             ("SIMULATOR", "yes"),
             ("PORT", "abc"),
+            ("MYPAY_HOST", "localhost"),
             ("PAYMENT_CHECK_TIMEOUT_SEC", "0"),
             ("PAYMENT_CHECK_MAX_ATTEMPTS", "11"),
         ] {

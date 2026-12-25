@@ -2,7 +2,7 @@
 
 Creates an order, shows the QR code, receives the webhook and marks the order as paid exactly once. Needs PHP 8.1 or later with pdo_sqlite.
 
-1. Turn on the simulator: set `SIMULATOR=true` in Mypay's `config/mypay.env`, then run `docker compose restart app`.
+1. Turn on the simulator: set `SIMULATOR=true` in Mypay's `config/mypay.env`, then run `docker compose restart app` (Docker) or `./mypay install` (app).
 2. On the dashboard, add a webhook with the URL `http://host.docker.internal:4000/api/mypay` and copy its token.
 3. Start the shop:
 

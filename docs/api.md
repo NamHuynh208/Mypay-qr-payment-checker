@@ -161,7 +161,7 @@ The right webhook URL depends on where each side runs:
 | In Docker     | On the host                    | `http://host.docker.internal:4000/...`              |
 | In Docker     | In the same Compose project    | `http://<service name>:4000/...`                    |
 
-Inside a container, `localhost` is the container itself. The Compose files in this repository already map `host.docker.internal` on Linux. After editing `config/config.yml`, run `docker compose restart app`.
+Inside a container, `localhost` is the container itself. The Compose files in this repository already map `host.docker.internal` on Linux. After editing `config/config.yml`, run `docker compose restart app` (Docker) or `./mypay install` (app).
 
 ## "I have paid" button
 

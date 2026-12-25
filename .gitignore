@@ -8,6 +8,9 @@
 /.browser-data/
 /.admin-data/
 /npm/bin/
+/mypay
+/mypay.exe
+/mypay.pid
 /npm/*.tgz
 node_modules/
 *.log

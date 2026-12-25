@@ -4,6 +4,7 @@ set -eu
 
 release='https://github.com/NamHuynh208/mypay/releases/latest/download'
 dir="${MYPAY_DIR:-$HOME/mypay}"
+new_program="$dir/.mypay.download"
 new_compose="$dir/.docker-compose.yml.new"
 payments_file="$dir/.payments.json.tmp"
 
@@ -13,7 +14,7 @@ fail() {
 }
 
 cleanup() {
-  rm -f "$new_compose" "$payments_file"
+  rm -f "$new_program" "$new_compose" "$payments_file"
 }
 
 # </dev/null: the script itself arrives on stdin and docker would swallow it
@@ -22,17 +23,94 @@ compose() {
 }
 
 main() {
+  [ ! -e "$dir/Cargo.toml" ] && [ ! -e "$dir/package.json" ] ||
+    fail "$dir contains source code. Set MYPAY_DIR to another folder and run this command again."
+  choose
+  trap cleanup EXIT
+  case "$mode" in
+    app) install_app ;;
+    docker) install_docker ;;
+    *) fail 'MYPAY_MODE must be app or docker.' ;;
+  esac
+  echo "Your data is in $dir. Keep this folder private."
+  echo 'To update, run the same command again.'
+}
+
+# An update keeps the version that is already installed.
+choose() {
+  mode="${MYPAY_MODE:-}"
+  [ -z "$mode" ] || return 0
+  if [ -e "$dir/docker-compose.yml" ]; then
+    mode=docker
+    return
+  fi
+  mode=app
+  # No question without a terminal, or when the app is already there.
+  if [ -e "$dir/mypay" ] || ! (: </dev/tty) 2>/dev/null; then return; fi
+  cat <<'EOF'
+Both versions start with this computer and again if they stop.
+
+  1) App     light, no Docker needed (MB Bank, ACB and Techcombank use your Chrome or Edge)
+  2) Docker  separate from the rest of the computer, brings its own browser
+
+EOF
+  printf 'Which one? [1] '
+  read -r answer </dev/tty || answer=
+  [ "$answer" != 2 ] || mode=docker
+}
+
+install_app() {
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) file=mypay-linux-x64 ;;
+    Linux-aarch64 | Linux-arm64) file=mypay-linux-arm64 ;;
+    Darwin-arm64) file=mypay-darwin-arm64 ;;
+    Darwin-x86_64) file=mypay-darwin-x64 ;;
+    *) fail 'There is no app for this system. Run this command again and choose Docker.' ;;
+  esac
+  mkdir -p "$dir"
+  echo 'Downloading Mypay...'
+  curl -fsSL "$release/$file" -o "$new_program" ||
+    fail 'Could not download Mypay. Check your network and run this command again.'
+  chmod +x "$new_program"
+  echo
+  MYPAY_DIR="$dir" "$new_program" install </dev/null || exit 1
+  password=$(sed -n 's/^ADMIN_PASSWORD=//p' "$dir/config/mypay.env")
+  printf '\n'
+  [ -z "$password" ] || echo "Dashboard password: $password"
+}
+
+# Docker starts Mypay again by itself, but only once Docker is running.
+start_docker_at_login() {
+  if [ "$(uname -s)" = Darwin ]; then
+    agent="$HOME/Library/LaunchAgents/io.github.namhuynh208.mypay.docker.plist"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cat >"$agent" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.namhuynh208.mypay.docker</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/bin/open</string><string>-g</string><string>-j</string><string>-a</string><string>Docker</string></array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
+    echo "Docker Desktop now opens when you log in. To undo: rm \"$agent\""
+  elif command -v systemctl >/dev/null && ! systemctl is-enabled --quiet docker 2>/dev/null; then
+    echo 'Docker may not start with this computer. To turn that on: sudo systemctl enable docker'
+  fi
+}
+
+install_docker() {
   command -v docker >/dev/null ||
     fail 'Docker is not installed. Get it at https://docs.docker.com/get-docker/ and run this command again.'
   docker info >/dev/null 2>&1 ||
     fail 'Docker is not running, or this account is not allowed to use it.'
   docker compose version >/dev/null 2>&1 ||
     fail 'Docker Compose is missing. See https://docs.docker.com/compose/install/'
-  [ ! -e "$dir/Cargo.toml" ] && [ ! -e "$dir/package.json" ] ||
-    fail "$dir contains source code. Set MYPAY_DIR to another folder and run this command again."
 
   mkdir -p "$dir"
-  trap cleanup EXIT
   curl -fsSL "$release/docker-compose.yml" -o "$new_compose" ||
     fail 'Could not download docker-compose.yml. Check your network and run this command again.'
 
@@ -66,8 +144,7 @@ main() {
   password=$(compose exec -T app cat config/mypay.env | sed -n 's/^ADMIN_PASSWORD=//p')
   printf '\nMypay is running: %s\n' "$url"
   [ -z "$password" ] || echo "Dashboard password: $password"
-  echo "Your data is in $dir. Keep this folder private."
-  echo 'To update, run the same command again.'
+  start_docker_at_login
 }
 
 main

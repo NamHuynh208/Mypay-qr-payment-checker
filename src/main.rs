@@ -1,12 +1,15 @@
 use anyhow::{bail, Context};
 use mypay::{app::App, db::Db, embed, payments::Payments, settings, settings::Settings, types::Payment, web};
-use std::net::Ipv4Addr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const HELP: &str = "Mypay - self-hosted VietQR payment gateway
+mod service;
+
+const HELP: &str = "Mypay - confirms VietQR transfers to your own bank account
 
   mypay                  run the server (settings are in config/)
+  mypay install          keep it running: start with the computer and after a crash
+  mypay uninstall        stop it and undo install, the data stays
   mypay import-payments  load the old version's JSON transactions from stdin,
                          so webhooks do not report them twice
   mypay healthcheck      exit 0 if the server is running
@@ -15,11 +18,17 @@ const HELP: &str = "Mypay - self-hosted VietQR payment gateway
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
-        None => serve(),
+        None => {
+            log_to(std::io::stderr, true);
+            serve()
+        }
+        Some("install") => install(),
+        Some("uninstall") => service::uninstall(),
+        Some("background") => background(),
         Some("import-payments") => import_payments(),
         Some("healthcheck") => healthcheck(),
         Some("embed") => {
-            log_to_stderr();
+            log_to(std::io::stderr, true);
             block_on(embed::run())
         }
         Some("--version" | "-V") => {
@@ -35,7 +44,12 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("\nMypay could not start: {error:#}");
+            let what = match command.as_deref() {
+                Some("install") => "Mypay could not be installed",
+                Some("uninstall") => "Mypay could not be turned off",
+                _ => "Mypay could not start",
+            };
+            eprintln!("\n{what}: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -51,13 +65,17 @@ fn load_settings() -> anyhow::Result<Settings> {
         .context("Check the .env file (sample: .env.example) and config/mypay.env, then try again")
 }
 
-fn log_to_stderr() {
+fn log_to<W>(writer: W, colors: bool)
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info,chromiumoxide=off,tract=warn".into()),
         )
-        .with_writer(std::io::stderr)
+        .with_writer(writer)
+        .with_ansi(colors)
         .init();
 }
 
@@ -71,10 +89,9 @@ fn block_on(future: impl std::future::Future<Output = anyhow::Result<()>>) -> an
 
 fn serve() -> anyhow::Result<()> {
     let settings = load_settings()?;
-    log_to_stderr();
     block_on(async {
         let port = settings.port;
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+        let listener = tokio::net::TcpListener::bind(settings.address())
             .await
             .with_context(|| format!("Could not open port {port}, another program may be using it"))?;
         if settings.simulator {
@@ -103,8 +120,14 @@ async fn stop_signal() {
             Err(_) => std::future::pending().await,
         }
     };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    // Closing the terminal window.
+    #[cfg(windows)]
+    let terminate = async {
+        match tokio::signal::windows::ctrl_close() {
+            Ok(mut signal) => drop(signal.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = terminate => {}
@@ -151,16 +174,24 @@ fn import_payments() -> anyhow::Result<()> {
 
 /// For Docker, whose image has no curl.
 fn healthcheck() -> anyhow::Result<()> {
-    use std::io::{Read, Write};
-    let port = load_settings()?.port;
-    let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
-    stream.write_all(b"GET /login HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
-    let mut status = [0; 12];
-    stream.read_exact(&mut status)?;
-    // /login answers 200, or redirects to / when Cloudflare Access is used.
-    if !matches!(&status[9..10], b"2" | b"3") {
-        bail!("The server gave a wrong answer");
+    service::answers(load_settings()?.address())
+}
+
+fn install() -> anyhow::Result<()> {
+    service::install(|| {
+        // Only from the files: the installed program does not see the variables of this terminal.
+        let mut vars = std::collections::HashMap::new();
+        settings::prepare_env(&std::env::current_dir()?, &mut vars)?;
+        Ok(Settings::from_vars(&vars)?.address())
+    })
+}
+
+/// Started by the system, see service.rs. Nobody sees the terminal, so errors go to the log.
+fn background() -> anyhow::Result<()> {
+    log_to(std::sync::Mutex::new(service::enter()?), false);
+    let result = serve();
+    if let Err(error) = &result {
+        tracing::error!("Mypay could not start: {error:#}");
     }
-    Ok(())
+    result
 }

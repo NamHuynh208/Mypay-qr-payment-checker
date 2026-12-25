@@ -20,7 +20,8 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium fonts-noto-core ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
-ENV CHROME_PATH=/usr/bin/chromium
+# Reachable from outside the container; docker-compose.yml decides from where.
+ENV CHROME_PATH=/usr/bin/chromium MYPAY_HOST=0.0.0.0
 WORKDIR /app
 COPY --from=build /mypay /usr/local/bin/mypay
 COPY LICENSE ./

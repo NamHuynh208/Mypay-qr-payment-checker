@@ -10,11 +10,13 @@ Will be released as 0.2.0.
 
 - `/admin/queues`, a built-in page for webhook and bot deliveries with a **Send again** button.
 - A **Settings** page on the dashboard: Vietnamese or English, light or dark mode, automatic refresh, and how often the banks are scanned. Scan settings apply without a restart.
-- Program files for Linux, macOS and Windows, so Docker is optional.
+- Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
+- `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
 
 ### Changed
 
 - Mypay is now a single Rust program (`mypay`). The server no longer needs Node.js, Redis or `vcb-sidecar`.
+- Outside Docker, Mypay uses port 3001 instead of 3000 and only accepts connections from the same machine, unless `MYPAY_HOST` says otherwise.
 - Transactions and the delivery queue are stored in SQLite (`config/mypay.db`) instead of Redis.
 - Vietcombank captchas are read by a bundled ONNX model, and requests use Chrome's TLS fingerprint, with `proxy` support.
 - MB Bank, ACB and Techcombank use the Chrome, Chromium or Edge already on the machine (or `CHROME_PATH`) instead of Playwright.

@@ -2,8 +2,6 @@
 
 ## One command (recommended)
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS) or Docker Engine with Compose 2.24 or later (Linux). Start Docker, then run one command.
-
 Windows (PowerShell):
 
 ```powershell
@@ -16,7 +14,17 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/mypay/releases/latest/download/install.sh | sh
 ```
 
-The script downloads the latest `docker-compose.yml` into a `mypay` folder in your home directory, pulls the image, starts Mypay, then prints the dashboard address and password. To install somewhere else, set `MYPAY_DIR` first. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
+The script asks which version you want:
+
+|                                | App                                                       | Docker |
+| ------------------------------ | --------------------------------------------------------- | ------ |
+| You need                       | Nothing                                                   | [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS) or Docker Engine with Compose 2.24 or later (Linux), already running |
+| MB Bank, ACB and Techcombank   | Use the Chrome, Chromium or Edge on your computer         | Use the browser in the image |
+| Memory when idle               | About 20 MB                                               | About 10 MB, plus Docker itself |
+
+Both are always on: Mypay starts with your computer and again if it stops. On Windows and macOS that means when you log in. A sleeping computer cannot see payments, so turn off sleep on a computer that sells for real.
+
+The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
 
 ## From source
 
@@ -55,30 +63,46 @@ cargo run --release
 
 Open <http://localhost:3001> and log in. The dashboard password is in `config/mypay.env`. For every setting, see [config.example.yml](../config/config.example.yml).
 
+To keep it running without a terminal, stop it and run `cargo run --release -- install`.
+
 ## Data and everyday commands
 
-Run these commands in the folder that contains `docker-compose.yml`. Your data is in `config/` (`config.yml`, `mypay.env`, `mypay.db`) and `.browser-data/`. Keep both private: they hold passwords, transaction history and bank sessions.
+Your data is in the `mypay` folder: `config/` (`config.yml`, `mypay.env`, `mypay.db`) and `.browser-data/`. Keep both private: they hold passwords, transaction history and bank sessions. Run the commands below in that folder.
+
+### App
+
+| Task                                       | Command               |
+| ------------------------------------------ | --------------------- |
+| Apply changes made in `config/` or `.env`  | `./mypay install`     |
+| Turn it off, and no longer start by itself | `./mypay uninstall`   |
+| Turn it on again                           | `./mypay install`     |
+
+The log is in `mypay.log`. `uninstall` keeps your data; delete the folder to remove everything. Mypay registers itself with systemd (Linux), launchd (macOS) or the Task Scheduler (Windows), without administrator rights. On Linux, if it says that it stops when you log out, run the `sudo loginctl enable-linger` command it shows. Linux without systemd is not supported by `install`. It only reads settings from `.env` and `config/`, not from the variables of your terminal.
+
+### Docker
 
 | Task                                          | Command                                       |
 | --------------------------------------------- | --------------------------------------------- |
 | Read the log                                  | `docker compose logs -f app`                  |
 | Apply changes made in `config/`               | `docker compose restart app`                  |
 | Apply changes made in `.env`                  | `docker compose up -d`                        |
-| Stop                                          | `docker compose down`                         |
+| Turn it off, and no longer start by itself    | `docker compose down`                         |
 | Enter an ACB SafeKey (leave: Ctrl+P, Ctrl+Q)  | `docker attach "$(docker compose ps -q app)"` |
 
 After changing the source code, run `docker compose up -d --build` to use it.
 
+On Windows and macOS the script also makes Docker Desktop start when you log in. To undo that, turn off **Docker Desktop for Mypay** in Task Manager > Startup apps, or on macOS delete `~/Library/LaunchAgents/io.github.namhuynh208.mypay.docker.plist`.
+
 ## Try it before connecting a bank
 
 1. In `config/mypay.env`, change `SIMULATOR=false` to `SIMULATOR=true`. On Linux the file belongs to root, so use `sudo`.
-2. Run `docker compose restart app`.
+2. Run `./mypay install`, or `docker compose restart app` with Docker.
 3. Open **Transactions** on the dashboard and create a fake transaction.
 
 Turn the simulator off again before selling for real.
 
 ## Let another machine reach Mypay
 
-Mypay only listens on the machine it runs on. If your website is hosted elsewhere, expose Mypay over HTTPS with Cloudflare Tunnel or a reverse proxy such as Caddy or Nginx. Do not open port 3001 to the internet: the password and tokens would travel over unencrypted HTTP.
+Mypay only listens on the machine it runs on (`MYPAY_HOST` changes that). If your website is hosted elsewhere, expose Mypay over HTTPS with Cloudflare Tunnel or a reverse proxy such as Caddy or Nginx. Do not open port 3001 to the internet: the password and tokens would travel over unencrypted HTTP.
 
 For stronger protection, use [Cloudflare Access instead of the password](dashboard.md#cloudflare-access-instead-of-the-password).

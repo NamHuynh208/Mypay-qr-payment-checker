@@ -40,6 +40,8 @@ cargo run
 Commands of the `mypay` binary:
 
 - `mypay`: run the HTTP server (there is no `serve` command).
+- `mypay install` / `mypay uninstall`: keep the server running through systemd, launchd or the
+  Task Scheduler (`src/service.rs`), which start the internal command `mypay background`.
 - `mypay embed`: JSON-lines engine on stdin/stdout for the `npm/` package.
 - `mypay import-payments`: load a JSON list of transactions from stdin into `config/mypay.db`.
 - `mypay healthcheck`: exit 0 if the server on `PORT` answers `/login`.
@@ -82,6 +84,7 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 ### Core and state
 
 - `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
+- `src/service.rs`: `mypay install`. Part of the program, not of the library.
 - `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
   gateways and checkout to `Payments`, `Webhooks`, `Bots` and `Jobs`.
 - `src/settings.rs`: reads and validates environment variables (`Settings::from_vars`,
@@ -337,6 +340,7 @@ When adding a field:
 - Never commit `config/config.yml`, `config/mypay.env`, `config/mypay.db` or `.browser-data`.
 - Never log passwords, tokens, cookies, SafeKeys, OTPs, the full configuration or URLs that
   contain secrets (use `error.without_uri()` on `wreq` errors).
+- The server listens on `127.0.0.1` unless `MYPAY_HOST` is set (the Docker image sets `0.0.0.0`).
 - Payment requests live in memory only. A restart loses the ones still waiting.
 - The `PaymentCheck` log line never contains credentials or transfer descriptions.
 - `/payments`, `/api/payment-requests*` and `/gateways/*` use `AdminAuth::check_api_token()`

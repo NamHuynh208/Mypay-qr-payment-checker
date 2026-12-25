@@ -1,8 +1,8 @@
 {
   "name": "mypay",
   "version": "0.2.0",
-  "description": "Embed the Mypay VietQR payment gateway in a Node.js app.",
-  "keywords": ["vietqr", "payment", "gateway", "vietnam", "bank-transfer"],
+  "description": "Confirm VietQR transfers to your own bank account from a Node.js app.",
+  "keywords": ["vietqr", "payment", "vietnam", "bank-transfer"],
   "license": "Apache-2.0",
   "repository": "github:NamHuynh208/mypay",
   "private": true,

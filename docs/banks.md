@@ -193,11 +193,11 @@ ACB uses the same captcha service as MB Bank and keeps its browser profile in `.
 
 When ACB reports a new device or browser:
 
-1. Stop Mypay.
+1. Stop Mypay (with the app: `./mypay uninstall`).
 2. Set `ACB_SAFEKEY_CONSOLE=true` in `.env`.
-3. Start Mypay in a terminal. With Docker, run `docker compose up -d`, then `docker attach "$(docker compose ps -q app)"` (leave with Ctrl+P, Ctrl+Q).
+3. Start Mypay in a terminal: with the app, run `./mypay` in its folder. With Docker, run `docker compose up -d`, then `docker attach "$(docker compose ps -q app)"` (leave with Ctrl+P, Ctrl+Q).
 4. Type the six SafeKey digits and press Enter.
-5. After a successful login you can turn the variable off again.
+5. After a successful login you can turn the variable off again. With the app, press Ctrl+C and run `./mypay install`.
 
 Outside Docker, on a machine with a display, `ACB_MANUAL_LOGIN=true` opens a browser window instead. When a session expires, Mypay logs in again and retries the history once.
 

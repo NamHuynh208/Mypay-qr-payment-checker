@@ -1,14 +1,15 @@
 # Configuration
 
-On its first run, Mypay creates `config/mypay.env` with the dashboard password, the API token and the simulator switch. Most people only edit this file and run `docker compose restart app`.
+On its first run, Mypay creates `config/mypay.env` with the dashboard password, the API token and the simulator switch. Most people only edit this file and run `docker compose restart app` (Docker) or `./mypay install` (app).
 
-Order of precedence: existing environment variables, then `.env`, then `config/mypay.env`. With Docker Compose, put other variables in a `.env` file next to `docker-compose.yml` and run `docker compose up -d`.
+Order of precedence: existing environment variables, then `.env`, then `config/mypay.env`. Put other variables in a `.env` file in the `mypay` folder, then run `docker compose up -d` (Docker) or `./mypay install` (app).
 
 Banks, webhooks, bots and proxies are configured in `config/config.yml` or on the dashboard. See [Banks](banks.md), [API and webhooks](api.md#webhooks) and [Bots](bots.md).
 
 | Variable                         | Default             | Meaning |
 | -------------------------------- | ------------------- | ------- |
-| `PORT`                           | `3000`              | HTTP port of Mypay. Docker Compose sets `3001`. |
+| `PORT`                           | `3001`              | HTTP port of Mypay. |
+| `MYPAY_HOST`                     | `127.0.0.1`         | IPv4 address to listen on. `0.0.0.0` lets other machines connect without encryption, so keep the default unless a proxy on another machine needs it. The Docker image sets `0.0.0.0` and `docker-compose.yml` limits it to this machine. |
 | `GATEWAY_API_TOKEN`              | Generated           | Token of at least 32 characters for `/payments`, `/api/payment-requests` and `/gateways/*`. |
 | `ADMIN_PASSWORD`                 | Generated           | Dashboard password, at least 12 characters. Ignored when Cloudflare Access is configured. |
 | `SIMULATOR`                      | `false`             | `true` adds the fake bank `test_bank`. Never turn it on when selling for real. |

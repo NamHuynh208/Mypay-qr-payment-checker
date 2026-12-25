@@ -1,6 +1,6 @@
 # Telegram and Discord bots
 
-After changing `bots` in `config/config.yml`, run `docker compose restart app`.
+After changing `bots` in `config/config.yml`, run `docker compose restart app` (Docker) or `./mypay install` (app).
 
 ## Telegram
 

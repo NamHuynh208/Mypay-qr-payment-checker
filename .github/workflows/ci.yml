@@ -138,6 +138,15 @@ jobs:
         working-directory: npm
         env:
           MYPAY_BINARY: ${{ github.workspace }}/target/debug/mypay${{ matrix.exe }}
+      - name: Install, update and uninstall
+        shell: bash
+        env:
+          MYPAY_DIR: ${{ runner.temp }}/my pay
+        run: |
+          target/debug/mypay install
+          "$MYPAY_DIR/mypay" install
+          "$MYPAY_DIR/mypay" uninstall
+          if curl -s -o /dev/null http://localhost:3001/login; then exit 1; fi
 
   dependencies:
     name: Advisories and licenses

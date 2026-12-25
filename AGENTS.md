@@ -92,7 +92,7 @@ Returns `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`
 
 ## Test without a bank
 
-1. Set `SIMULATOR=true` in Mypay's `config/mypay.env`, then run `docker compose restart app`.
+1. Set `SIMULATOR=true` in Mypay's `config/mypay.env`, then run `docker compose restart app` (Docker) or `./mypay install` in Mypay's folder (app).
 2. Create an order with the gateway `test_bank`.
 3. On the **Transactions** page of the Mypay dashboard, create a fake transaction with the order's `description` and exact amount.
 4. The order must become paid. Send the same webhook again; the order must not be handled twice.

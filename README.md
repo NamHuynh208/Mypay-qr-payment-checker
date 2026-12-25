@@ -15,7 +15,7 @@
 
 </div>
 
-Mypay is a self-hosted payment gateway for [VietQR](https://vietqr.net) transfers. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account.
+Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers to your own bank account. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account; Mypay never holds or moves it.
 
 ![Mypay dashboard in English, with sample data](docs/dashboard.png)
 
@@ -23,6 +23,8 @@ Mypay is a self-hosted payment gateway for [VietQR](https://vietqr.net) transfer
 > **Read this before you use it**
 >
 > - Mypay does not use an official bank API. A bank can change its website and break Mypay, or lock your login.
+> - Using it may break your bank's terms of service. Vietcombank, for example, does not let customers enter their login details in unofficial apps. Read your bank's terms first.
+> - Use it only with your own accounts. Do not run it as a service for other people: that may need a payment license. See the [disclaimer](#disclaimer).
 > - Bank passwords are stored as plain text in `config/config.yml` on your machine. Anyone who can read that file can log in to your bank.
 > - Use a secondary account that holds little money and only receives payments.
 
@@ -59,7 +61,7 @@ sequenceDiagram
 
 ## Install
 
-You need [Docker](https://www.docker.com/products/docker-desktop/). Start it, then run one command.
+Run one command. It asks whether you want the app (light, nothing else to install) or [Docker](https://www.docker.com/products/docker-desktop/). Both start with your computer and stay on.
 
 Windows (PowerShell):
 
@@ -137,7 +139,13 @@ Bug reports, bank reports and pull requests are welcome. Start with [CONTRIBUTIN
 
 ## Disclaimer
 
-Mypay is not affiliated with any bank. You are responsible for your account and for following your bank's terms of service.
+Mypay is an independent project. It is not affiliated with, approved by or supported by any bank, and bank names are only used to say which banks it can read.
+
+- **Your own accounts only.** Mypay is made for one owner who reads their own transaction history with their own login. Do not use it to access someone else's account or to collect other people's bank logins.
+- **Not a payment service.** Mypay is software you run yourself. It does not hold, collect or transfer money. In Vietnam, providing payment intermediary services to others requires a license from the State Bank of Vietnam.
+- **Your responsibility.** Automated access may break your bank's terms of service. The bank may suspend your access, and may not cover losses if your login details leak. You are responsible for your accounts and for following the law and your bank's terms.
+
+This is not legal advice. If you plan to use Mypay in a business and are unsure, ask a lawyer. The software comes without warranty, as described in the [license](LICENSE).
 
 ## License
 

@@ -61,4 +61,4 @@ The old Redis variables in `.env`, including `DISABLE_SYNC_REDIS`, no longer do 
 
 - Installed with one command: run the [install command](installation.md#one-command-recommended) again.
 - Prebuilt image: update `docker-compose.yml`, then run `docker compose pull app` and `docker compose up -d`.
-- Built from source: stop Mypay, run `git pull` and `cargo build --release`. Start the new version in the same working folder so it finds your data.
+- Built from source: stop Mypay, run `git pull` and `cargo build --release`. Start the new version in the same working folder so it finds your data. If you used `mypay install`, run `cargo run --release -- install` instead.

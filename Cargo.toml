@@ -3,10 +3,10 @@ name = "mypay"
 version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Self-hosted VietQR payment gateway that reads transfers straight from your own bank account"
+description = "Self-hosted tool that confirms VietQR transfers by reading your own bank account"
 repository = "https://github.com/NamHuynh208/mypay"
 readme = "README.md"
-keywords = ["vietqr", "payment", "gateway", "webhook", "self-hosted"]
+keywords = ["vietqr", "payment", "bank-transfer", "webhook", "self-hosted"]
 publish = false
 
 [dependencies]
