@@ -87,6 +87,11 @@ let editingBot = null;
 let editingBankName = null;
 let editingWebhookName = null;
 let searchTimer;
+// Only the newest refresh and the newest search may draw: an older answer can arrive later.
+let lastRefresh = 0;
+let lastSearch = 0;
+/** Whether the open form has input that closing it would lose. */
+let typed = false;
 
 async function api(path, options = {}) {
   const response = await fetch(`${apiBase}${path}`, {
@@ -108,31 +113,42 @@ async function api(path, options = {}) {
 }
 
 async function refreshAll() {
+  const refresh = ++lastRefresh;
   const button = $('#refresh-button');
   button.classList.add('spinning');
+  const answers = await Promise.allSettled([
+    api('/overview'),
+    api('/banks'),
+    api('/webhooks'),
+    api('/bots'),
+    api(`/stats?${new URLSearchParams(overviewPeriod.range())}`),
+    api(`/stats?${new URLSearchParams(lastDays(14))}`),
+  ]);
+  if (refresh !== lastRefresh) return;
   try {
-    let overview;
-    let flow;
-    let recentDays;
-    [overview, banks, webhooks, bots, flow, recentDays] = await Promise.all([
-      api('/overview'),
-      api('/banks'),
-      api('/webhooks'),
-      api('/bots'),
-      api(`/stats?${new URLSearchParams(overviewPeriod.range())}`),
-      api(`/stats?${new URLSearchParams(lastDays(14))}`),
-    ]);
-    renderOverview(overview, flow, recentDays);
-    renderStart(overview.transactions.total);
-    renderBanks();
-    renderWebhooks();
+    // One failed answer must not keep the others from being shown.
+    const [overview, newBanks, newWebhooks, newBots, flow, recentDays] =
+      answers.map((answer) => answer.value);
+    banks = newBanks ?? banks;
+    webhooks = newWebhooks ?? webhooks;
+    bots = newBots ?? bots;
+    if (overview && flow && recentDays) {
+      renderOverview(overview, flow, recentDays);
+    }
+    if (overview && newBanks && newWebhooks) {
+      renderStart(overview.transactions.total);
+    }
+    if (newBanks) renderBanks();
+    if (newWebhooks) renderWebhooks();
     renderPrompt();
-    renderBots();
+    if (newBots) renderBots();
+    const failed = answers.find((answer) => answer.status === 'rejected');
+    if (failed) showToast(failed.reason.message);
     if (currentPage() === 'transactions') await loadTransactions();
   } catch (error) {
     showToast(error.message);
   } finally {
-    button.classList.remove('spinning');
+    if (refresh === lastRefresh) button.classList.remove('spinning');
   }
 }
 
@@ -738,6 +754,7 @@ loginForm.addEventListener('submit', async (event) => {
         value: $('#login-value').value.trim(),
       }),
     });
+    typed = false;
   } catch (error) {
     showToast(error.message);
   } finally {
@@ -747,6 +764,7 @@ loginForm.addEventListener('submit', async (event) => {
 
 // ---------- Transactions ----------
 async function loadTransactions() {
+  const search = ++lastSearch;
   const query = $('#transaction-search').value.trim();
   const gate = $('#transaction-bank-filter').value;
   const params = new URLSearchParams({ limit: '500' });
@@ -757,6 +775,7 @@ async function loadTransactions() {
   }
   try {
     const transactions = await api(`/transactions?${params}`);
+    if (search !== lastSearch) return;
     const amount = formatMoney(
       transactions.reduce((sum, payment) => sum + payment.amount, 0),
     );
@@ -784,7 +803,7 @@ async function loadTransactions() {
       transactions.length > 0,
     );
   } catch (error) {
-    showToast(error.message);
+    if (search === lastSearch) showToast(error.message);
   }
 }
 
@@ -1330,9 +1349,9 @@ function scheduleRefresh() {
   const seconds = Number(prefs.get('refresh'));
   if (!seconds) return;
   refreshTimer = setInterval(() => {
-    // Not while nobody looks, under an open form, or under the keyboard focus.
+    // Not while nobody looks, under an open form, under the keyboard focus, or during another one.
     const busy = document.querySelector(
-      '.modal-backdrop:not(.hidden), .list-grid :focus-visible',
+      '.modal-backdrop:not(.hidden), .list-grid :focus-visible, #refresh-button.spinning',
     );
     if (!document.hidden && !busy) refreshAll();
   }, seconds * 1000);
@@ -1357,6 +1376,7 @@ async function submitForm(form, errorSelector, request) {
 }
 
 function closeModals() {
+  typed = false;
   stopDeviceSearch();
   bankModal.classList.add('hidden');
   webhookModal.classList.add('hidden');
@@ -1367,6 +1387,11 @@ function closeModals() {
   loginBankName = null;
   editingBankName = null;
   editingWebhookName = null;
+}
+
+/** For Escape and a click beside the form, which are easily made by mistake. */
+function dismissModals() {
+  if (!typed || window.confirm(t('Discard what you entered?'))) closeModals();
 }
 
 function currentPage() {
@@ -1528,11 +1553,14 @@ document.addEventListener('change', (event) => {
 
 [bankModal, webhookModal, botModal, loginModal].forEach((modal) =>
   modal.addEventListener('click', (event) => {
-    if (event.target === modal) closeModals();
+    if (event.target === modal) dismissModals();
   }),
 );
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeModals();
+  if (event.key === 'Escape') dismissModals();
+});
+document.addEventListener('input', (event) => {
+  if (event.target.closest('.modal-backdrop')) typed = true;
 });
 
 $('#simulator-form').addEventListener('submit', async (event) => {

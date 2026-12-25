@@ -51,6 +51,7 @@ Will be released as 0.2.0.
 - A transfer is no longer dropped when the bank uses its reference again on another day.
 - Money leaving an MB Bank account is no longer reported as an incoming transfer of 0 đ.
 - Transfers for which the bank only gives the date now match their order.
+- On the dashboard, Escape or a click beside a form asks before it discards what you entered, one failed request no longer keeps the other lists from updating, and an older search answer no longer replaces a newer one.
 - A stranger who keeps entering wrong passwords no longer locks the owner out of a browser that was logged in before.
 
 ### Security

@@ -47,6 +47,7 @@
   "asks Mypay whether the order has been paid. Do not call it from the browser, that would expose the token. Mypay scans the bank (results are reused for 10 seconds, then it keeps scanning for 5 minutes so the webhook fires as soon as the money arrives) and only looks at transactions from the last 24 hours that match the conditions of the webhook, have the right amount and contain the order code (at least 6 characters).": "của web gọi Mypay để hỏi đơn đã được trả chưa. Không gọi từ trình duyệt vì sẽ lộ token. Mypay quét ngân hàng (kết quả dùng lại trong 10 giây, rồi quét tiếp 5 phút để webhook bắn ngay khi tiền về) và chỉ tìm giao dịch trong 24 giờ qua khớp điều kiện của webhook, đúng số tiền và có nội dung chứa mã đơn (ít nhất 6 ký tự).",
   "A JSON": "Request JSON",
   "request, tried again for about a day (with growing pauses) if the URL returns an error. Check the": "được gửi lại trong khoảng một ngày (giãn cách tăng dần) nếu URL trả lỗi. Kiểm tra",
+  "Discard what you entered?": "Bỏ những gì bạn vừa nhập?",
   "This address uses http://, so anyone on the way can read the token. Use https:// instead.": "Địa chỉ này dùng http:// nên ai ở giữa đường truyền cũng đọc được token. Hãy dùng https://.",
   "The webhook address redirects to another address. Enter the final address": "Địa chỉ webhook chuyển hướng sang địa chỉ khác. Hãy nhập địa chỉ cuối cùng",
   "to be sure the request comes from Mypay.": "để chắc chắn request đến từ Mypay.",
