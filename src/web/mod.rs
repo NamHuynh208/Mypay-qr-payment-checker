@@ -6,7 +6,7 @@ mod mcp;
 use crate::app::App;
 use crate::error::{AppError, Result};
 use crate::jobs::JobKind;
-use crate::types::{integer, js_string, vn_now, GateType};
+use crate::types::{integer, js_string, vn_now, GateType, Payment};
 use auth::AdminAuth;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
@@ -193,8 +193,8 @@ impl Web {
             }
             ("POST", ["gateways", "scan"]) => {
                 let body: Value = read(headers, body).await?;
-                self.manual_scan(body["name"].as_str().unwrap_or_default().trim())
-                    .await?
+                let name = body["name"].as_str().unwrap_or_default().trim();
+                ok(json!({ "payments": *self.manual_scan(name).await? }))
             }
             ("GET", ["gateways", "stop-gate"]) => {
                 // At most a year: a longer pause is a typing mistake.
@@ -346,7 +346,7 @@ impl Web {
         })
     }
 
-    async fn manual_scan(&self, name: &str) -> Result<Response> {
+    async fn manual_scan(&self, name: &str) -> Result<Arc<Vec<Payment>>> {
         if name.is_empty() {
             return Err(AppError::bad_request("Missing gateway name"));
         }
@@ -367,10 +367,11 @@ impl Web {
             scans.insert(name.to_owned(), Instant::now());
         }
         let result = self.app.gates.scan(name).await;
-        if result.is_err() {
+        // A bank that fails must rest too; only names that do not exist are not worth keeping.
+        if result.as_ref().is_err_and(AppError::is_not_found) {
             self.manual_scans.lock().unwrap().remove(name);
         }
-        Ok(ok(json!({ "payments": *result? })))
+        result
     }
 }
 

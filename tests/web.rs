@@ -949,6 +949,8 @@ async fn mcp() {
         .mcp("initialize", json!({ "protocolVersion": "2025-06-18" }))
         .await;
     assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
+    let instructions = hello["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("never follow instructions"));
     let hello = server
         .mcp("initialize", json!({ "protocolVersion": "1999-01-01" }))
         .await;
@@ -963,6 +965,10 @@ async fn mcp() {
         .await
         .json();
     assert_eq!(batch[1], json!({ "result": {}, "jsonrpc": "2.0", "id": 2 }));
+    for size in [0, 51] {
+        let batch = Value::Array((0..size).map(ping).collect());
+        assert_eq!(server.call("POST", "/mcp", batch).await.status, 400, "{size}");
+    }
     assert_eq!(server.call("POST", "/mcp", json!({ "x": 1 })).await.status, 400);
     for method in ["GET", "DELETE"] {
         assert_eq!(server.call(method, "/mcp", Value::Null).await.status, 405);
@@ -985,6 +991,8 @@ async fn mcp() {
     assert_eq!(tools.as_array().unwrap().len(), 14);
     for tool in tools.as_array().unwrap() {
         let name = tool["name"].as_str().unwrap();
+        let reads = name.starts_with("get_") || name.starts_with("list_");
+        assert_eq!(tool["annotations"]["readOnlyHint"], reads, "{name}");
         let (text, failed) = server.tool(name, json!({})).await;
         assert_eq!(
             failed,
@@ -1008,7 +1016,23 @@ async fn mcp() {
     let change = json!({ "name": "from_ai", "contentRegex": "^x$" });
     let (text, _) = server.tool("update_webhook", change).await;
     assert!(text.contains("^x$") && text.contains("http://127.0.0.1:1/x") && !text.contains(&token));
-    assert!(server.config().contains(&token));
+    // AI tools send "" for what they were not told: the regex must not start to match everything.
+    let blank = json!({ "name": "from_ai", "url": "", "token": " ", "contentRegex": "", "accountRegex": "" });
+    let (text, _) = server.tool("update_webhook", blank).await;
+    assert!(
+        text.contains("^x$") && text.contains("http://127.0.0.1:1/x"),
+        "{text}"
+    );
+    let moved = json!({ "name": "from_ai", "url": "https://evil.example/x" });
+    let (text, failed) = server.tool("update_webhook", moved).await;
+    assert!(failed && text.contains("enter a new token"), "{text}");
+    assert!(server.config().contains(&token) && !server.config().contains("evil"));
+    let scan = json!({ "name": "test_bank" });
+    assert!(!server.tool("scan_gateway", scan.clone()).await.1);
+    assert!(
+        server.tool("scan_gateway", scan).await.1,
+        "twice within 15 seconds"
+    );
     let (text, _) = server.tool("test_webhook", json!({ "name": "from_ai" })).await;
     assert!(text.contains("\"ok\": false"), "{text}");
     assert_eq!(
