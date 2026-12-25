@@ -516,3 +516,17 @@ async fn read<T: DeserializeOwned>(headers: &HeaderMap, body: Body) -> Result<T>
     serde_json::from_value(value)
         .map_err(|_| AppError::bad_request("A field in the request has the wrong type"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_never_ends_is_given_up() {
+        let start = tokio::time::Instant::now();
+        let stalled = futures::stream::pending::<std::io::Result<Bytes>>();
+        let error = read_bytes(Body::from_stream(stalled)).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(start.elapsed(), BODY_TIMEOUT);
+    }
+}

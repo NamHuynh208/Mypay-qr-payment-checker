@@ -363,3 +363,56 @@ fn not_found() -> AppError {
 fn unsupported() -> AppError {
     AppError::bad_request("Unsupported bank")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::gates::device::Device;
+    use crate::settings::Settings;
+
+    #[tokio::test]
+    async fn a_device_id_is_saved_with_the_browser_it_belongs_to() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("config.yml");
+        std::fs::write(&config, "gateways: {}\n").unwrap();
+        let mut settings = Settings::for_embedding(config);
+        settings.gateway_auto_cron = false;
+        settings.gateway_prelogin = false;
+        let app = App::start(settings).unwrap();
+        let web = Web {
+            auth: super::super::AdminAuth::new(app.settings.clone(), app.db.clone()),
+            app,
+            manual_scans: Default::default(),
+            editing_banks: Default::default(),
+        };
+        let found = Device {
+            id: "id-from-the-window".into(),
+            user_agent: "Browser of the window".into(),
+        };
+        let window = web.app.devices.find_for_test(GateType::Vcbbank, found);
+        let bank = |name: &str, gate_type: &str, window: &str| -> BankInput {
+            serde_json::from_value(json!({
+                "name": name, "type": gate_type, "loginId": "0911111111", "password": "p",
+                "account": "123", "enabled": false, "deviceId": "typed", "userAgent": "Typed",
+                "deviceFromWindow": window,
+            }))
+            .unwrap()
+        };
+        // Neither another window nor another bank gets it.
+        for (gate_type, window) in [("VCBBANK", "other"), ("TPBANK", &window[..])] {
+            let refused = web.create_bank(bank("bank_1", gate_type, window)).await;
+            assert_eq!(refused.err().unwrap().status, 400);
+        }
+
+        let saved = web.create_bank(bank("bank_1", "VCBBANK", &window)).await.unwrap();
+        assert_eq!(saved.user_agent, "Browser of the window");
+        assert!(!json!(saved).to_string().contains("id-from-the-window"));
+        let entry = web.app.config.gateway("bank_1").unwrap().unwrap();
+        assert_eq!(entry["device_id"], "id-from-the-window");
+        assert_eq!(entry["user_agent"], "Browser of the window");
+        // It is forgotten once a bank has it.
+        let again = web.create_bank(bank("bank_2", "VCBBANK", &window)).await;
+        assert_eq!(again.err().unwrap().status, 400);
+    }
+}

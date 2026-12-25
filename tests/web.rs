@@ -221,6 +221,21 @@ async fn login_opens_the_dashboard() {
         let answer = server.send("DELETE", "/api/admin/webhooks/x", &headers, "").await;
         assert_eq!(answer.status, status, "{site}");
     }
+    // Nor can it use the MCP server, whose tools change the same things.
+    let authorization = format!("Bearer {PASSWORD}");
+    for (site, status) in [("cross-site", 403), ("same-origin", 200)] {
+        let headers = [
+            ("authorization", authorization.as_str()),
+            ("content-type", "application/json"),
+            ("sec-fetch-site", site),
+        ];
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        assert_eq!(
+            server.send("POST", "/mcp", &headers, ping).await.status,
+            status,
+            "{site}"
+        );
+    }
     // Browsers that leave out sec-fetch-site still name the page the request came from.
     for (origin, status) in [
         ("https://evil.example", 403),
@@ -969,6 +984,8 @@ async fn mcp() {
         let batch = Value::Array((0..size).map(ping).collect());
         assert_eq!(server.call("POST", "/mcp", batch).await.status, 400, "{size}");
     }
+    let large = json!("x".repeat(110_000));
+    assert_eq!(server.call("POST", "/mcp", large).await.status, 413);
     assert_eq!(server.call("POST", "/mcp", json!({ "x": 1 })).await.status, 400);
     for method in ["GET", "DELETE"] {
         assert_eq!(server.call(method, "/mcp", Value::Null).await.status, 405);

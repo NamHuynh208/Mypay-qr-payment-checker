@@ -146,6 +146,19 @@ impl DeviceFinder {
         })
     }
 
+    /// As if the owner had logged in, without a window.
+    #[cfg(test)]
+    pub fn find_for_test(&self, gate_type: GateType, device: Device) -> String {
+        let id = random_hex(8);
+        *self.0.lock().unwrap() = Search {
+            id: id.clone(),
+            gate_type: Some(gate_type),
+            device: Some(device),
+            ..Default::default()
+        };
+        id
+    }
+
     /// Closes this window and forgets what it found. False when another one took its place.
     pub fn close(&self, id: &str) -> bool {
         let mut search = self.0.lock().unwrap();
