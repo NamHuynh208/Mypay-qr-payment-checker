@@ -55,11 +55,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_settings() -> anyhow::Result<Settings> {
-    // vars() would panic on any variable that is not valid Unicode.
-    let mut vars = std::env::vars_os()
+/// vars() would panic on any variable that is not valid Unicode.
+fn env_vars() -> std::collections::HashMap<String, String> {
+    std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
+        .collect()
+}
+
+fn load_settings() -> anyhow::Result<Settings> {
+    let mut vars = env_vars();
     settings::prepare_env(&std::env::current_dir()?, &mut vars)?;
     Settings::from_vars(&vars)
         .context("Check the .env file (sample: .env.example) and config/mypay.env, then try again")
@@ -180,9 +184,12 @@ fn import_payments() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// For Docker, whose image has no curl.
+/// For Docker, whose image has no curl. It runs this as root, so it must not create files:
+/// Mypay itself is a normal user there and could not read them.
 fn healthcheck() -> anyhow::Result<()> {
-    service::answers(load_settings()?.address())
+    let mut vars = env_vars();
+    settings::read_env(&std::env::current_dir()?, &mut vars)?;
+    service::answers(settings::address(&vars)?)
 }
 
 fn install() -> anyhow::Result<()> {

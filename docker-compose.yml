@@ -27,7 +27,10 @@ services:
         required: false
     environment:
       PORT: "3001"
+      # Fixed, because a .env written for the app can say otherwise. A container has no screen.
+      MYPAY_HOST: 0.0.0.0
+      CHROME_PATH: /usr/bin/chromium
+      TECHCOMBANK_HEADLESS: "true"
+      ACB_MANUAL_LOGIN: "false"
       # Optional: lets MB Bank and ACB log in without you typing the captcha.
       CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
-      # A container has no screen to show the browser on.
-      TECHCOMBANK_HEADLESS: "${TECHCOMBANK_HEADLESS:-true}"

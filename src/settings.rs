@@ -105,6 +105,7 @@ impl Settings {
             number(key, default, min, max).map(Duration::from_secs_f64)
         };
 
+        let address = address(vars)?;
         let gateway_api_token = text("GATEWAY_API_TOKEN").unwrap_or_default();
         if gateway_api_token.chars().count() < 32 {
             bail!("GATEWAY_API_TOKEN needs at least 32 characters");
@@ -115,13 +116,8 @@ impl Settings {
         }
 
         Ok(Self {
-            host: match text("MYPAY_HOST") {
-                Some(host) => host
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("MYPAY_HOST must be an IPv4 address"))?,
-                None => Ipv4Addr::LOCALHOST,
-            },
-            port: number("PORT", 3001.0, 0.0, 65535.0)? as u16,
+            host: *address.ip(),
+            port: address.port(),
             config_path: config_path(vars),
             browser_data_dir: PathBuf::from(".browser-data"),
             captcha_api_base_url: text("CAPTCHA_API_BASE_URL")
@@ -174,6 +170,21 @@ impl Settings {
     }
 }
 
+/// Where the server listens. The health check needs only this.
+pub fn address(vars: &HashMap<String, String>) -> Result<SocketAddrV4> {
+    let text = |key, default| match vars.get(key).map(|value| value.trim()) {
+        None | Some("") => default,
+        Some(value) => value,
+    };
+    let Ok(host) = text("MYPAY_HOST", "127.0.0.1").parse() else {
+        bail!("MYPAY_HOST must be an IPv4 address");
+    };
+    let Ok(port) = text("PORT", "3001").parse() else {
+        bail!("PORT must be a number from 0 to 65535");
+    };
+    Ok(SocketAddrV4::new(host, port))
+}
+
 fn config_path(vars: &HashMap<String, String>) -> PathBuf {
     match vars.get("PAYMENT_CONFIG_PATH") {
         Some(path) if !path.is_empty() => PathBuf::from(path),
@@ -189,24 +200,27 @@ const SETTINGS_HEADER: &str = "# Created by Mypay. Keep this file private.
 SIMULATOR=false
 ";
 
-/// Makes a fresh install start without hand-written config: fills `vars` from
-/// .env and then <config dir>/mypay.env, creating config.yml and any missing
-/// secret. Values already in `vars` always win.
-pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()> {
+/// Fills `vars` from .env and then <config dir>/mypay.env, whose path it returns.
+/// Values already in `vars` always win.
+pub fn read_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<PathBuf> {
     load_into(&cwd.join(".env"), vars)?;
+    let settings_path = cwd.join(config_path(vars)).with_file_name("mypay.env");
+    load_into(&settings_path, vars)?;
+    Ok(settings_path)
+}
 
+/// Makes a fresh install start without hand-written config: `read_env`, then creates
+/// config.yml and any missing secret.
+pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()> {
+    let settings_path = read_env(cwd, vars)?;
     let config_path = cwd.join(config_path(vars));
-    let config_dir = config_path.parent().unwrap_or(cwd).to_path_buf();
-    std::fs::create_dir_all(&config_dir)?;
+    std::fs::create_dir_all(config_path.parent().unwrap_or(cwd))?;
     if !config_path.exists() {
         crate::payment_config::write_private(
             &config_path,
             b"gateways: {}\nwebhooks: {}\nbots: {}\nproxies: {}\n",
         )?;
     }
-
-    let settings_path = config_dir.join("mypay.env");
-    load_into(&settings_path, vars)?;
 
     let set = |vars: &HashMap<String, String>, key: &str| !is_blank(vars.get(key));
     if vars
@@ -325,6 +339,20 @@ mod tests {
             assert_eq!(first[key], second[key]);
         }
         assert_eq!(saved, mypay_env(dir.path()));
+    }
+
+    #[test]
+    fn reading_the_address_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut found = vars(&[("MYPAY_HOST", " 0.0.0.0 ")]);
+        read_env(dir.path(), &mut found).unwrap();
+        assert_eq!(address(&found).unwrap().to_string(), "0.0.0.0:3001");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        std::fs::create_dir(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join("config/mypay.env"), "PORT=3005\n").unwrap();
+        read_env(dir.path(), &mut found).unwrap();
+        assert_eq!(address(&found).unwrap().port(), 3005);
     }
 
     #[test]

@@ -75,6 +75,7 @@ Will be released as 0.2.0.
 - With `SERVICE_DOMAIN`, Mypay keeps trying until Telegram accepts its address.
 - One damaged row in `mypay.db`, or a strange number for `change_interval_in_sec`, no longer stops Mypay.
 - `mypay uninstall` on Windows can no longer end another program that got the number of an old Mypay process.
+- With Docker, settings in `.env` that only fit the app (`MYPAY_HOST`, `CHROME_PATH`, `TECHCOMBANK_HEADLESS`, `ACB_MANUAL_LOGIN`) no longer break Mypay, and the health check no longer creates files that Mypay cannot read.
 
 ### Security
 

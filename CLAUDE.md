@@ -47,7 +47,8 @@ Commands of the `mypay` binary:
   Task Scheduler (`src/service.rs`), which start the internal command `mypay background`.
 - `mypay embed`: JSON-lines engine on stdin/stdout for the `npm/` package.
 - `mypay import-payments`: load a JSON list of transactions from stdin into `config/mypay.db`.
-- `mypay healthcheck`: exit 0 if the server on `PORT` answers `/login`.
+- `mypay healthcheck`: exit 0 if the server on `PORT` answers `/login`. Docker runs it as root, so
+  it must not create files.
 - `mypay --version`: print the version.
 
 Checks before finishing a change:
