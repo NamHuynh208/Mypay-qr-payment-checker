@@ -8,7 +8,7 @@
    git push origin v0.2.0
    ```
 
-3. Watch the **Release** workflow. It builds the `ghcr.io/namhuynh208/mypay` image for `linux/amd64` and `linux/arm64`, compiles the program for Linux, macOS and Windows, and packs the npm package.
+3. Watch the **Release** workflow. It first runs the whole [CI](../.github/workflows/ci.yml), including Windows and macOS, and then builds the `ghcr.io/namhuynh208/mypay` image for `linux/amd64` and `linux/arm64`, compiles the program for Linux, macOS and Windows, and packs the npm package.
 4. Check that the GitHub Release contains a program for each system, `mypay-<version>.tgz`, `install.ps1`, `install.sh`, `docker-compose.yml` and `SHA256SUMS`.
 5. For the first release, make both the repository and the `mypay` container package **public**, and turn on **Settings → Security → Private vulnerability reporting**. The install commands do not work while either is private.
 6. Try the [install command](installation.md#one-command-recommended) on a machine that is not logged in to the registry, and [try the npm package with the fake bank](embedding-nodejs.md#try-it-without-a-bank).

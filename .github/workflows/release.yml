@@ -8,6 +8,9 @@ permissions:
 env:
   IMAGE: ghcr.io/namhuynh208/mypay
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -26,7 +29,7 @@ jobs:
           '
 
   image:
-    needs: check
+    needs: [ci, check]
     permissions:
       contents: read
       packages: write
@@ -87,11 +90,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - working-directory: /tmp/digests
         run: |
+          # shellcheck disable=SC2046 # one argument per digest
           docker buildx imagetools create -t "$IMAGE:${GITHUB_REF_NAME#v}" -t "$IMAGE:latest" \
             $(printf "$IMAGE@sha256:%s " *)
 
   binary:
-    needs: check
+    needs: [ci, check]
     permissions:
       contents: read
     strategy:
@@ -163,7 +167,7 @@ jobs:
         run: |
           mkdir -p release
           cp npm/bin/mypay-* npm/*.tgz scripts/install.ps1 scripts/install.sh docker-compose.yml release/
-          (cd release && sha256sum * > ../SHA256SUMS)
+          (cd release && sha256sum -- * > ../SHA256SUMS)
           mv SHA256SUMS release/SHA256SUMS
       - run: gh release create "$GITHUB_REF_NAME" release/* --generate-notes
         env:

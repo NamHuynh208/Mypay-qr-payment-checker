@@ -44,7 +44,7 @@ main() {
   if [ -f "$dir/docker-compose.yml" ] && [ ! -e "$dir/config/mypay.db" ] &&
     compose config --services | grep -qx redis; then
     echo 'Moving the transaction history from Redis to the new version...'
-    compose up -d redis && sleep 2 && compose exec -T redis redis-cli --raw get payments >"$payments_file" ||
+    { compose up -d redis && sleep 2 && compose exec -T redis redis-cli --raw get payments >"$payments_file"; } ||
       fail 'Could not read the transaction history from Redis. Your old data is untouched, run this command again.'
     docker compose -f "$new_compose" run --rm -T app mypay import-payments <"$payments_file" ||
       fail 'Could not move the transaction history to the new version. Your old data is untouched, run this command again.'

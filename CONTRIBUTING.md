@@ -25,6 +25,8 @@ cargo build
 cd npm && MYPAY_BINARY=../target/debug/mypay npm test
 ```
 
+CI runs the same checks and also looks at the scripts, links between documents, sample shops, Docker image, and the security advisories and licenses of the libraries. A new library with a license that is not in [deny.toml](deny.toml) fails the check.
+
 ## Pull requests
 
 - Solve one thing per pull request. New logic needs a test.
