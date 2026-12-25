@@ -76,7 +76,7 @@ The user adds a webhook on the dashboard. Mypay sends every incoming transaction
 }
 ```
 
-The token is in the body, not in a header. Mypay tries up to 3 times until it gets a 2xx status.
+The token is in the body, not in a header. Until it gets a 2xx status, Mypay tries again for about a day (9 times, with pauses that grow from 1 minute to 12 hours). It does not follow redirects, so register the final address, with `https://` outside your own network.
 
 Required:
 

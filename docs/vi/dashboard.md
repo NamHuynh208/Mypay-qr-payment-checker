@@ -4,7 +4,7 @@
 
 ## Đăng nhập
 
-Mặc định dashboard dùng mật khẩu `ADMIN_PASSWORD` trong `config/mypay.env`. Mỗi phiên kéo dài 7 ngày, và đổi mật khẩu sẽ đăng xuất mọi người. Sau 5 lần sai mật khẩu trong một phút, mọi người phải chờ một phút.
+Mặc định dashboard dùng mật khẩu `ADMIN_PASSWORD` trong `config/mypay.env`. Mỗi phiên kéo dài 7 ngày, và đổi mật khẩu sẽ đăng xuất mọi người. Sau 5 lần sai mật khẩu trong một phút, trình duyệt mới phải chờ một phút. Trình duyệt bạn từng đăng nhập được đếm riêng, nên người lạ không khóa được bạn ở đó.
 
 ### Cloudflare Access thay cho mật khẩu
 
@@ -58,7 +58,7 @@ Bật trong **Cài đặt**, hoặc bấm **Thử ngay** ở trang tổng quan. 
 
 ## Hàng đợi gửi
 
-`/admin/queues` liệt kê mọi lần gửi tới webhook và bot. Lọc theo trạng thái (**Tất cả**, **Lỗi**, **Đang chờ**, **Đã gửi**) và bấm **Gửi lại** ở lần bị lỗi. Trang này dùng chung đăng nhập với dashboard.
+`/admin/queues` liệt kê mọi lần gửi tới webhook và bot. Lọc theo trạng thái (**Tất cả**, **Lỗi**, **Đang chờ**, **Đã gửi**) và bấm **Gửi lại** ở lần bị lỗi, kể cả khi Mypay vẫn đang tự thử lại. Trang này dùng chung đăng nhập với dashboard.
 
 ## MCP server
 

@@ -4,7 +4,7 @@
 
 ## Logging in
 
-By default the dashboard uses the password `ADMIN_PASSWORD` from `config/mypay.env`. A session lasts 7 days, and changing the password logs everyone out. After 5 wrong passwords within a minute, everyone has to wait one minute.
+By default the dashboard uses the password `ADMIN_PASSWORD` from `config/mypay.env`. A session lasts 7 days, and changing the password logs everyone out. After 5 wrong passwords within a minute, new browsers have to wait one minute. Browsers you have logged in with before are counted separately, so a stranger cannot lock you out of them.
 
 ### Cloudflare Access instead of the password
 
@@ -58,7 +58,7 @@ Turn it on in **Settings**, or press **Try it** on the overview page. `SIMULATOR
 
 ## Delivery queue
 
-`/admin/queues` lists every webhook and bot delivery. Filter by status (**All**, **Failed**, **Waiting**, **Sent**) and press **Send again** on a failed one. It uses the same login as the dashboard.
+`/admin/queues` lists every webhook and bot delivery. Filter by status (**All**, **Failed**, **Waiting**, **Sent**) and press **Send again** on one that failed, also while Mypay is still trying. It uses the same login as the dashboard.
 
 ## MCP server
 

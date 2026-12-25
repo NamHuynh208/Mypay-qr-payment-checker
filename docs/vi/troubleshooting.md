@@ -6,7 +6,7 @@
 
 - **Không mở được `localhost:3001`:** với bản ứng dụng, chạy lại `./mypay install`. Với Docker, kiểm tra Docker Desktop đang chạy, rồi chạy `docker compose ps`. Nếu chương trình khác đang dùng cổng 3001, thêm `PORT=3002` vào `.env` rồi chạy lại `./mypay install` hoặc `docker compose up -d`.
 - **Quên mật khẩu dashboard:** mở `config/mypay.env`, hoặc chạy `docker compose exec app cat config/mypay.env`.
-- **Nhập sai mật khẩu quá nhiều lần:** chờ một phút.
+- **Nhập sai mật khẩu quá nhiều lần:** chờ một phút, hoặc dùng trình duyệt bạn từng đăng nhập.
 - **Webhook không tới được web chạy cùng máy:** bên trong Docker, `localhost` là chính container. Dùng `http://host.docker.internal:<port>/...`.
 
 ## Cannot connect to the Docker daemon
@@ -22,6 +22,10 @@ Phần `Server` phải hiện thông tin chi tiết, không phải dòng `Cannot
 ## Không tìm thấy Chrome hoặc Chromium
 
 MB Bank, ACB và Techcombank cần Chrome, Chromium hoặc Edge. Nếu không dùng Docker, hãy cài một trong số đó hoặc đặt `CHROME_PATH` tới file chạy của trình duyệt.
+
+## Mypay ngừng đăng nhập ngân hàng
+
+Ngân hàng đã từ chối đăng nhập. Mypay không gửi lại mật khẩu sai, để ngân hàng không khóa tài khoản. Hãy kiểm tra bạn vẫn đăng nhập được trên trang web của ngân hàng, rồi sửa ngân hàng trên dashboard, nhập lại thông tin đăng nhập và lưu. Nếu ngân hàng trả lời không rõ lý do, Mypay tự thử lại sau 5 phút, rồi sau 30 phút, 2 giờ và 6 giờ.
 
 ## Sai captcha
 

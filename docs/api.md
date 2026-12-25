@@ -12,7 +12,9 @@
    - the receiving account,
    - the amount,
    - the transfer description,
-   - a time no earlier than two minutes before the request was created.
+   - a time no earlier than two minutes before the request was created. If the bank only gives the date, the whole day counts.
+
+   One transfer pays for one request only.
 
 Every call in steps 2 to 5 needs `Authorization: Bearer <GATEWAY_API_TOKEN>`. Call the API from your backend only and never expose this token to a browser.
 
@@ -133,7 +135,7 @@ A webhook only receives transactions that match both regexes. Mypay sends this J
 }
 ```
 
-Deliveries are stored in `config/mypay.db` and tried up to three times, with pauses of 1 and 2 minutes, until your server answers with a 2xx status. Check the `token`, and ignore a `transaction_id` you have already handled. [AGENTS.md](../AGENTS.md#webhook) lists the full rules for a safe receiver.
+Deliveries are stored in `config/mypay.db` and tried again until your server answers with a 2xx status: 9 times within about a day, with pauses that grow from 1 minute to 12 hours. Redirects are not followed, so enter the final address. Use `https://` outside your own network, because the token is part of the request. Check the `token`, and ignore a `transaction_id` you have already handled. If a bank uses a reference again for another transfer, Mypay adds the day and the amount to it (`...#20261225-50000`), so the id stays unique. [AGENTS.md](../AGENTS.md#webhook) lists the full rules for a safe receiver.
 
 ### Try webhooks on your own machine
 
@@ -192,6 +194,6 @@ curl -X POST http://localhost:3001/api/public/check \
   -d '{"content":"PAY7K2M9XQAB","amount":50000}'
 ```
 
-The order code needs at least 6 letters or digits. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
+The order code needs at least 6 letters or digits. Give all codes the same length, so that no code is part of another one. A transfer that has paid for one code is not counted for another. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
 
 The answer is `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`; 401 for a wrong token, 400 for invalid data, 503 when the bank cannot be read.

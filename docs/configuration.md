@@ -22,6 +22,7 @@ Banks, webhooks, bots and proxies are configured in `config/config.yml` or on th
 | `PAYMENT_CHECK_MAX_ATTEMPTS`     | `2`                 | Maximum number of history reads in one verification. |
 | `CAPTCHA_API_BASE_URL`           | Not set             | Base URL of the captcha service for MB Bank and ACB (`POST {url}/resolver`). Without it, you type the captcha on the dashboard. With Docker, set `CAPTCHA_API_BASE_URL_DOCKER` in `.env` instead; for a service on the same machine use `http://host.docker.internal:<port>`. Vietcombank captchas are read locally. |
 | `CHROME_PATH`                    | Detected            | Path to Chrome, Chromium or Edge for MB Bank, ACB and Techcombank. |
+| `CHROME_SANDBOX`                 | `true`              | `false` starts Chromium on Linux without its sandbox. The Docker image sets this by itself where the sandbox is not possible. |
 | `TECHCOMBANK_HEADLESS`           | `false`             | `true` hides the Techcombank browser (Docker sets `true`). `false` opens a browser window and only works outside Docker. |
 | `TECHCOMBANK_LOGIN_TIMEOUT_MS`   | `300000`            | How long to wait for you to approve the Techcombank login, in milliseconds. |
 | `ACB_SAFEKEY_CONSOLE`            | `false`             | Enter the six-digit ACB SafeKey in the terminal. |

@@ -132,6 +132,10 @@ pub struct Payment {
 requests never call the bank in parallel. The proxy is read again with
 `Proxies::get()` before every operation because its IP address can rotate.
 
+A bank that refuses a login must answer with `refused()` (`src/gates/mod.rs`), which makes a
+`LoginRefused`. `GateManager` then stops logging in: until the bank is saved again when the
+details are wrong (`for_good`), otherwise for `LOGIN_PAUSES`. Never repeat a refused password.
+
 `ScanSettings` (`src/settings.rs`) holds the scan intervals. The environment gives the first
 values, `settings.scan` in `config.yml` wins (`PUT /api/admin/settings/scan`), and
 `GateManager::set_scan_settings()` applies a change to running loops at once.
@@ -150,7 +154,8 @@ running for 5 more minutes and reuses scan results for up to 10 seconds. Verific
 follows `PAYMENT_CHECK_TIMEOUT_SEC`, `PAYMENT_CHECK_INTERVAL_SEC` and
 `PAYMENT_CHECK_MAX_ATTEMPTS`. A match needs the receiving account, the amount, the
 description (normalized to uppercase ASCII letters and digits) and the time
-(`>= created_at - 120s`).
+(`>= created_at - 120s`, or the same day when the bank gives no time). `Claims` remembers in
+memory which code each transfer has paid for, so it never pays for two.
 
 ### Embedded library (`npm/` and `src/embed.rs`)
 
@@ -171,7 +176,8 @@ GateManager / Checkout
   -> background workers deliver to webhooks, Telegram, Discord and email
 ```
 
-`Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite,
+`Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite (the same id
+with another amount, or 3 days apart, is another transfer and gets `#<day>-<amount>` added),
 deletes transactions older than 180 days and keeps at most the 500 latest in memory.
 
 ### Web, admin and MCP
@@ -182,7 +188,9 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
 - `src/web/auth.rs`: `AdminAuth` and `CfAccess`. With both `CF_ACCESS_TEAM_DOMAIN` and
   `CF_ACCESS_AUD`, only Cloudflare Access is used (the `Cf-Access-Jwt-Assertion` JWT is
   verified). Otherwise `ADMIN_PASSWORD` is used (a `mypay_session` cookie signed with HMAC
-  for 7 days, or Bearer, limited to 5 wrong attempts per minute).
+  for 7 days, or Bearer, limited to 5 wrong attempts per minute). The browser keeps the cookie
+  for a year: an expired one still proves an earlier login, and those browsers have their own
+  limit, so strangers cannot lock the owner out.
   `ADMIN_AUTH_DISABLED=true` is for local use only.
 - `src/web/admin.rs`: overview, bank CRUD and toggle (answers `400` with a reason for
   invalid settings), interactive login, transactions, simulation.
@@ -204,10 +212,11 @@ is not a credential.
 ### Queue, bots and webhooks
 
 - `src/jobs.rs`: the SQLite queue (`jobs`) and workers for `JobKind::Webhook` and
-  `JobKind::Bot`. At most 3 attempts (after 1 minute, then 2 minutes). `done` jobs are
+  `JobKind::Bot`. At most 9 attempts in about 22 hours (`PAUSES`). `done` jobs are
   deleted after 72 hours and `failed` jobs after 720 hours.
 - `src/webhooks.rs`: load, save, remove and test webhooks, filter by `Conditions`
   (`fancy_regex` imitates JavaScript's `RegExp(..., 'gmi')`), constant-time token comparison.
+  Redirects are never followed, because the body holds the token.
 - `src/bots/mod.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise), Discord
   webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token) and email, edited
   through `/api/admin/bots`. One `Listener` per Telegram token, however many entries use it.
@@ -351,6 +360,9 @@ When adding a field:
 - Never log passwords, tokens, cookies, SafeKeys, OTPs, the full configuration or URLs that
   contain secrets (use `error.without_uri()` on `wreq` errors).
 - The server listens on `127.0.0.1` unless `MYPAY_HOST` is set (the Docker image sets `0.0.0.0`).
+- `scripts/docker-entrypoint.sh` starts the container as root, gives `config/` and `.browser-data/`
+  to a normal user and runs Mypay as that user. It sets `CHROME_SANDBOX=false` where Docker does
+  not allow the namespaces that Chromium's sandbox needs (`seccomp=unconfined` in the Compose files).
 - Payment requests live in memory only. A restart loses the ones still waiting.
 - The `PaymentCheck` log line never contains credentials or transfer descriptions.
 - `/payments`, `/api/payment-requests*` and `/gateways/*` use `AdminAuth::check_api_token()`

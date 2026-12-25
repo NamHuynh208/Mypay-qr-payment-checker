@@ -12,7 +12,9 @@
    - tài khoản nhận,
    - số tiền,
    - nội dung chuyển khoản,
-   - thời gian không sớm hơn hai phút trước khi tạo yêu cầu.
+   - thời gian không sớm hơn hai phút trước khi tạo yêu cầu. Nếu ngân hàng chỉ cho biết ngày thì tính cả ngày đó.
+
+   Mỗi giao dịch chỉ thanh toán cho một yêu cầu.
 
 Mọi lần gọi ở bước 2 đến 5 đều cần `Authorization: Bearer <GATEWAY_API_TOKEN>`. Chỉ gọi API từ backend và không bao giờ để lộ token này ra trình duyệt.
 
@@ -133,7 +135,7 @@ Webhook chỉ nhận giao dịch khớp cả hai regex. Mypay gửi JSON này tr
 }
 ```
 
-Các lần gửi được lưu trong `config/mypay.db` và thử tối đa ba lần, cách nhau 1 và 2 phút, tới khi server của bạn trả về mã 2xx. Hãy kiểm tra `token`, và bỏ qua `transaction_id` đã xử lý. [AGENTS.md](../../AGENTS.md#webhook) có đủ quy tắc để nhận webhook an toàn.
+Các lần gửi được lưu trong `config/mypay.db` và thử lại tới khi server của bạn trả về mã 2xx: 9 lần trong khoảng một ngày, giãn cách tăng dần từ 1 phút tới 12 giờ. Mypay không đi theo chuyển hướng, nên hãy nhập địa chỉ cuối cùng. Ngoài mạng nội bộ, hãy dùng `https://` vì token nằm trong yêu cầu. Hãy kiểm tra `token`, và bỏ qua `transaction_id` đã xử lý. Nếu ngân hàng dùng lại một mã tham chiếu cho giao dịch khác, Mypay thêm ngày và số tiền vào mã (`...#20261225-50000`) để mã không bị trùng. [AGENTS.md](../../AGENTS.md#webhook) có đủ quy tắc để nhận webhook an toàn.
 
 ### Thử webhook trên máy của bạn
 
@@ -192,6 +194,6 @@ curl -X POST http://localhost:3001/api/public/check \
   -d '{"content":"PAY7K2M9XQAB","amount":50000}'
 ```
 
-Mã đơn cần ít nhất 6 chữ cái hoặc chữ số. Mypay tìm mã này trong nội dung đã chuẩn hóa của các khoản chuyển trong 24 giờ qua có đúng số tiền. Kết quả được dùng lại trong 10 giây. Sau mỗi lần gọi, Mypay quét thêm 5 phút (mặc định mỗi 5 giây), nên khoản chuyển tới muộn hơn vẫn kích hoạt webhook.
+Mã đơn cần ít nhất 6 chữ cái hoặc chữ số. Hãy đặt mọi mã dài bằng nhau, để không mã nào nằm trong mã khác. Giao dịch đã thanh toán cho một mã sẽ không được tính cho mã khác. Mypay tìm mã này trong nội dung đã chuẩn hóa của các khoản chuyển trong 24 giờ qua có đúng số tiền. Kết quả được dùng lại trong 10 giây. Sau mỗi lần gọi, Mypay quét thêm 5 phút (mặc định mỗi 5 giây), nên khoản chuyển tới muộn hơn vẫn kích hoạt webhook.
 
 Câu trả lời là `{"paid": true, "payment": {...}}` hoặc `{"paid": false, "payment": null}`; 401 nếu sai token, 400 nếu dữ liệu không hợp lệ, 503 nếu không đọc được ngân hàng.

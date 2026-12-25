@@ -22,6 +22,7 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `PAYMENT_CHECK_MAX_ATTEMPTS`     | `2`                 | Số lần đọc lịch sử tối đa trong một lần xác nhận. |
 | `CAPTCHA_API_BASE_URL`           | Chưa đặt            | Địa chỉ dịch vụ giải captcha cho MB Bank và ACB (`POST {url}/resolver`). Không có thì bạn tự nhập captcha trên dashboard. Với Docker, đặt `CAPTCHA_API_BASE_URL_DOCKER` trong `.env`; nếu dịch vụ chạy cùng máy, dùng `http://host.docker.internal:<port>`. Captcha của Vietcombank được đọc ngay trên máy. |
 | `CHROME_PATH`                    | Tự tìm              | Đường dẫn tới Chrome, Chromium hoặc Edge cho MB Bank, ACB và Techcombank. |
+| `CHROME_SANDBOX`                 | `true`              | `false` chạy Chromium trên Linux không có sandbox. Image Docker tự đặt giá trị này ở nơi không dùng được sandbox. |
 | `TECHCOMBANK_HEADLESS`           | `false`             | `true` ẩn trình duyệt Techcombank (Docker đặt `true`). `false` mở cửa sổ trình duyệt và chỉ chạy được ngoài Docker. |
 | `TECHCOMBANK_LOGIN_TIMEOUT_MS`   | `300000`            | Thời gian chờ bạn duyệt đăng nhập Techcombank, tính bằng mili giây. |
 | `ACB_SAFEKEY_CONSOLE`            | `false`             | Nhập SafeKey 6 số của ACB trong cửa sổ lệnh. |

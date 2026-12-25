@@ -34,7 +34,7 @@ Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận 
 
 - **Mười ngân hàng Việt Nam**, mỗi ngân hàng có [tình trạng kiểm thử](#ngân-hàng-hỗ-trợ) riêng.
 - **Một chương trình nhỏ gọn.** Viết bằng Rust, có sẵn cơ sở dữ liệu SQLite. Không cần Redis, hàng đợi hay dịch vụ nào khác.
-- **Webhook tự gửi lại.** Mỗi lần gửi đều được lưu, thử tối đa ba lần, và gửi lại được từ dashboard.
+- **Webhook tự gửi lại.** Mỗi lần gửi đều được lưu, thử lại trong khoảng một ngày nếu lỗi, và gửi lại được từ dashboard.
 - **Dashboard** quản lý ngân hàng, giao dịch và webhook, mặc định bảo vệ bằng mật khẩu tự tạo khi cài (Cloudflare Access là tùy chọn). Mặc định là tiếng Việt, có tiếng Anh và chế độ tối trong **Cài đặt**.
 - **Giả lập** với một ngân hàng giả, để bạn làm và thử mọi thứ trước khi kết nối ngân hàng thật.
 - **Thông báo qua Telegram, Discord và email** khi có tiền về hoặc ngân hàng gặp lỗi, kèm báo cáo hằng ngày, cài ngay trên dashboard.

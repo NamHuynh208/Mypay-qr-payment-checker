@@ -6,7 +6,7 @@ Read the end of `mypay.log` (app) or run `docker compose logs --tail 50 app` (Do
 
 - **`localhost:3001` does not open:** with the app, run `./mypay install` again. With Docker, check that Docker Desktop is running, then run `docker compose ps`. If another program uses port 3001, add `PORT=3002` to `.env` and run `./mypay install` or `docker compose up -d` again.
 - **Forgotten dashboard password:** open `config/mypay.env`, or run `docker compose exec app cat config/mypay.env`.
-- **Too many wrong passwords:** wait one minute.
+- **Too many wrong passwords:** wait one minute, or use a browser you have logged in with before.
 - **Webhooks do not reach a website on the same machine:** inside Docker, `localhost` is the container itself. Use `http://host.docker.internal:<port>/...`.
 
 ## Cannot connect to the Docker daemon
@@ -22,6 +22,10 @@ The `Server` section must show daemon details, not `Cannot connect to the Docker
 ## Chrome or Chromium was not found
 
 MB Bank, ACB and Techcombank need Chrome, Chromium or Edge. Outside Docker, install one of them or set `CHROME_PATH` to the browser's executable.
+
+## Mypay stopped logging in to the bank
+
+The bank refused the login. Mypay does not send a wrong password again, so that the bank does not lock the account. Check that you can log in on the bank's own website, then edit the bank on the dashboard, correct the login details and save. If the bank's answer was unclear, Mypay tries again by itself after 5 minutes, then after 30 minutes, 2 hours and 6 hours.
 
 ## Wrong captcha
 

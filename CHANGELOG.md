@@ -40,6 +40,25 @@ Will be released as 0.2.0.
 - The login page has a new layout for computers, tablets and phones, and can show the password.
 - API messages, logs and documentation are in English. The dashboard stays in Vietnamese by default and can be switched to English.
 
+- A failed webhook or bot message is tried again for about a day (9 times) instead of 3 times in 3 minutes, and **Send again** also works while it waits.
+- Webhooks do not follow redirects. Enter the final address.
+- The Docker image runs Mypay as a normal user instead of root. The files of an older installation are handed over at the first start.
+
+### Fixed
+
+- A login that the bank refuses is no longer repeated every few seconds, which could lock the bank account. Mypay stops until you correct the login details, or waits longer each time if the reason is unclear.
+- One transfer can no longer pay for two orders.
+- A transfer is no longer dropped when the bank uses its reference again on another day.
+- Money leaving an MB Bank account is no longer reported as an incoming transfer of 0 đ.
+- Transfers for which the bank only gives the date now match their order.
+- A stranger who keeps entering wrong passwords no longer locks the owner out of a browser that was logged in before.
+
+### Security
+
+- The webhook token is not sent on to an address that the webhook redirects to, and the dashboard warns about `http://` addresses outside your own network.
+- Chromium runs with its own sandbox in Docker Compose.
+- The release and test workflows use fixed commits of the GitHub Actions they need.
+
 ### Removed
 
 - The USDT gateways (`TRON_USDT_BLOCKCHAIN`, `BEP20_USDT_BLOCKCHAIN`). A USDT transfer carries no order code, so it could never confirm an order. Delete them from `config.yml`, or Mypay will not start.
