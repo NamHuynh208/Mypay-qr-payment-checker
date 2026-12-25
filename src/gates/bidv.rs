@@ -255,7 +255,7 @@ impl Bank for Bidv {
             "captchaValue": captcha,
         });
         let mut result = self.call(cx, &LOGIN, fields).await?;
-        check_success(&result, refused)?;
+        check_success(&result, refused).map_err(|error| super::refused(error.to_string()))?;
 
         match js_string(&result["loginType"]).as_str() {
             "1" => {}

@@ -1,5 +1,5 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext};
 use crate::http;
 use crate::settings::random_hex;
 use crate::types::{js_string, parse_iso, parse_vn_strict, parse_vnd, vn_now, GateType, Payment};
@@ -201,7 +201,11 @@ impl Bank for VietinBank {
             let code = js_string(&result["errorCode"]);
             if !code.contains("CAPTCHA") {
                 let reason = match code.as_str() {
-                    "LOGON_CREDENTIALS_REJECTED" => "wrong username or password".into(),
+                    "LOGON_CREDENTIALS_REJECTED" => {
+                        return Err(refused(
+                            "VietinBank refused the login: wrong username or password".into(),
+                        ))
+                    }
                     "LOGON_ATTEMPTS_EXCEEDED" => "too many login attempts, check in the iPay app".into(),
                     _ => Some(js_string(&result["errorMessage"]))
                         .filter(|message| !message.is_empty())

@@ -1,6 +1,6 @@
 use super::config::GateConfig;
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext};
 use crate::http;
 use crate::types::{js_string, parse_vn_strict, parse_vnd, vn_now, GateType, Payment};
 use anyhow::{bail, Result};
@@ -126,7 +126,11 @@ impl Timo {
         let device_id = js_string(&result["data"]["timoDeviceId"]);
         if result["code"] != 200 || device_id.is_empty() {
             let reason = match result["code"].as_i64() {
-                Some(401) => "wrong phone number or password".into(),
+                Some(401) => {
+                    return Err(refused(
+                        "Timo refused the login: wrong phone number or password".into(),
+                    ))
+                }
                 Some(6777) => "the Timo web version has changed, Mypay needs an update".into(),
                 _ => reason(&result),
             };

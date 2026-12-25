@@ -61,7 +61,13 @@ impl std::error::Error for LoginRefused {}
 pub fn refused(message: String) -> anyhow::Error {
     let text = message.to_lowercase();
     let mentions = |words: &[&str]| words.iter().any(|word| text.contains(word));
-    if mentions(&["captcha", "mã kiểm tra", "mã xác thực", "mã bảo mật"]) {
+    if mentions(&[
+        "captcha",
+        "mã kiểm tra",
+        "mã xác thực",
+        "mã xác nhận",
+        "mã bảo mật",
+    ]) {
         return anyhow::anyhow!(message);
     }
     let for_good = mentions(&[

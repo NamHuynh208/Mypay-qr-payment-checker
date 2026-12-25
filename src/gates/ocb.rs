@@ -1,5 +1,5 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext};
 use crate::http;
 use crate::types::{js_string, parse_iso, parse_vnd, vn_now, vn_zone, GateType, Payment};
 use anyhow::{bail, Context, Result};
@@ -376,7 +376,9 @@ impl Bank for Ocb {
 
             if username.is_some() || password.is_some() {
                 if password_sent {
-                    bail!("OCB refused the login: wrong username or password");
+                    return Err(refused(
+                        "OCB refused the login: wrong username or password".into(),
+                    ));
                 }
                 password_sent = password.is_some();
                 if let Some(name) = username {

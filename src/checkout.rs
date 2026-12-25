@@ -678,8 +678,9 @@ mod tests {
         );
         assert_eq!(bank.scans(), 3);
         *bank.delay.lock().unwrap() = Duration::from_secs(60);
+        sleep(Duration::from_secs(10)).await;
         assert_eq!(c.verify(&r.id).await.unwrap().status, Failed);
-        assert_eq!(start.elapsed(), Duration::from_secs(60));
+        assert_eq!(start.elapsed(), Duration::from_secs(70));
         assert_eq!(bank.scans(), 4);
     }
 

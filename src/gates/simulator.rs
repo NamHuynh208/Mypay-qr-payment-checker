@@ -3,9 +3,11 @@ use crate::types::{GateType, Payment};
 use chrono::Utc;
 use std::sync::Mutex;
 
+pub const NAME: &str = "test_bank";
+
 pub fn config() -> GateConfig {
     GateConfig {
-        name: "test_bank".into(),
+        name: NAME.into(),
         gate_type: GateType::Test,
         enabled: true,
         login_id: None,
@@ -34,18 +36,20 @@ impl Simulator {
         self.payments.lock().unwrap().clone()
     }
 
-    pub fn add(&self, account: &str, amount: i64, content: &str) -> Payment {
-        let payment = Payment {
-            transaction_id: format!("TEST-{}", uuid::Uuid::new_v4()),
-            content: content.to_string(),
-            amount,
-            date: Utc::now(),
-            gate: GateType::Test,
-            account_receiver: account.to_string(),
-        };
+    pub fn add(&self, payment: Payment) {
         let mut payments = self.payments.lock().unwrap();
-        payments.insert(0, payment.clone());
+        payments.insert(0, payment);
         payments.truncate(100);
-        payment
+    }
+}
+
+pub fn payment(account: &str, amount: i64, content: &str) -> Payment {
+    Payment {
+        transaction_id: format!("TEST-{}", uuid::Uuid::new_v4()),
+        content: content.to_string(),
+        amount,
+        date: Utc::now(),
+        gate: GateType::Test,
+        account_receiver: account.to_string(),
     }
 }
