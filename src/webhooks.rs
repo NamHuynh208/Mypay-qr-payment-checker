@@ -88,16 +88,17 @@ impl Conditions {
         }
     }
 
-    /// From the dashboard: blank matches everything, a broken regex is refused.
-    pub fn from_input(content: Option<String>, account: Option<String>) -> Result<Self> {
-        let pattern = |text: Option<String>| {
-            text.as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(".*")
-                .to_owned()
+    /// From the dashboard: blank matches everything, a missing one stays as it was in `old`, and a
+    /// broken regex is refused.
+    pub fn from_input(content: Option<String>, account: Option<String>, old: Option<&Self>) -> Result<Self> {
+        let pattern = |text: Option<String>, old: Option<&String>| {
+            let text = text.as_ref().or(old).map(|text| text.trim());
+            text.filter(|s| !s.is_empty()).unwrap_or(".*").to_owned()
         };
-        let conditions = Conditions::new(pattern(content), pattern(account));
+        let conditions = Conditions::new(
+            pattern(content, old.map(|old| &old.content_regex)),
+            pattern(account, old.map(|old| &old.account_regex)),
+        );
         for (regex, pattern) in conditions
             .compiled
             .iter()
@@ -132,8 +133,14 @@ impl Conditions {
 /// Anyone can try tokens at `POST /api/public/check`, so a new one must be too long to guess.
 const MIN_TOKEN: usize = 16;
 
-fn host(address: &str) -> Option<String> {
-    Some(url::Url::parse(address).ok()?.host_str()?.to_owned())
+/// Whether a token given for `old` may go to `new`: the same server and port, or the same server
+/// from now on through https.
+fn same_server(old: &str, new: &str) -> bool {
+    let (Ok(old), Ok(new)) = (url::Url::parse(old), url::Url::parse(new)) else {
+        return false;
+    };
+    let safer = old.scheme() == "http" && new.scheme() == "https";
+    new.has_host() && old.host() == new.host() && (safer || old.origin() == new.origin())
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -264,8 +271,8 @@ impl Webhooks {
             .cloned()
     }
 
-    /// Creates a webhook, or edits `editing`; a blank token on edit keeps the stored one, unless
-    /// the address moves to another server, which must not learn it.
+    /// Creates a webhook, or edits `editing`, where a missing field keeps its value. A blank token
+    /// does too, unless the address moves to another server, which must not learn it.
     pub async fn save(&self, input: WebhookInput, editing: Option<&str>) -> Result<WebhookInfo> {
         let _guard = self.editing.lock().await;
         let editing = editing.filter(|s| !s.is_empty());
@@ -286,7 +293,8 @@ impl Webhooks {
         if editing.is_none() && existing.is_some() {
             return Err(AppError::bad_request("Webhook name already exists"));
         }
-        let url = input.url.as_deref().unwrap_or_default().trim();
+        let old_url = existing.as_ref().map(|hook| hook.url.as_str());
+        let url = input.url.as_deref().or(old_url).unwrap_or_default().trim();
         if !url.split_once("://").is_some_and(|(scheme, rest)| {
             (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
                 && !rest.is_empty()
@@ -297,21 +305,22 @@ impl Webhooks {
                 "The URL must start with http:// or https://",
             ));
         }
+        let old = existing.as_ref().and_then(|hook| hook.conditions.as_ref());
+        let conditions = Conditions::from_input(input.content_regex, input.account_regex, old)?;
         let token = input.token.as_deref().unwrap_or_default().trim();
-        let token = match existing {
+        let token = match &existing {
             _ if token.chars().count() >= MIN_TOKEN => token.to_owned(),
             _ if !token.is_empty() => {
                 return Err(AppError::bad_request("The token needs at least 16 characters"))
             }
             None => return Err(AppError::bad_request("A token is required")),
-            Some(hook) if host(url).is_none() || host(url) != host(&hook.url) => {
+            Some(hook) if !same_server(&hook.url, url) => {
                 return Err(AppError::bad_request(
                     "The webhook moves to another server: enter a new token, so that the old one is not sent there",
                 ))
             }
-            Some(hook) => hook.token,
+            Some(hook) => hook.token.clone(),
         };
-        let conditions = Conditions::from_input(input.content_regex, input.account_regex)?;
         let hook = Webhook {
             name: name.into(),
             url: url.into(),
@@ -457,6 +466,22 @@ mod tests {
         let conditions = hook.conditions.unwrap();
         assert_eq!(conditions.content_regex, ".*");
         assert_eq!(conditions.account_regex, ".*");
+        // A field that is not sent stays as it is, a blank one is emptied.
+        let edit = |content: Option<&str>, account: Option<&str>| WebhookInput {
+            content_regex: content.map(str::to_owned),
+            account_regex: account.map(str::to_owned),
+            ..WebhookInput::default()
+        };
+        for (content, account, stored) in [
+            (Some("^DH"), Some("123"), ("^DH", "123")),
+            (None, Some("456"), ("^DH", "456")),
+            (Some(" "), None, (".*", "456")),
+            (None, None, (".*", "456")),
+        ] {
+            let info = hooks.save(edit(content, account), Some("shop")).await.unwrap();
+            assert_eq!((&info.content_regex[..], &info.account_regex[..]), stored);
+            assert_eq!(info.url, url);
+        }
         hooks.remove("shop").await.unwrap();
         assert!(hooks.list().is_empty());
         assert!(hooks.config.section("webhooks").unwrap().is_empty());
@@ -467,6 +492,23 @@ mod tests {
             .await
             .unwrap_err()
             .is_not_found());
+    }
+
+    #[test]
+    fn only_the_same_server_keeps_the_token() {
+        for (old, new, same) in [
+            ("https://a.test/x", "https://a.test/y", true),
+            ("http://a.test/x", "https://a.test/x", true),
+            ("http://a.test:4000/x", "http://a.test:4000/y", true),
+            ("https://a.test/x", "http://a.test/x", false),
+            ("https://a.test/x", "https://a.test:8443/x", false),
+            ("http://127.0.0.1:4000/x", "http://127.0.0.1:5000/x", false),
+            ("https://a.test/x", "https://b.test/x", false),
+            ("https://a.test/x", "not an address", false),
+            ("not an address", "not an address", false),
+        ] {
+            assert_eq!(same_server(old, new), same, "{old} -> {new}");
+        }
     }
 
     #[tokio::test]

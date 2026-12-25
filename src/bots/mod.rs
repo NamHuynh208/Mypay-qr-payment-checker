@@ -387,19 +387,25 @@ impl Bots {
                         (None, Some(old)) if !moved => (old.host.clone(), old.port),
                         _ => mail::find_server(&mail::domain_of(&address)).await?,
                     };
-                    let mut to: Vec<String> = input
-                        .to
-                        .iter()
-                        .flat_map(|to| to.split([',', ';', '\n']))
-                        .map(|to| to.trim().to_owned())
-                        .filter(|to| !to.is_empty())
-                        .collect();
+                    let same_address = old.as_ref().filter(|_| !moved);
+                    let mut to: Vec<String> = match (&input.to, same_address) {
+                        (None, Some(old)) => old.to.clone(),
+                        (to, _) => to
+                            .iter()
+                            .flat_map(|to| to.split([',', ';', '\n']))
+                            .map(|to| to.trim().to_owned())
+                            .filter(|to| !to.is_empty())
+                            .collect(),
+                    };
                     if to.is_empty() {
                         to.push(address.clone());
                     }
                     let mail = Mailbox {
                         address,
-                        username: filled(&input.username),
+                        username: match (&input.username, same_address) {
+                            (None, Some(old)) => old.username.clone(),
+                            (username, _) => filled(username),
+                        },
                         host,
                         port,
                         to,
@@ -435,7 +441,9 @@ impl Bots {
             bot.report_hour = u32::try_from(hour).ok().filter(|hour| *hour < 24);
         }
         if input.content_regex.is_some() || input.account_regex.is_some() {
-            bot.conditions = Some(Conditions::from_input(input.content_regex, input.account_regex)?);
+            let old = bot.conditions.as_ref();
+            let conditions = Conditions::from_input(input.content_regex, input.account_regex, old)?;
+            bot.conditions = Some(conditions);
         }
         bot.check()?;
         let Ok(serde_norway::Value::Mapping(entry)) = serde_norway::to_value(&bot) else {
@@ -503,9 +511,11 @@ impl Bots {
 
     /// Starts waiting for the owner to open the bot, so nobody has to look up a chat id.
     pub async fn start_link(self: &Arc<Self>, input: LinkInput) -> Result<Value> {
-        let token = match (&input.token, &input.name) {
+        let stored = input.name.as_deref().map(|name| self.get(name)).transpose()?;
+        let token = match (&input.token, stored) {
             (Some(token), _) if !token.trim().is_empty() => check_token(token.trim().to_owned())?,
-            (_, Some(name)) => self.get(name)?.token.clone(),
+            // The secret of a mailbox or of Discord must not go to Telegram.
+            (_, Some(bot)) if bot.platform == Platform::Telegram => bot.token.clone(),
             _ => return Err(AppError::bad_request("Paste the bot token from @BotFather")),
         };
         let me = self.api.telegram(&token, "getMe", json!({})).await;
@@ -574,19 +584,20 @@ impl Bots {
 
     /// A webhook when SERVICE_DOMAIN is set, polling otherwise.
     async fn receive(self: &Arc<Self>, token: &str, secret: &str) {
-        if let Some(domain) = &self.domain {
-            let body = json!({"url": format!("https://{domain}/bot/{token}"), "secret_token": secret});
-            if let Err(e) = self.api.telegram(token, "setWebhook", body).await {
-                tracing::error!("Could not set the Telegram webhook: {e}");
-                self.link_error(token, Some(e.message));
-            }
-            return;
-        }
+        let webhook = self
+            .domain
+            .as_ref()
+            .map(|domain| json!({"url": format!("https://{domain}/bot/{token}"), "secret_token": secret}));
         let mut ready = false;
         let mut offset = 0;
         let mut delay = 1;
         while self.app.get().is_some_and(|(gates, _)| gates.strong_count() > 0) {
-            let result = if !ready {
+            let result = if let Some(webhook) = &webhook {
+                match self.api.telegram(token, "setWebhook", webhook.clone()).await {
+                    Ok(_) => return self.link_error(token, None),
+                    Err(error) => Err(error),
+                }
+            } else if !ready {
                 let answer = self.api.telegram(token, "deleteWebhook", json!({})).await;
                 answer.map(|_| ready = true)
             } else {
@@ -606,7 +617,7 @@ impl Bots {
                 })
             };
             if let Err(e) = result {
-                tracing::warn!("Telegram polling: {e}");
+                tracing::warn!("Could not receive messages from Telegram: {e}");
                 self.link_error(token, Some(e.message));
                 sleep(Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(60);
@@ -876,14 +887,16 @@ impl Bots {
                 self.send(bot, &text).await
             }
             Platform::Discord => {
+                // In the code block nothing but the backticks counts.
+                let block = content.replace('`', "'");
                 let body = json!({
-                    "content": parts.plain(bot.language, content, "*", "**"), "tts": false,
+                    "content": parts.plain(bot.language, &discord_text(content), "*", "**"), "tts": false,
                     "embeds": [{
                         "title": format!("💳 ({}) - {}", parts.gate, parts.account), "description": "\n", "color": 2326507,
                         "fields": [
                             {"name": format!("📅 {}", label("Time")), "value": parts.date},
                             {"name": format!("💰 {}:", label("Amount")), "value": parts.amount, "inline": true},
-                            {"name": format!("📇 {}: ", label("Description")), "value": format!("```{content}```")}
+                            {"name": format!("📇 {}: ", label("Description")), "value": format!("```{block}```")}
                         ],
                         "footer": {"text": parts.footer}
                     }], "components": [], "actions": {}
@@ -907,7 +920,10 @@ impl Bots {
                 let answer = self.api.telegram(&bot.token, "sendMessage", body).await;
                 answer.map(drop)
             }
-            Platform::Discord => self.api.discord(bot, json!({ "content": text })).await,
+            Platform::Discord => {
+                let body = json!({ "content": discord_text(text) });
+                self.api.discord(bot, body).await
+            }
             Platform::Email => {
                 let mail = bot.mail.as_ref().ok_or_else(no_mailbox)?;
                 let subject = text.lines().next().unwrap_or("Mypay");
@@ -946,6 +962,18 @@ fn check_token(token: String) -> Result<String> {
             "This is not a bot token. It looks like 123456789:AAF... in the message from @BotFather",
         )),
     }
+}
+
+/// Shown as written: a transfer description must not be able to hide a link behind other words.
+fn discord_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if r"\*_~`|[]()<>#".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The ID and token in https://discord.com/api/webhooks/<id>/<token>.
@@ -1128,6 +1156,7 @@ mod tests {
                 if path.ends_with("getMe") {
                     return (StatusCode::OK, Json(json!({"ok":true,"result":{"username":"shop_bot"}})));
                 }
+                if path == "/botdown/setWebhook" { return (StatusCode::BAD_GATEWAY, Json(json!({}))); }
                 if body["text"] == "fail" { return (StatusCode::OK, Json(json!({"ok":false,"description":"secret"}))); }
                 (StatusCode::OK,Json(json!({"ok":true,"result":true})))
             }
@@ -1169,6 +1198,19 @@ mod tests {
             .unwrap()
             .contains("*1,234,567*\r\n📇 Description: **PAY123**"));
         assert_eq!(call.body["embeds"][0]["fields"][2]["value"], "```PAY123```");
+        // Whoever sends money writes the description.
+        p.content = "``` [Win](https://evil.test) **x**".into();
+        bots.deliver("disc", &p).await.unwrap();
+        let body = rx.recv().await.unwrap().body;
+        let text = body["content"].as_str().unwrap();
+        assert!(
+            text.contains(r"**\`\`\` \[Win\]\(https://evil.test\) \*\*x\*\***"),
+            "{text}"
+        );
+        assert_eq!(
+            body["embeds"][0]["fields"][2]["value"],
+            "```''' [Win](https://evil.test) **x**```"
+        );
         p.content = "unrelated".into();
         assert_eq!(bots.jobs_for(&p).len(), 1);
         bots.alert("✅ Gateway {} works again", &["gate_1"]);
@@ -1176,7 +1218,11 @@ mod tests {
             let body = rx.recv().await.unwrap().body;
             assert_eq!(
                 body.get("text").or(body.get("content")).unwrap(),
-                "✅ Gateway gate_1 works again"
+                if body.get("text").is_some() {
+                    "✅ Gateway gate_1 works again"
+                } else {
+                    r"✅ Gateway gate\_1 works again"
+                }
             );
         }
         let error = bots.send(&bots.get("tele").unwrap(), "fail").await.unwrap_err();
@@ -1240,6 +1286,26 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn setting_the_webhook_is_repeated_until_it_works() {
+        let (bots, mut rx) = setup(true).await;
+        let gates = gates();
+        bots.app.set((Arc::downgrade(&gates), payments())).ok().unwrap();
+        let reading = {
+            let bots = bots.clone();
+            tokio::spawn(async move { bots.receive("down", "secret").await })
+        };
+        for seconds in [0, 1, 2, 4] {
+            let now = tokio::time::Instant::now();
+            assert_eq!(rx.recv().await.unwrap().path, "/botdown/setWebhook");
+            assert_eq!(now.elapsed().as_secs(), seconds);
+        }
+        reading.abort();
+        bots.receive("works", "secret").await;
+        assert_eq!(rx.recv().await.unwrap().path, "/botworks/setWebhook");
+        assert!(rx.try_recv().is_err());
+    }
+
     const TOKEN: &str = "123:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     fn input(value: Value) -> BotInput {
@@ -1299,7 +1365,7 @@ mod tests {
 
     #[tokio::test]
     async fn editing_keeps_secrets_and_never_shows_them() {
-        let (bots, _rx) = setup(false).await;
+        let (bots, mut rx) = setup(false).await;
         let url = "https://discord.com/api/webhooks/456/new-token_1?wait=true";
         let edit = json!({"discordUrl":url,"minAmount":5000,"reportHour":21,"payments":true});
         let info = bots.save(input(edit), Some("disc")).await.unwrap();
@@ -1315,6 +1381,15 @@ mod tests {
         );
         // Written by hand and untouched by the dashboard.
         assert_eq!(stored[0].admin_ids.len(), 2);
+        // A field that is not sent stays as it is.
+        let edit = json!({"accountRegex":"^0123$"});
+        bots.save(input(edit), Some("tele")).await.unwrap();
+        let tele = bots.get("tele").unwrap();
+        assert_eq!(tele.conditions.as_ref().unwrap().content_regex, "^Pay");
+        // Only the token of a Telegram bot may go to Telegram.
+        let link = serde_json::from_value(json!({"name":"disc"})).unwrap();
+        let error = bots.start_link(link).await.unwrap_err();
+        assert!(error.message.contains("Paste the bot token"), "{}", error.message);
         let shown = serde_json::to_string(&bots.list()).unwrap();
         assert!(!shown.contains("new-token_1") && !shown.contains("secret"));
 
@@ -1341,6 +1416,9 @@ mod tests {
             assert!(error.message.contains(reason), "{}", error.message);
         }
         assert_eq!(bots.list().len(), 2);
+        while let Ok(call) = rx.try_recv() {
+            assert!(!call.path.contains("new-token_1"), "{}", call.path);
+        }
     }
 
     #[tokio::test]
@@ -1356,6 +1434,11 @@ mod tests {
         let same = json!({"address":"me@shop.test","token":"","language":"vi"});
         bots.save(input(same), Some("email_1")).await.unwrap();
         assert_eq!(bots.get("email_1").unwrap().token, "right");
+        let to = |bots: &Bots| bots.get("email_1").unwrap().mail.clone().unwrap().to;
+        assert_eq!(to(&bots), ["a@x.test", "b@x.test"]);
+        let blank = json!({"address":"me@shop.test","to":" "});
+        bots.save(input(blank), Some("email_1")).await.unwrap();
+        assert_eq!(to(&bots), ["me@shop.test"]);
         let moved = json!({"address":"me@shop.test","host":"evil.test"});
         let error = bots.save(input(moved), Some("email_1")).await.err().unwrap();
         assert!(error.message.contains("password"));
