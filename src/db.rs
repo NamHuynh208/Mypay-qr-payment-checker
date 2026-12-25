@@ -11,11 +11,7 @@ pub struct Db {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(path)?;
+        crate::payment_config::open_private(path, std::fs::OpenOptions::new().append(true))?;
         Self::init(Connection::open(path)?)
     }
 
@@ -89,6 +85,8 @@ mod tests {
     fn private_file_with_durable_journal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mypay.db");
+        // Also one that came from a copy with the usual rights.
+        std::fs::write(&path, "").unwrap();
         let db = Db::open(&path).unwrap();
         #[cfg(unix)]
         {

@@ -208,7 +208,7 @@ pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()>
     let settings_path = config_dir.join("mypay.env");
     load_into(&settings_path, vars)?;
 
-    let set = |vars: &HashMap<String, String>, key: &str| vars.get(key).is_some_and(|v| !v.is_empty());
+    let set = |vars: &HashMap<String, String>, key: &str| !is_blank(vars.get(key));
     if vars
         .get("GATEWAY_API_TOKEN")
         .is_some_and(|v| v.starts_with("THAY_BANG_"))
@@ -231,10 +231,7 @@ pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()>
 
     let is_new = !settings_path.exists();
     let mut options = std::fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&settings_path)?;
+    let mut file = crate::payment_config::open_private(&settings_path, options.append(true))?;
     if is_new {
         file.write_all(SETTINGS_HEADER.as_bytes())?;
     }
@@ -249,12 +246,17 @@ pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()>
     Ok(())
 }
 
+/// Settings are read without the spaces around them.
+fn is_blank(value: Option<&String>) -> bool {
+    value.is_none_or(|value| value.trim().is_empty())
+}
+
 fn load_into(path: &Path, vars: &mut HashMap<String, String>) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
     for (key, value) in parse_env(&std::fs::read_to_string(path)?) {
-        if vars.get(key).is_none_or(String::is_empty) {
+        if is_blank(vars.get(key)) {
             vars.insert(key.into(), value.into());
         }
     }
@@ -323,6 +325,23 @@ mod tests {
             assert_eq!(first[key], second[key]);
         }
         assert_eq!(saved, mypay_env(dir.path()));
+    }
+
+    #[test]
+    fn a_blank_password_gets_replaced_in_a_private_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/mypay.env");
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "SIMULATOR=false\n").unwrap();
+        let mut vars = vars(&[("ADMIN_PASSWORD", "  ")]);
+        prepare_env(dir.path(), &mut vars).unwrap();
+        let settings = Settings::from_vars(&vars).unwrap();
+        assert_eq!(settings.admin_password.unwrap().len(), 30);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

@@ -17,6 +17,8 @@ const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 pub fn install(prepare: impl FnOnce() -> Result<SocketAddrV4>) -> Result<()> {
     os::check()?;
     let folder = folder()?;
+    #[cfg(target_os = "linux")]
+    os::check_owner(&folder)?;
     fs::create_dir_all(&folder)?;
     std::env::set_current_dir(&folder)?;
     let address = prepare()?;
@@ -82,8 +84,17 @@ pub fn enter() -> Result<File> {
     if fs::metadata(LOG).is_ok_and(|log| log.len() > LOG_LIMIT) {
         let _ = fs::rename(LOG, "mypay.old.log");
     }
-    if cfg!(windows) {
-        fs::write(PID, std::process::id().to_string())?;
+    #[cfg(windows)]
+    {
+        // Open until this process ends, so nobody can delete the file before.
+        let mut file =
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut File::options(), FILE_SHARE_READ)
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(PID)?;
+        write!(file, "{}", std::process::id())?;
+        std::mem::forget(file);
     }
     let mut options = File::options();
     options.create(true).append(true);
@@ -91,7 +102,10 @@ pub fn enter() -> Result<File> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     Ok(options.open(LOG)?)
 }
+#[cfg(windows)]
 const PID: &str = "mypay.pid";
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 1;
 
 /// Keeps this computer from going to sleep by itself while Mypay runs. The screen still turns off.
 pub fn keep_awake() {
@@ -262,6 +276,22 @@ mod os {
         systemctl(&["show-environment"]).map(drop)
     }
 
+    /// Whether no other account can put another program in this folder.
+    pub fn only_for_root(folder: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let mut parents = folder.ancestors().filter_map(|folder| folder.metadata().ok());
+        parents.all(|folder| folder.uid() == 0)
+    }
+
+    pub fn check_owner(folder: &Path) -> Result<()> {
+        ensure!(
+            !is_root()? || only_for_root(folder),
+            "{} belongs to another account, and Mypay would run with all rights there. Run this command without sudo",
+            folder.display()
+        );
+        Ok(())
+    }
+
     pub fn stop(_folder: &Path) -> Result<()> {
         let path = unit_path()?;
         if path.exists() {
@@ -408,11 +438,14 @@ mod os {
             // First, or the task would start Mypay again.
             run("schtasks", &["/Delete", "/TN", TASK, "/F"])?;
         }
-        // Ending a task leaves the program and its browser running.
-        if let Ok(id) = fs::read_to_string(folder.join(PID)) {
-            let (id, name) = (format!("PID eq {id}"), format!("IMAGENAME eq {PROGRAM}"));
-            run("taskkill", &["/F", "/T", "/FI", &id, "/FI", &name])?;
-            fs::remove_file(folder.join(PID))?;
+        // Ending a task leaves the program and its browser running. When the file can be
+        // deleted, Mypay has already ended and another program may have its number.
+        let pid = folder.join(PID);
+        if let Ok(id) = fs::read_to_string(&pid) {
+            if fs::remove_file(&pid).is_err() {
+                run("taskkill", &["/F", "/T", "/PID", &id])?;
+                retry(10, || Ok(fs::remove_file(&pid)?))?;
+            }
         }
         Ok(())
     }
@@ -464,6 +497,16 @@ mod tests {
         let task = task(r"C:\R&D <1>\mypay.exe", r"PC\Đỗ & An");
         assert!(task.contains(r#"--headless "C:\R&amp;D &lt;1&gt;\mypay.exe" background"#));
         assert_eq!(task.matches(r"<UserId>PC\Đỗ &amp; An</UserId>").count(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn root_does_not_run_programs_of_others() {
+        assert!(os::only_for_root(Path::new("/usr/bin")));
+        let folder = tempfile::tempdir().unwrap();
+        // Only root can do this. For anyone else the folder is not root's already.
+        let _ = std::os::unix::fs::chown(folder.path(), Some(1000), None);
+        assert!(!os::only_for_root(&folder.path().join("mypay")));
     }
 
     #[test]

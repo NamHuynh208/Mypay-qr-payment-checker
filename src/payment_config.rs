@@ -2,6 +2,8 @@
 use crate::error::{AppError, Result};
 use serde::de::DeserializeOwned;
 use serde_norway::{Mapping, Value};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -105,8 +107,13 @@ impl PaymentConfig {
         let temporary = self
             .path
             .with_extension(format!("yml.{}.tmp", std::process::id()));
-        write_private(&temporary, text.as_bytes()).map_err(fail)?;
-        std::fs::rename(&temporary, &self.path).map_err(fail)
+        let written =
+            write_private(&temporary, text.as_bytes()).and_then(|()| std::fs::rename(&temporary, &self.path));
+        if written.is_err() {
+            // It holds every password.
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written.map_err(fail)
     }
 }
 
@@ -120,17 +127,19 @@ fn typed<T: DeserializeOwned>(section: &str, entry: Value) -> Result<T> {
         .map_err(|error| AppError::internal(format!("config.yml is invalid: {error} on {section}.{name}")))
 }
 
-/// Writes a file only its owner can read (on Unix).
-pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
+/// Creates a file only its owner can read (on Unix), or takes one from everyone else.
+pub fn open_private(path: &Path, options: &mut OpenOptions) -> std::io::Result<File> {
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+    let file = options.create(true).open(path)?;
     // The mode above only counts for a new file. Some mounted folders do not allow this.
     #[cfg(unix)]
     let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    Ok(file)
+}
+
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = open_private(path, OpenOptions::new().write(true).truncate(true))?;
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -191,6 +200,16 @@ mod tests {
 
         config.set("webhooks", "hook_1", None).await.unwrap();
         assert!(config.section("webhooks").unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_copy_of_the_passwords() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing can take the place of a folder that is not empty.
+        let path = dir.path().join("config.yml");
+        std::fs::create_dir_all(path.join("folder")).unwrap();
+        assert!(PaymentConfig::new(&path).write(&Mapping::new()).is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
