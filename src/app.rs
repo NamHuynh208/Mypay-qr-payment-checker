@@ -19,6 +19,7 @@ use std::sync::Arc;
 pub struct App {
     pub settings: Arc<Settings>,
     pub config: PaymentConfig,
+    pub db: Arc<Db>,
     pub payments: Arc<Payments>,
     pub jobs: Arc<Jobs>,
     pub webhooks: Arc<Webhooks>,
@@ -53,7 +54,7 @@ impl App {
         let payments = Arc::new(Payments::open(db.clone())?);
         let webhooks = Arc::new(Webhooks::load(config.clone())?);
         let bots = Arc::new(Bots::load(&config, settings.clone())?);
-        let jobs = Arc::new(Jobs::new(db));
+        let jobs = Arc::new(Jobs::new(db.clone()));
         let hub = Arc::new(Hub {
             payments: payments.clone(),
             webhooks: webhooks.clone(),
@@ -79,6 +80,7 @@ impl App {
         Ok(Arc::new(Self {
             settings,
             config,
+            db,
             payments,
             jobs,
             webhooks,

@@ -1,7 +1,8 @@
 use super::bearer;
+use crate::db::Db;
 use crate::error::{AppError, Result};
 use crate::http;
-use crate::settings::Settings;
+use crate::settings::{same_secret, Settings};
 use axum::http::{header, HeaderMap, StatusCode};
 use base64::prelude::{Engine, BASE64_URL_SAFE_NO_PAD};
 use chrono::Utc;
@@ -10,11 +11,11 @@ use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
 use rsa::{BoxedUint, PublicKey};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use subtle::ConstantTimeEq;
 use tokio::time::Instant;
 
 const SESSION_COOKIE: &str = "mypay_session";
@@ -24,11 +25,15 @@ const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const COOKIE_SECONDS: i64 = 365 * 24 * 60 * 60;
 const MAX_FAILURES: usize = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// Nobody guesses a password of this length, so the right one also works while strangers use up
+/// the attempts. MCP clients need that: they have no cookie that sets them apart.
+const UNGUESSABLE: usize = 24;
 
 /// Who may in: apps with GATEWAY_API_TOKEN, and the owner through Cloudflare Access when it is
 /// configured, otherwise with ADMIN_PASSWORD (session cookie for browsers, Bearer for MCP).
 pub struct AdminAuth {
     settings: Arc<Settings>,
+    db: Arc<Db>,
     /// Shared by all clients, because behind a tunnel every request has the same IP. Browsers the
     /// owner has logged in with count on their own, so strangers cannot lock the owner out.
     failures: [Mutex<Vec<Instant>>; 2],
@@ -36,17 +41,18 @@ pub struct AdminAuth {
 }
 
 impl AdminAuth {
-    pub fn new(settings: Arc<Settings>) -> Self {
+    pub fn new(settings: Arc<Settings>, db: Arc<Db>) -> Self {
         Self {
             access: CfAccess::new(settings.cf_access_team_domain.as_deref().unwrap_or_default()),
             settings,
+            db,
             failures: Default::default(),
         }
     }
 
     pub fn check_api_token(&self, headers: &HeaderMap) -> Result<()> {
         match bearer(headers) {
-            Some(token) if equal(token, &self.settings.gateway_api_token) => Ok(()),
+            Some(token) if same_secret(token, &self.settings.gateway_api_token) => Ok(()),
             _ => Err(AppError::unauthorized("Invalid API token")),
         }
     }
@@ -61,6 +67,7 @@ impl AdminAuth {
     /// The name of the signed-in owner.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<String> {
         if self.settings.admin_auth_disabled {
+            self.check_host(headers)?;
             return Ok("local-dev".into());
         }
         if !self.uses_password() {
@@ -75,8 +82,10 @@ impl AdminAuth {
         }
 
         let expires_at = self.session(headers);
-        if expires_at.is_some_and(|at| at > Utc::now().timestamp_millis()) {
-            return Ok("admin".into());
+        if let Some(at) = expires_at.filter(|at| *at > Utc::now().timestamp_millis()) {
+            if !self.db.has_ended(at)? {
+                return Ok("admin".into());
+            }
         }
         let password = bearer(headers).ok_or_else(unauthorized)?;
         self.check_password(Some(password), headers)?;
@@ -92,19 +101,23 @@ impl AdminAuth {
         Ok(self.cookie(Utc::now().timestamp_millis() + SESSION_SECONDS * 1000, headers))
     }
 
-    /// The Set-Cookie value that ends the session. A browser that had one stays known.
-    pub fn logout(&self, headers: &HeaderMap) -> String {
-        match self.session(headers) {
-            Some(_) => self.cookie(0, headers),
-            None => format!("{SESSION_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"),
+    /// Ends the session and gives the Set-Cookie value for a browser that stays known. None
+    /// without a session, as when another website sends the browser here: the cookie stays.
+    pub fn logout(&self, headers: &HeaderMap) -> Option<String> {
+        let expires_at = self.session(headers)?;
+        if let Err(error) = self.db.end_session(expires_at) {
+            tracing::error!("Could not store the end of a session: {error}");
         }
+        Some(self.cookie(0, headers))
     }
 
     fn cookie(&self, expires_at: i64, headers: &HeaderMap) -> String {
         let signature = self.sign(&expires_at.to_string());
-        let https = headers
-            .get("x-forwarded-proto")
-            .is_some_and(|proto| proto == "https");
+        // Not every proxy sends the first one; the browser itself sends the second one.
+        let https = ["x-forwarded-proto", "origin"].iter().any(|name| {
+            let value = headers.get(*name).and_then(|value| value.to_str().ok());
+            value.is_some_and(|value| value.starts_with("https"))
+        });
         let secure = if https { " Secure;" } else { "" };
         format!(
             "{SESSION_COOKIE}={expires_at}.{signature}; Max-Age={COOKIE_SECONDS}; Path=/; HttpOnly;{secure} SameSite=Strict"
@@ -113,21 +126,52 @@ impl AdminAuth {
 
     fn check_password(&self, password: Option<&str>, headers: &HeaderMap) -> Result<()> {
         let known = usize::from(self.session(headers).is_some());
+        let expected = self.settings.admin_password.as_deref().unwrap_or_default();
+        let right = !expected.is_empty() && password.is_some_and(|given| same_secret(given, expected));
         let mut failures = self.failures[known].lock().unwrap();
         failures.retain(|at| at.elapsed() < FAILURE_WINDOW);
-        if failures.len() >= MAX_FAILURES {
+        let blocked = failures.len() >= MAX_FAILURES;
+        if right && (!blocked || expected.chars().count() >= UNGUESSABLE) {
+            return Ok(());
+        }
+        if blocked {
             return Err(AppError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many wrong passwords, wait a minute and try again",
             ));
         }
-        match (password, &self.settings.admin_password) {
-            (Some(password), Some(expected)) if equal(password, expected) => Ok(()),
-            _ => {
-                failures.push(Instant::now());
-                Err(AppError::unauthorized("Wrong password"))
-            }
+        failures.push(Instant::now());
+        Err(AppError::unauthorized("Wrong password"))
+    }
+
+    /// Without a login, any website could point a name of its own at this computer and use Mypay
+    /// through the browser of its visitor. So only names that nobody else can own are answered.
+    fn check_host(&self, headers: &HeaderMap) -> Result<()> {
+        let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
+        // Browsers always send one.
+        let Some(host) = host else { return Ok(()) };
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => name,
+            _ => host,
+        };
+        let name = name.to_ascii_lowercase();
+        let private = [".localhost", ".local", ".lan", ".internal", ".home.arpa"];
+        if !name.contains('.')
+            || name.starts_with('[')
+            || name.parse::<Ipv4Addr>().is_ok()
+            || private.iter().any(|end| name.ends_with(end))
+            || self
+                .settings
+                .service_domain
+                .as_ref()
+                .is_some_and(|domain| domain.eq_ignore_ascii_case(&name))
+        {
+            return Ok(());
         }
+        Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "With ADMIN_AUTH_DISABLED=true the dashboard only opens at localhost, an IP address or SERVICE_DOMAIN",
+        ))
     }
 
     /// When the session in the cookies ends or ended; None without one that this server signed.
@@ -139,7 +183,7 @@ impl AdminAuth {
             .flat_map(|cookies| cookies.split(';'))
             .find_map(|cookie| cookie.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))?;
         let (expires_at, signature) = session.split_once('.')?;
-        equal(signature, &self.sign(expires_at))
+        same_secret(signature, &self.sign(expires_at))
             .then(|| expires_at.parse().ok())
             .flatten()
     }
@@ -159,11 +203,6 @@ impl AdminAuth {
 
 fn unauthorized() -> AppError {
     AppError::unauthorized("Unauthorized")
-}
-
-/// Hashed first, so not even the length can be measured.
-fn equal(a: &str, b: &str) -> bool {
-    Sha256::digest(a).ct_eq(&Sha256::digest(b)).into()
 }
 
 /// Verifies the Cf-Access-Jwt-Assertion header Cloudflare Access adds to every
@@ -229,11 +268,15 @@ impl CfAccess {
         // An unknown key may mean rotation, but anyone can name one: refetch at most once a minute.
         let pause = if keys.by_id.is_empty() { 5 } else { 60 };
         if older_than(3600) || (!keys.by_id.contains_key(id) && older_than(pause)) {
+            // First, because a visitor who hangs up ends this function while it fetches.
+            keys.tried_at = Some(Instant::now());
             match self.fetch_keys().await {
+                Ok(by_id) if by_id.is_empty() => {
+                    tracing::error!("Cloudflare Access sent no keys, the old ones stay in use");
+                }
                 Ok(by_id) => keys.by_id = by_id,
                 Err(error) => tracing::error!("Could not fetch the Cloudflare Access keys: {error}"),
             }
-            keys.tried_at = Some(Instant::now());
         }
         keys.by_id.get(id).cloned()
     }
@@ -284,7 +327,7 @@ mod tests {
         let mut settings = Settings::for_embedding("config.yml".into());
         settings.admin_password = Some(PASSWORD.into());
         change(&mut settings);
-        AdminAuth::new(Arc::new(settings))
+        AdminAuth::new(Arc::new(settings), Arc::new(Db::in_memory().unwrap()))
     }
     fn headers(name: &'static str, value: &str) -> HeaderMap {
         HeaderMap::from_iter([(name.parse().unwrap(), value.parse().unwrap())])
@@ -319,6 +362,51 @@ mod tests {
         }
         let changed = self::auth(|settings| settings.admin_password = Some("a-new-password-here".into()));
         assert!(!opens(&changed, &session).await);
+
+        // Signing out also ends a copy of the cookie.
+        assert_eq!(auth.logout(&HeaderMap::new()), None);
+        let cookie = headers("cookie", &format!("mypay_session={session}"));
+        assert!(auth.logout(&cookie).unwrap().starts_with("mypay_session=0."));
+        assert!(!opens(&auth, &session).await);
+        // Sessions of the same millisecond share their end.
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(opens(&auth, &self::session(&auth)).await);
+    }
+
+    #[tokio::test]
+    async fn without_a_login_only_private_names_are_answered() {
+        let auth = auth(|settings| {
+            settings.admin_auth_disabled = true;
+            settings.service_domain = Some("Pay.Example.com".into());
+        });
+        for (host, opens) in [
+            ("localhost:3001", true),
+            ("127.0.0.1:3001", true),
+            ("192.168.1.5", true),
+            ("[::1]:3001", true),
+            ("my-pc:3001", true),
+            ("my-pc.local:3001", true),
+            ("Pay.example.com", true),
+            ("evil.example:3001", false),
+            ("evil.example", false),
+            ("127.0.0.1.evil.example", false),
+            ("localhost.evil.example:3001", false),
+        ] {
+            let answer = auth.authenticate(&headers("host", host)).await;
+            assert_eq!(answer.is_ok(), opens, "{host}");
+        }
+        assert!(auth.authenticate(&HeaderMap::new()).await.is_ok());
+    }
+
+    #[test]
+    fn strangers_cannot_block_a_long_password() {
+        let long = "0123456789abcdef0123456789";
+        let auth = auth(|settings| settings.admin_password = Some(long.into()));
+        for _ in 0..5 {
+            assert_eq!(auth.login(Some("x"), &HeaderMap::new()).unwrap_err().status, 401);
+        }
+        assert_eq!(auth.login(Some("x"), &HeaderMap::new()).unwrap_err().status, 429);
+        assert!(auth.login(Some(long), &HeaderMap::new()).is_ok());
     }
 
     /// Made by the Node version, so an upgrade keeps everyone signed in.
@@ -385,8 +473,8 @@ mod tests {
         let fetches = Arc::new(AtomicUsize::new(0));
         let count = fetches.clone();
         let server = axum::Router::new().fallback(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-            async move { axum::Json(jwks) }
+            let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+            async move { axum::Json(if first { jwks } else { json!({ "keys": [] }) }) }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -450,5 +538,9 @@ mod tests {
         }
         // The unknown key came within a minute of the first fetch.
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
+        // An empty answer does not lock everyone out.
+        access.keys.lock().await.tried_at = None;
+        assert!(access.verify(&good, "aud-123").await.is_some());
+        assert_eq!(fetches.load(Ordering::SeqCst), 2);
     }
 }

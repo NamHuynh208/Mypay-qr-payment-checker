@@ -103,6 +103,10 @@ fn serve(in_background: bool) -> anyhow::Result<()> {
                 "The simulator is on: anyone who can open the dashboard can create fake transactions. Turn it off before selling for real."
             );
         }
+        let access = &app.settings;
+        if access.cf_access_team_domain.is_some() != access.cf_access_aud.is_some() {
+            tracing::warn!("Cloudflare Access is off: it needs both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD");
+        }
         tracing::info!("Mypay is running: http://localhost:{port}");
         axum::serve(listener, web::router(app.clone()))
             .with_graceful_shutdown(async move {

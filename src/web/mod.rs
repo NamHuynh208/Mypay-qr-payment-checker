@@ -26,6 +26,7 @@ const BODY_LIMIT: usize = 100 * 1024;
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 const MANUAL_SCAN_COOLDOWN: Duration = Duration::from_secs(15);
 
+const PAGE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const DEMO_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
 
 /// Theme and language of every page, with the Vietnamese texts in front.
@@ -51,7 +52,7 @@ struct Web {
 
 pub fn router(app: Arc<App>) -> Router {
     let web = Web {
-        auth: AdminAuth::new(app.settings.clone()),
+        auth: AdminAuth::new(app.settings.clone(), app.db.clone()),
         app,
         manual_scans: Mutex::default(),
         editing_banks: tokio::sync::Mutex::default(),
@@ -94,7 +95,8 @@ impl Web {
         let lower: Vec<String> = raw.iter().map(|part| part.to_ascii_lowercase()).collect();
         let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
         let method = match parts.method {
-            Method::HEAD => "GET",
+            // These two change something, which HEAD must not do.
+            Method::HEAD if !matches!(lower[..], ["logout"] | ["gateways", "stop-gate"]) => "GET",
             ref method => method.as_str(),
         };
 
@@ -140,10 +142,14 @@ impl Web {
                 } else {
                     "/cdn-cgi/access/logout"
                 });
-                set_cookie(&mut response, self.auth.logout(headers));
+                if let Some(cookie) = self.auth.logout(headers) {
+                    set_cookie(&mut response, cookie);
+                }
                 response
             }
             ("POST", ["api", "login"]) => {
+                // Or any website could use up the attempts of its visitor.
+                check_same_site(headers)?;
                 let body: Value = read(headers, body).await?;
                 let cookie = self.auth.login(body["password"].as_str(), headers)?;
                 let mut response = Json(json!({ "ok": true })).into_response();
@@ -404,9 +410,12 @@ fn set_cookie(response: &mut Response, cookie: String) {
 
 fn page(headers: &HeaderMap, html: &str) -> Response {
     let mut response = file(headers, HTML, html);
-    response
-        .headers_mut()
-        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    let headers = response.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(PAGE_CSP),
+    );
     response
 }
 
@@ -445,13 +454,23 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// Cloudflare Access may let its cookie travel with requests that other sites make, so a
 /// change must come from the dashboard. Browsers say so themselves; other clients send nothing.
 fn check_same_site(headers: &HeaderMap) -> Result<()> {
-    match headers.get("sec-fetch-site") {
-        Some(site) if site != "same-origin" && site != "none" => Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            "The request came from another website",
-        )),
-        _ => Ok(()),
+    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let is_ours = match (text("sec-fetch-site"), text("origin")) {
+        (Some(site), _) => site == "same-origin" || site == "none",
+        // Browsers leave the first one out where the address is not https:// or localhost.
+        (None, Some(origin)) => {
+            let from = origin.split_once("://").map(|(_, host)| host);
+            from.is_some() && (from == text("host") || from == text("x-forwarded-host"))
+        }
+        (None, None) => true,
+    };
+    if is_ours {
+        return Ok(());
     }
+    Err(AppError::new(
+        StatusCode::FORBIDDEN,
+        "The request came from another website",
+    ))
 }
 
 async fn read_bytes(body: Body) -> Result<Bytes> {

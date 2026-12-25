@@ -56,9 +56,28 @@ impl Db {
                  COMMIT;",
             )?;
         }
+        // Older versions ignore it, so it needs no new version number.
+        connection
+            .execute_batch("CREATE TABLE IF NOT EXISTS ended_sessions(expires_at INTEGER PRIMARY KEY)")?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    /// Remembers a dashboard session that was signed out before it expires, in case someone
+    /// has copied its cookie.
+    pub fn end_session(&self, expires_at: i64) -> Result<()> {
+        let conn = self.connection.lock().unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        conn.execute("DELETE FROM ended_sessions WHERE expires_at < ?", [now])?;
+        conn.execute("INSERT OR IGNORE INTO ended_sessions VALUES(?)", [expires_at])?;
+        Ok(())
+    }
+
+    pub fn has_ended(&self, expires_at: i64) -> Result<bool> {
+        let conn = self.connection.lock().unwrap();
+        let mut query = conn.prepare_cached("SELECT 1 FROM ended_sessions WHERE expires_at = ?")?;
+        Ok(query.exists([expires_at])?)
     }
 }
 

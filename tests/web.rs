@@ -221,20 +221,46 @@ async fn login_opens_the_dashboard() {
         let answer = server.send("DELETE", "/api/admin/webhooks/x", &headers, "").await;
         assert_eq!(answer.status, status, "{site}");
     }
+    // Browsers that leave out sec-fetch-site still name the page the request came from.
+    for (origin, status) in [
+        ("https://evil.example", 403),
+        ("null", 403),
+        ("http://mypay.lan:3001", 404),
+        ("https://pay.example.com", 404),
+    ] {
+        let headers = [
+            cookie[0],
+            ("host", "mypay.lan:3001"),
+            ("x-forwarded-host", "pay.example.com"),
+            ("origin", origin),
+        ];
+        let answer = server.send("DELETE", "/api/admin/webhooks/x", &headers, "").await;
+        assert_eq!(answer.status, status, "{origin}");
+    }
+
+    // Another site can send the browser to /logout, but not its cookie: the session stays.
     let logout = server.anonymous("GET", "/logout").await;
     assert_eq!((logout.status, logout.header("location")), (302, "/login"));
-    assert!(logout.header("set-cookie").starts_with("mypay_session=;"));
+    assert_eq!(logout.header("set-cookie"), "");
+    assert_eq!(server.send("HEAD", "/logout", &cookie, "").await.status, 404);
+    assert_eq!(server.send("GET", "/api/admin/me", &cookie, "").await.status, 200);
 
     // Strangers use up all attempts, but a browser that was logged in before can still log in.
     let logout = server.send("GET", "/logout", &cookie, "").await;
     let known = logout.header("set-cookie").split(';').next().unwrap();
-    assert_eq!(
-        server
-            .send("GET", "/api/admin/me", &[("cookie", known)], "")
-            .await
-            .status,
-        401
-    );
+    // Not even a copy of the old cookie works any more.
+    for ended in [known, cookie[0].1] {
+        let answer = server
+            .send("GET", "/api/admin/me", &[("cookie", ended)], "")
+            .await;
+        assert_eq!(answer.status, 401);
+    }
+    // Other websites cannot use up the attempts of their visitor.
+    for _ in 0..6 {
+        let headers = [headers[0], ("sec-fetch-site", "cross-site")];
+        let answer = server.send("POST", "/api/login", &headers, "{}").await;
+        assert_eq!(answer.status, 403);
+    }
     for _ in 0..5 {
         server.call("POST", "/api/login", json!({})).await;
     }
@@ -276,6 +302,9 @@ async fn without_a_password_cloudflare_access_decides() {
 #[tokio::test]
 async fn pages_and_files() {
     let server = start(&[]);
+    let login = server.anonymous("GET", "/login").await;
+    let policy = login.header("content-security-policy");
+    assert!(policy.contains("script-src 'self';") && policy.contains("frame-ancestors 'none'"));
     for path in ["/demo", "/demo/"] {
         let demo = server.anonymous("GET", path).await;
         assert_eq!(demo.status, 200);

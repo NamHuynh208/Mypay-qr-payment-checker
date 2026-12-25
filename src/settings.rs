@@ -145,7 +145,10 @@ impl Settings {
             payment_check_max_attempts: number("PAYMENT_CHECK_MAX_ATTEMPTS", 2.0, 1.0, 10.0)? as u32,
             payment_fast_scan_interval: seconds("PAYMENT_FAST_SCAN_INTERVAL_SEC", 5.0, 0.0, 60.0)?,
             gateway_api_token,
-            cf_access_team_domain: text("CF_ACCESS_TEAM_DOMAIN"),
+            cf_access_team_domain: text("CF_ACCESS_TEAM_DOMAIN").map(|domain| {
+                let domain = domain.strip_prefix("https://").unwrap_or(&domain);
+                domain.trim_end_matches('/').to_owned()
+            }),
             cf_access_aud: text("CF_ACCESS_AUD"),
             admin_password,
             admin_auth_disabled: flag("ADMIN_AUTH_DISABLED", false)?,
