@@ -20,7 +20,7 @@ Mọi lần gọi ở bước 2 đến 5 đều cần `Authorization: Bearer <GA
 
 Mypay chuyển mọi giao dịch mới qua bộ lọc của webhook và bot, nên một thông báo có thể thuộc về đơn khác.
 
-Yêu cầu hết hạn sau 15 phút (trạng thái thành `expired`). Yêu cầu nằm trong bộ nhớ và mất khi Mypay khởi động lại. Số tiền hợp lệ từ `2,000` đến `9,999,999,999,999` VND.
+Yêu cầu hết hạn sau 15 phút (trạng thái thành `expired`). Yêu cầu nằm trong bộ nhớ và mất khi Mypay khởi động lại. Mypay giữ tối đa 20.000 yêu cầu và trả 429 khi vượt quá, nên đừng để robot tạo đơn trên web của bạn. Số tiền hợp lệ từ `2,000` đến `9,999,999,999,999` VND.
 
 ### Quét liên tục
 
@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
   'http://localhost:3001/gateways/stop-gate?name=mb_bank_1&time_in_sec=600'
 ```
 
-Lệnh này chỉ ảnh hưởng việc quét liên tục; các lần kiểm tra theo yêu cầu vẫn gọi ngân hàng. Hết giờ tạm dừng, gateway đó được quét lại kể cả khi `GATEWAY_AUTO_CRON=false`.
+Lệnh này chỉ ảnh hưởng việc quét liên tục; các lần kiểm tra theo yêu cầu vẫn gọi ngân hàng. Hết giờ tạm dừng, gateway đó được quét lại kể cả khi `GATEWAY_AUTO_CRON=false`. Lần tạm dừng mới thay cho lần đang chạy.
 
 Quét một gateway ngay:
 
@@ -101,7 +101,7 @@ curl -X POST -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
   http://localhost:3001/gateways/scan
 ```
 
-Kết quả là `{"payments":[...]}`, 400 nếu thiếu tên, 404 nếu không có gateway đó, hoặc 429 kèm `retryAfterSeconds` nếu gọi lại trong vòng 15 giây. Lệnh này chỉ trả về danh sách: không lưu gì và không gửi webhook.
+Kết quả là `{"payments":[...]}`, 400 nếu thiếu tên, 404 nếu không có gateway đó, hoặc 429 kèm `retryAfterSeconds` nếu gọi lại trong vòng 15 giây, kể cả sau khi bị lỗi. Lệnh này chỉ trả về danh sách: không lưu gì và không gửi webhook.
 
 ## Webhook
 
@@ -113,7 +113,7 @@ Thêm webhook trên dashboard hoặc trong `config/config.yml`:
 webhooks:
   local_webhook:
     url: 'http://localhost:4000/api/payment/callback'
-    token: 'local-secret'
+    token: 'local-webhook-token'
     conditions:
       content_regex: '.*'
       account_regex: '.*'
@@ -123,7 +123,7 @@ Webhook chỉ nhận giao dịch khớp cả hai regex. Mypay gửi JSON này tr
 
 ```json
 {
-  "token": "local-secret",
+  "token": "local-webhook-token",
   "payment": {
     "transaction_id": "mbbank-FT26163080804748",
     "amount": 50000,
@@ -161,13 +161,13 @@ http.createServer((req, res) => {
 ```bash
 curl -i -X POST http://localhost:4000/api/payment/callback \
   -H 'Content-Type: application/json' \
-  -d '{"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}'
+  -d '{"token":"local-webhook-token","payment":{"amount":20000,"content":"PAYTEST"}}'
 ```
 
 Cửa sổ thứ nhất sẽ in ra:
 
 ```text
-WEBHOOK: {"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}
+WEBHOOK: {"token":"local-webhook-token","payment":{"amount":20000,"content":"PAYTEST"}}
 ```
 
 Địa chỉ webhook đúng tùy vào nơi mỗi bên chạy:
@@ -179,6 +179,8 @@ WEBHOOK: {"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}
 | Trong Docker  | Cùng dự án Compose             | `http://<tên dịch vụ>:4000/...`                     |
 
 Bên trong container, `localhost` là chính container đó. Các file Compose trong repo này đã khai báo sẵn `host.docker.internal` trên Linux. Sau khi sửa `config/config.yml`, chạy `docker compose restart app` (Docker) hoặc `./mypay install` (ứng dụng).
+
+Token cần ít nhất 16 ký tự; nút **Tạo** trên dashboard sinh sẵn một token. Token ngắn hơn từ bản cũ vẫn dùng được, nhưng nên thay, vì ai cũng có thể thử token ở `/api/public/check`. Khi chuyển webhook sang máy chủ khác, hãy nhập cả token mới.
 
 ## Nút "Đã thanh toán"
 
@@ -194,6 +196,6 @@ curl -X POST http://localhost:3001/api/public/check \
   -d '{"content":"PAY7K2M9XQAB","amount":50000}'
 ```
 
-Mã đơn cần ít nhất 6 chữ cái hoặc chữ số. Hãy đặt mọi mã dài bằng nhau, để không mã nào nằm trong mã khác. Giao dịch đã thanh toán cho một mã sẽ không được tính cho mã khác. Mypay tìm mã này trong nội dung đã chuẩn hóa của các khoản chuyển trong 24 giờ qua có đúng số tiền. Kết quả được dùng lại trong 10 giây. Sau mỗi lần gọi, Mypay quét thêm 5 phút (mặc định mỗi 5 giây), nên khoản chuyển tới muộn hơn vẫn kích hoạt webhook.
+Mã đơn cần ít nhất 6 chữ cái hoặc chữ số. `DH1234` không bị nhầm với `DH12345`, nhưng vẫn nên đặt mọi mã dài bằng nhau, để không mã nào nằm trong mã khác. Giao dịch đã thanh toán cho một mã sẽ không được tính cho mã khác. Mypay tìm mã này trong nội dung đã chuẩn hóa của các khoản chuyển trong 24 giờ qua có đúng số tiền. Kết quả được dùng lại trong 10 giây. Sau mỗi lần gọi, Mypay quét thêm 5 phút (mặc định mỗi 5 giây), nên khoản chuyển tới muộn hơn vẫn kích hoạt webhook.
 
 Câu trả lời là `{"paid": true, "payment": {...}}` hoặc `{"paid": false, "payment": null}`; 401 nếu sai token, 400 nếu dữ liệu không hợp lệ, 503 nếu không đọc được ngân hàng.

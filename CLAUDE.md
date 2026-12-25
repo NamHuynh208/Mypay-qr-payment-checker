@@ -111,7 +111,7 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 - `src/gates/simulator.rs`: the in-memory `test_bank` while the simulator is on.
 - `src/gates/device.rs`: `DeviceFinder` opens a browser window in which the owner logs in to
   VCB or TPBank and reads the Device ID there. The id never goes to the dashboard:
-  `BankInput::device_from_window` makes the server use it.
+  `BankInput::device_from_window` holds the id of the window, so two open pages cannot mix them up.
 - `src/gates/*`: one implementation per bank, `vcb_crypto.rs`, `vcb_captcha.rs`.
 
 `Bank::history(&mut self, cx: &GateContext)` returns `Result<Vec<Payment>>` with
@@ -135,6 +135,8 @@ requests never call the bank in parallel. The proxy is read again with
 A bank that refuses a login must answer with `refused()` (`src/gates/mod.rs`), which makes a
 `LoginRefused`. `GateManager` then stops logging in: until the bank is saved again when the
 details are wrong (`for_good`), otherwise for `LOGIN_PAUSES`. Never repeat a refused password.
+`Gate::check_ready()` checks this again after waiting for the bank, and `start_login()` for the
+owner. After a failed scan everyone gets the same error for `ERROR_PAUSE`.
 
 `ScanSettings` (`src/settings.rs`) holds the scan intervals. The environment gives the first
 values, `settings.scan` in `config.yml` wins (`PUT /api/admin/settings/scan`), and
@@ -155,7 +157,8 @@ follows `PAYMENT_CHECK_TIMEOUT_SEC`, `PAYMENT_CHECK_INTERVAL_SEC` and
 `PAYMENT_CHECK_MAX_ATTEMPTS`. A match needs the receiving account, the amount, the
 description (normalized to uppercase ASCII letters and digits) and the time
 (`>= created_at - 120s`, or the same day when the bank gives no time). `Claims` remembers in
-memory which code each transfer has paid for, so it never pays for two.
+memory which code each transfer has paid for, so it never pays for two. A shop's own code never
+takes a transfer that names a payment request, and `names()` keeps `DH1234` out of `DH12345`.
 
 ### Embedded library (`npm/` and `src/embed.rs`)
 
@@ -190,7 +193,8 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
   verified). Otherwise `ADMIN_PASSWORD` is used (a `mypay_session` cookie signed with HMAC
   for 7 days, or Bearer, limited to 5 wrong attempts per minute). The browser keeps the cookie
   for a year: an expired one still proves an earlier login, and those browsers have their own
-  limit, so strangers cannot lock the owner out.
+  limit, so strangers cannot lock the owner out. A right password of `UNGUESSABLE` length always
+  works. `Db::end_session()` remembers sessions that were logged out before they expire.
   `ADMIN_AUTH_DISABLED=true` is for local use only.
 - `src/web/admin.rs`: overview, bank CRUD and toggle (answers `400` with a reason for
   invalid settings), interactive login, transactions, simulation.
@@ -216,7 +220,8 @@ is not a credential.
   deleted after 72 hours and `failed` jobs after 720 hours.
 - `src/webhooks.rs`: load, save, remove and test webhooks, filter by `Conditions`
   (`fancy_regex` imitates JavaScript's `RegExp(..., 'gmi')`), constant-time token comparison.
-  Redirects are never followed, because the body holds the token.
+  Redirects are never followed, because the body holds the token. New tokens need `MIN_TOKEN`
+  characters, and an address on another host needs a new token.
 - `src/bots/mod.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise), Discord
   webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token) and email, edited
   through `/api/admin/bots`. One `Listener` per Telegram token, however many entries use it.
@@ -232,7 +237,7 @@ is not a credential.
 - `settings.simulator` in `config.yml` (`PUT /api/admin/settings/simulator`) wins over
   `SIMULATOR=true`. It adds the in-memory gateway `test_bank` (`GateType::Test`).
   `GateManager::simulate_payment()` emits fake transactions. `TEST` is rejected in
-  `config.yml`.
+  `config.yml`, no new bank can be named `test_bank`, and sums leave fake money out.
 - `AGENTS.md` is for AI tools that add Mypay to another application. When the API or the
   webhook changes, update it together with `examples/`.
 

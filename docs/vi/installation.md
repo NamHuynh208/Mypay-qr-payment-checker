@@ -113,6 +113,6 @@ Nhớ tắt giả lập trước khi bán hàng thật.
 
 Đa số web không cần phần này. Mypay tự gọi tới web khi có tiền về, nên web đặt ở đâu cũng [chỉ cần webhook](api.md#khi-web-không-gọi-được-vào-mypay). Bạn chỉ cần phần này để gọi API từ máy khác, hoặc mở dashboard khi không ở nhà.
 
-Mypay chỉ nghe trên chính máy đang chạy nó (đổi bằng `MYPAY_HOST`). Nếu web của bạn đặt ở nơi khác, hãy đưa Mypay ra ngoài qua HTTPS bằng Cloudflare Tunnel hoặc reverse proxy như Caddy, Nginx. Đừng mở cổng 3001 ra internet: mật khẩu và token sẽ đi qua HTTP không mã hóa.
+Mypay chỉ nghe trên chính máy đang chạy nó (đổi bằng `MYPAY_HOST`). Nếu web của bạn đặt ở nơi khác, hãy đưa Mypay ra ngoài qua HTTPS bằng Cloudflare Tunnel hoặc reverse proxy như Caddy, Nginx. Đừng mở cổng 3001 ra internet: mật khẩu và token sẽ đi qua HTTP không mã hóa. Proxy phải giữ header `Host` hoặc gửi `X-Forwarded-Host`; Cloudflare Tunnel và Caddy tự làm việc này, Nginx cần `proxy_set_header Host $host;`.
 
 Muốn bảo vệ chặt hơn, dùng [Cloudflare Access thay cho mật khẩu](dashboard.md#cloudflare-access-thay-cho-mật-khẩu).

@@ -4,7 +4,7 @@
 
 ## Đăng nhập
 
-Mặc định dashboard dùng mật khẩu `ADMIN_PASSWORD` trong `config/mypay.env`. Mỗi phiên kéo dài 7 ngày, và đổi mật khẩu sẽ đăng xuất mọi người. Sau 5 lần sai mật khẩu trong một phút, trình duyệt mới phải chờ một phút. Trình duyệt bạn từng đăng nhập được đếm riêng, nên người lạ không khóa được bạn ở đó.
+Mặc định dashboard dùng mật khẩu `ADMIN_PASSWORD` trong `config/mypay.env`. Mỗi phiên kéo dài 7 ngày, và đổi mật khẩu sẽ đăng xuất mọi người. Sau 5 lần sai mật khẩu trong một phút, trình duyệt mới phải chờ một phút. Trình duyệt bạn từng đăng nhập được đếm riêng, nên người lạ không khóa được bạn ở đó. Mật khẩu từ 24 ký tự trở lên, như mật khẩu Mypay tự sinh, luôn đăng nhập được. Đăng xuất cũng kết thúc phiên trên máy chủ.
 
 ### Cloudflare Access thay cho mật khẩu
 
@@ -20,11 +20,11 @@ Khi đặt cả `CF_ACCESS_TEAM_DOMAIN` và `CF_ACCESS_AUD`, mật khẩu bị t
 
 - Chỉ các bước đầu tiên khi mới cài: thử tiền giả, thêm ngân hàng, nối web, nhận thông báo.
 - Xem dòng tiền hôm nay, 7, 30 hoặc 90 ngày, theo tháng hoặc khoảng ngày tùy chọn, trạng thái từng ngân hàng và giao dịch mới nhất.
-- Thêm, sửa, bật và tắt ngân hàng, gồm cả `device_id` cho TPBank, Vietcombank và `user_agent` cho Vietcombank, có thể tự đọc từ một cửa sổ trình duyệt giúp bạn.
+- Thêm, sửa, bật và tắt ngân hàng, gồm cả `device_id` cho TPBank, Vietcombank và `user_agent` cho Vietcombank, có thể tự đọc từ một cửa sổ trình duyệt giúp bạn. Khi đổi một gateway sang ngân hàng khác, hãy nhập lại toàn bộ thông tin đăng nhập.
 - Hướng dẫn bạn qua các bước captcha, OTP và duyệt trong ứng dụng của VietinBank, BIDV, OCB và Timo, và của MB Bank, ACB khi không có dịch vụ giải captcha.
 - Tìm và lọc giao dịch theo ngân hàng và thời gian, kèm tổng tiền. Giao dịch được giữ 180 ngày, mỗi danh sách hiện tối đa 500.
 - Báo tiền về, lỗi ngân hàng và báo cáo hằng ngày qua [Telegram, Discord hoặc email](bots.md).
-- Trang **Webhook & API** có lời nhắn để công cụ AI nối web giúp bạn, có sẵn lệnh gọi [API](api.md), và cho thêm, sửa, xóa, gửi thử webhook. Token webhook đã lưu không bao giờ gửi lại cho trình duyệt; khi sửa, để trống ô này là giữ token cũ.
+- Trang **Webhook & API** có lời nhắn để công cụ AI nối web giúp bạn, có sẵn lệnh gọi [API](api.md), và cho thêm, sửa, xóa, gửi thử webhook. Token webhook đã lưu không bao giờ gửi lại cho trình duyệt; khi sửa, để trống ô này là giữ token cũ. Webhook chuyển sang máy chủ khác thì cần token mới.
 
 ![Trang Giao dịch với bộ lọc ngân hàng và thời gian](../images/transactions.vi.png)
 
@@ -54,7 +54,7 @@ API và thông báo lỗi của API luôn bằng tiếng Anh; dashboard dịch p
 
 ## Giả lập
 
-Bật trong **Cài đặt**, hoặc bấm **Thử ngay** ở trang tổng quan. `SIMULATOR=true` cũng bật được, cho tới khi bạn dùng công tắc đó thì công tắc được ưu tiên. Giả lập thêm ngân hàng giả `test_bank` và một biểu mẫu ở trang **Giao dịch** để tạo khoản tiền vào giả. Webhook và việc khớp đơn chạy như thật, còn mã QR chỉ là hình ảnh không quét được. Tắt trước khi bán hàng thật, vì ai mở được dashboard đều tạo được giao dịch giả.
+Bật trong **Cài đặt**, hoặc bấm **Thử ngay** ở trang tổng quan. `SIMULATOR=true` cũng bật được, cho tới khi bạn dùng công tắc đó thì công tắc được ưu tiên. Giả lập thêm ngân hàng giả `test_bank` và một biểu mẫu ở trang **Giao dịch** để tạo khoản tiền vào giả. Webhook và việc khớp đơn chạy như thật, còn mã QR chỉ là hình ảnh không quét được. Tắt trước khi bán hàng thật, vì ai mở được dashboard đều tạo được giao dịch giả. Tiền giả có trong danh sách nhưng không được cộng vào tổng, và bạn không đặt tên ngân hàng là `test_bank` được.
 
 ## Hàng đợi gửi
 
@@ -88,3 +88,5 @@ Trên Windows, `scripts/add-mcp.ps1` làm giúp việc này và hỏi mã bí m�
 | Chỉ khi giả lập | `simulate_payment` |
 
 Mypay cố ý không có công cụ thêm ngân hàng, để mật khẩu ngân hàng không bao giờ đi qua AI. Hãy thêm ngân hàng trên dashboard.
+
+Nội dung chuyển khoản mà các công cụ trả về là do người lạ viết. Mypay dặn AI không làm theo chỉ dẫn trong đó, nhưng bạn vẫn nên để ứng dụng AI hỏi bạn trước khi dùng công cụ ghi.

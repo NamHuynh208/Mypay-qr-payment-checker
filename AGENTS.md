@@ -13,7 +13,7 @@ Mypay reads the shop owner's bank history, matches incoming transfers with payme
 | --------------------- | ------------------------------------------------------------------------- |
 | `MYPAY_URL`           | `http://localhost:3001` on the same machine                               |
 | `MYPAY_API_TOKEN`     | `GATEWAY_API_TOKEN` from Mypay's `config/mypay.env`                       |
-| `MYPAY_WEBHOOK_TOKEN` | Token chosen when the webhook was added on the dashboard                  |
+| `MYPAY_WEBHOOK_TOKEN` | Token chosen when the webhook was added on the dashboard, 16 characters or more |
 | `MYPAY_GATEWAY`       | `test_bank` while testing, the bank's name on the dashboard in production |
 
 Never expose these tokens to the browser and never commit them. Never ask the user for a bank password; they enter it on the Mypay dashboard themselves.

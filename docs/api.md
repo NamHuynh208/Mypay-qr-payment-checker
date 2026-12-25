@@ -20,7 +20,7 @@ Every call in steps 2 to 5 needs `Authorization: Bearer <GATEWAY_API_TOKEN>`. Ca
 
 Mypay passes every new transaction it finds to the webhook and bot filters, so a notification can belong to a different order.
 
-A request expires after 15 minutes (its status becomes `expired`). Requests live in memory and are lost when Mypay restarts. Valid amounts are `2,000` to `9,999,999,999,999` VND.
+A request expires after 15 minutes (its status becomes `expired`). Requests live in memory and are lost when Mypay restarts. Mypay keeps 20,000 at most and answers 429 above that, so do not let a robot create orders on your website. Valid amounts are `2,000` to `9,999,999,999,999` VND.
 
 ### Continuous polling
 
@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
   'http://localhost:3001/gateways/stop-gate?name=mb_bank_1&time_in_sec=600'
 ```
 
-This only affects continuous polling; on-demand checks still reach the bank. When the pause ends, polling of that gateway starts even if `GATEWAY_AUTO_CRON=false`.
+This only affects continuous polling; on-demand checks still reach the bank. When the pause ends, polling of that gateway starts even if `GATEWAY_AUTO_CRON=false`. A new pause replaces the running one.
 
 Scan a gateway now:
 
@@ -101,7 +101,7 @@ curl -X POST -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
   http://localhost:3001/gateways/scan
 ```
 
-It returns `{"payments":[...]}`, 400 without a name, 404 for an unknown gateway, or 429 with `retryAfterSeconds` when called again within 15 seconds. It only returns the list: nothing is stored and no webhook is sent.
+It returns `{"payments":[...]}`, 400 without a name, 404 for an unknown gateway, or 429 with `retryAfterSeconds` when called again within 15 seconds, also after an error. It only returns the list: nothing is stored and no webhook is sent.
 
 ## Webhooks
 
@@ -113,7 +113,7 @@ Add webhooks on the dashboard or in `config/config.yml`:
 webhooks:
   local_webhook:
     url: 'http://localhost:4000/api/payment/callback'
-    token: 'local-secret'
+    token: 'local-webhook-token'
     conditions:
       content_regex: '.*'
       account_regex: '.*'
@@ -123,7 +123,7 @@ A webhook only receives transactions that match both regexes. Mypay sends this J
 
 ```json
 {
-  "token": "local-secret",
+  "token": "local-webhook-token",
   "payment": {
     "transaction_id": "mbbank-FT26163080804748",
     "amount": 50000,
@@ -161,13 +161,13 @@ Leave it running and check it from a second terminal:
 ```bash
 curl -i -X POST http://localhost:4000/api/payment/callback \
   -H 'Content-Type: application/json' \
-  -d '{"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}'
+  -d '{"token":"local-webhook-token","payment":{"amount":20000,"content":"PAYTEST"}}'
 ```
 
 The first terminal prints:
 
 ```text
-WEBHOOK: {"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}
+WEBHOOK: {"token":"local-webhook-token","payment":{"amount":20000,"content":"PAYTEST"}}
 ```
 
 The right webhook URL depends on where each side runs:
@@ -179,6 +179,8 @@ The right webhook URL depends on where each side runs:
 | In Docker     | In the same Compose project    | `http://<service name>:4000/...`                    |
 
 Inside a container, `localhost` is the container itself. The Compose files in this repository already map `host.docker.internal` on Linux. After editing `config/config.yml`, run `docker compose restart app` (Docker) or `./mypay install` (app).
+
+A token needs at least 16 characters; **Generate** on the dashboard makes one. Shorter ones from an older installation keep working, but replace them, because anyone may try tokens at `/api/public/check`. When you move a webhook to another server, enter a new token too.
 
 ## "I have paid" button
 
@@ -194,6 +196,6 @@ curl -X POST http://localhost:3001/api/public/check \
   -d '{"content":"PAY7K2M9XQAB","amount":50000}'
 ```
 
-The order code needs at least 6 letters or digits. Give all codes the same length, so that no code is part of another one. A transfer that has paid for one code is not counted for another. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
+The order code needs at least 6 letters or digits. `DH1234` is not found in `DH12345`, but give all codes the same length anyway, so that no code is part of another one. A transfer that has paid for one code is not counted for another. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
 
 The answer is `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`; 401 for a wrong token, 400 for invalid data, 503 when the bank cannot be read.

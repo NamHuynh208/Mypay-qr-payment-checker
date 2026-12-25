@@ -43,6 +43,9 @@ Will be released as 0.2.0.
 - A failed webhook or bot message is tried again for about a day (9 times) instead of 3 times in 3 minutes, and **Send again** also works while it waits.
 - Webhooks do not follow redirects. Enter the final address.
 - The Docker image runs Mypay as a normal user instead of root. The files of an older installation are handed over at the first start.
+- New webhook tokens need at least 16 characters. Shorter ones keep working.
+- Fake transfers of the simulator no longer count in the totals of the dashboard and the bots.
+- `ADMIN_AUTH_DISABLED=true` only opens the dashboard at `localhost`, an IP address, a name of the home network or `SERVICE_DOMAIN`.
 
 ### Fixed
 
@@ -52,12 +55,27 @@ Will be released as 0.2.0.
 - Money leaving an MB Bank account is no longer reported as an incoming transfer of 0 đ.
 - Transfers for which the bank only gives the date now match their order.
 - On the dashboard, Escape or a click beside a form asks before it discards what you entered, one failed request no longer keeps the other lists from updating, and an older search answer no longer replaces a newer one.
-- A stranger who keeps entering wrong passwords no longer locks the owner out of a browser that was logged in before.
+- A stranger who keeps entering wrong passwords no longer locks the owner out of a browser that was logged in before, nor an AI tool that uses a password of 24 characters or more.
+- A scan that waited for a refused login no longer sends the same password a second time, and **Connect** does not repeat a wrong password either.
+- After an error, further requests within 10 seconds get the same error instead of asking the bank again.
+- An order code such as `DH1234` is no longer found in the transfer for `DH12345`, and a code of your own no longer takes a transfer that belongs to a payment request of Mypay.
+- A transfer that could not be stored no longer confirms an order at `/api/public/check`.
+- Pausing the scans twice no longer ends the longer pause early.
+- Changing a gateway to another bank no longer keeps the login details of the old one, and turning a bank on or off needs an explicit `enabled`.
+- With MCP, empty fields of `update_webhook` keep their value instead of matching every transaction.
+- A real bank named `test_bank` is no longer replaced by the simulator.
+- The login and Device ID windows of the dashboard survive a short loss of the connection, and two open pages no longer disturb each other.
+- Folders of the browser that a crash left behind are removed.
 
 ### Security
 
 - The webhook token is not sent on to an address that the webhook redirects to, and the dashboard warns about `http://` addresses outside your own network.
 - Chromium runs with its own sandbox in Docker Compose.
+- Logging out ends the session on the server, so a copied cookie stops working. Other websites can no longer log you out or use up your login attempts.
+- A webhook that moves to another server needs a new token, so the old one is not sent there.
+- The dashboard sends a content security policy, and requests from other websites are also refused where the browser does not label them.
+- Mypay keeps at most 20,000 payment requests in memory.
+- MCP clients are told that strangers write the transfer descriptions, and which tools change something.
 - The release and test workflows use fixed commits of the GitHub Actions they need.
 
 ### Removed
