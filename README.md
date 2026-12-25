@@ -1,67 +1,69 @@
 <div align="center">
 
+**Tiếng Việt** | [English](README.en.md)
+
 <img src="docs/logo.svg" width="88" height="88" alt="">
 
 # Mypay
 
-**Accept Vietnamese bank transfers on your website, with no payment intermediary.**
+**Nhận chuyển khoản ngân hàng trên web của bạn, không qua trung gian thanh toán.**
 
 [![CI](https://github.com/NamHuynh208/Mypay-qr-payment-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/NamHuynh208/Mypay-qr-payment-checker/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-2563c4)](LICENSE)
-[![Built with Rust](https://img.shields.io/badge/built_with-Rust-2563c4?logo=rust)](https://www.rust-lang.org)
-[![Docker: amd64 and arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-2563c4?logo=docker&logoColor=white)](docs/installation.md)
+[![Giấy phép: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-2563c4)](LICENSE)
+[![Viết bằng Rust](https://img.shields.io/badge/built_with-Rust-2563c4?logo=rust)](https://www.rust-lang.org)
+[![Docker: amd64 và arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-2563c4?logo=docker&logoColor=white)](docs/installation.md)
 
-[Install](#install) · [Connect your website](#connect-your-website) · [Banks](#supported-banks) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+[Cài đặt](#cài-đặt) · [Kết nối web của bạn](#kết-nối-web-của-bạn) · [Ngân hàng](#ngân-hàng-hỗ-trợ) · [Tài liệu](#tài-liệu) · [Đóng góp](CONTRIBUTING.md)
 
 </div>
 
-Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers to your own bank account. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account; Mypay never holds or moves it.
+Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận các khoản chuyển [VietQR](https://vietqr.net) vào tài khoản ngân hàng của chính bạn. Mypay hiện mã QR cho khách, đọc lịch sử giao dịch của bạn để tìm khoản chuyển đó, rồi báo cho web qua webhook. Tiền vào thẳng tài khoản của bạn, Mypay không giữ và không chuyển tiền.
 
-![Mypay dashboard in English, with sample data](docs/dashboard.png)
+![Dashboard Mypay bằng tiếng Việt, dùng dữ liệu mẫu](docs/dashboard.vi.png)
 
 > [!WARNING]
-> **Read this before you use it**
+> **Đọc phần này trước khi dùng**
 >
-> - Mypay does not use an official bank API. A bank can change its website and break Mypay, or lock your login.
-> - Using it may break your bank's terms of service. Vietcombank, for example, does not let customers enter their login details in unofficial apps. Read your bank's terms first.
-> - Use it only with your own accounts. Do not run it as a service for other people: that may need a payment license. See the [disclaimer](#disclaimer).
-> - Bank passwords are stored as plain text in `config/config.yml` on your machine. Anyone who can read that file can log in to your bank.
-> - Use a secondary account that holds little money and only receives payments.
+> - Mypay không dùng API chính thức của ngân hàng. Ngân hàng có thể đổi trang web làm Mypay ngừng chạy, hoặc khóa đăng nhập của bạn.
+> - Dùng Mypay có thể trái điều khoản của ngân hàng. Ví dụ, Vietcombank không cho khách hàng nhập thông tin đăng nhập vào ứng dụng không chính thức. Hãy đọc điều khoản của ngân hàng trước.
+> - Chỉ dùng với tài khoản của chính bạn. Đừng dùng Mypay để làm dịch vụ cho người khác, việc đó có thể cần giấy phép thanh toán. Xem [Miễn trừ trách nhiệm](#miễn-trừ-trách-nhiệm).
+> - Mật khẩu ngân hàng được lưu dạng chữ thường, không mã hóa, trong `config/config.yml` trên máy bạn. Ai đọc được file đó đều đăng nhập được vào ngân hàng của bạn.
+> - Nên dùng một tài khoản phụ, để ít tiền và chỉ để nhận thanh toán.
 
-## Features
+## Tính năng
 
-- **Ten Vietnamese banks**, each with its own [status](#supported-banks).
-- **One small program.** Written in Rust with a built-in SQLite database. No Redis, no message queue, no extra services.
-- **Webhooks with retries.** Deliveries are stored, tried up to three times, and can be sent again from the dashboard.
-- **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access. In Vietnamese by default, with English and dark mode in **Settings**.
-- **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
-- **Telegram, Discord and email** notifications for payments and bank errors, with a daily report, set up on the dashboard.
-- **MCP server**, so Claude and other AI tools can read transactions and create payment requests.
-- **Embeddable** in a Node.js app, without running a server.
+- **Mười ngân hàng Việt Nam**, mỗi ngân hàng có [tình trạng kiểm thử](#ngân-hàng-hỗ-trợ) riêng.
+- **Một chương trình nhỏ gọn.** Viết bằng Rust, có sẵn cơ sở dữ liệu SQLite. Không cần Redis, hàng đợi hay dịch vụ nào khác.
+- **Webhook tự gửi lại.** Mỗi lần gửi đều được lưu, thử tối đa ba lần, và gửi lại được từ dashboard.
+- **Dashboard** quản lý ngân hàng, giao dịch và webhook, bảo vệ bằng mật khẩu hoặc Cloudflare Access. Mặc định là tiếng Việt, có tiếng Anh và chế độ tối trong **Cài đặt**.
+- **Giả lập** với một ngân hàng giả, để bạn làm và thử mọi thứ trước khi kết nối ngân hàng thật.
+- **Thông báo qua Telegram, Discord và email** khi có tiền về hoặc ngân hàng gặp lỗi, kèm báo cáo hằng ngày, cài ngay trên dashboard.
+- **MCP server**, để Claude và các công cụ AI khác đọc giao dịch và tạo yêu cầu thanh toán.
+- **Nhúng được** vào ứng dụng Node.js mà không cần chạy server riêng.
 
-## How it works
+## Cách hoạt động
 
 ```mermaid
 sequenceDiagram
-    participant C as Customer
-    participant W as Your website
+    participant C as Khách hàng
+    participant W as Web của bạn
     participant M as Mypay
-    participant B as Your bank
-    C->>W: Places an order
-    W->>M: Create a payment request
-    M-->>W: QR code and transfer code
-    W-->>C: Shows the QR code
-    C->>B: Transfers the money
-    loop While the request is unpaid
-        M->>B: Reads the transaction history
+    participant B as Ngân hàng của bạn
+    C->>W: Đặt hàng
+    W->>M: Tạo yêu cầu thanh toán
+    M-->>W: Mã QR và nội dung chuyển khoản
+    W-->>C: Hiện mã QR
+    C->>B: Chuyển khoản
+    loop Khi đơn chưa được trả
+        M->>B: Đọc lịch sử giao dịch
     end
-    M->>W: Webhook with the matching transfer
-    W-->>C: Order paid
+    M->>W: Webhook kèm khoản chuyển khớp
+    W-->>C: Đơn đã thanh toán
 ```
 
-## Install
+## Cài đặt
 
-Run one command. It asks whether you want the app (light, nothing else to install) or [Docker](https://www.docker.com/products/docker-desktop/). Both start with your computer and stay on.
+Chạy một lệnh. Lệnh sẽ hỏi bạn muốn dùng bản ứng dụng (nhẹ, không cần cài gì thêm) hay [Docker](https://www.docker.com/products/docker-desktop/). Cả hai đều tự chạy khi mở máy và luôn bật.
 
 Windows (PowerShell):
 
@@ -75,15 +77,15 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-The terminal then shows the dashboard address and password. Open <http://localhost:3001>, log in and add a bank. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Mở <http://localhost:3001>, đăng nhập rồi thêm ngân hàng. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
 
-You can also [build from source](docs/installation.md#from-source).
+Bạn cũng có thể [tự build từ mã nguồn](docs/installation.md#from-source).
 
-**Not ready to connect a bank?** Open <http://localhost:3001/demo> to look around with sample data, or [turn on the simulator](docs/installation.md#try-it-before-connecting-a-bank) to try the whole flow with fake transfers.
+**Chưa muốn kết nối ngân hàng?** Mở <http://localhost:3001/demo> để xem thử với dữ liệu mẫu, hoặc [bật giả lập](docs/installation.md#try-it-before-connecting-a-bank) để thử toàn bộ quy trình bằng khoản chuyển giả.
 
-## Connect your website
+## Kết nối web của bạn
 
-Create a payment request from your backend and show the returned `qrUrl` and `description` to the customer:
+Tạo yêu cầu thanh toán từ backend, rồi hiện `qrUrl` và `description` nhận được cho khách:
 
 ```bash
 curl -X POST http://localhost:3001/api/payment-requests \
@@ -92,70 +94,72 @@ curl -X POST http://localhost:3001/api/payment-requests \
   -d '{"amount":50000,"gatewayName":"test_bank"}'
 ```
 
-When the money arrives, Mypay calls your webhook.
+Khi tiền về, Mypay gọi webhook của bạn.
 
-| You are                       | Start with                                                                                                                      |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Building your site with AI    | [Ready-made prompts for Claude, Cursor and others](docs/ai-integration.md)                                                      |
-| A developer                   | [API and webhooks](docs/api.md), sample shops for [Express](examples/express), [Next.js](examples/nextjs), [PHP](examples/php) |
-| Not planning to run a server  | [Embedding in a Node.js app](docs/embedding-nodejs.md)                                                                          |
+| Bạn là                      | Bắt đầu từ                                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Người làm web bằng AI       | [Câu lệnh soạn sẵn cho Claude, Cursor và công cụ khác](docs/ai-integration.md)                                                |
+| Lập trình viên              | [API và webhook](docs/api.md), shop mẫu cho [Express](examples/express), [Next.js](examples/nextjs), [PHP](examples/php)      |
+| Người không muốn chạy server | [Nhúng vào ứng dụng Node.js](docs/embedding-nodejs.md)                                                                        |
 
-## Supported banks
+## Ngân hàng hỗ trợ
 
-No bank has been tested from a real transfer all the way to a webhook yet. Send yourself a small transfer before you start selling.
+Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật tới webhook. Hãy tự chuyển cho mình một khoản nhỏ trước khi bán hàng.
 
-| Bank                  | Tested so far                                 | Needs                                                  |
-| --------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| Vietcombank           | Real login and real transaction history       | Device ID, explained on the dashboard                  |
-| TPBank                | Sample data only                              | Device ID, explained on the dashboard                  |
-| ACB                   | Sample data only                              | Your own captcha service                               |
-| MB Bank               | Sample data only                              | Your own captcha service                               |
-| Techcombank           | Sample data only                              | Login approval in the mobile app                       |
-| VPBank                | Sample data only                              | Balance-change share code, no bank password            |
-| VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |
-| Timo                  | Sample data only                              | OTP the first time; blocks some foreign server IPs     |
+| Ngân hàng             | Đã thử tới đâu                               | Cần có                                                |
+| --------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| Vietcombank           | Đăng nhập thật và đọc lịch sử giao dịch thật | Device ID, có hướng dẫn trên dashboard                |
+| TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, có hướng dẫn trên dashboard                |
+| ACB                   | Chỉ với dữ liệu mẫu                          | Dịch vụ giải captcha của bạn                          |
+| MB Bank               | Chỉ với dữ liệu mẫu                          | Dịch vụ giải captcha của bạn                          |
+| Techcombank           | Chỉ với dữ liệu mẫu                          | Duyệt đăng nhập trong ứng dụng điện thoại             |
+| VPBank                | Chỉ với dữ liệu mẫu                          | Mã chia sẻ biến động số dư, không cần mật khẩu        |
+| VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |
+| Timo                  | Chỉ với dữ liệu mẫu                          | OTP lần đầu; chặn IP của một số server nước ngoài     |
 
-Did a bank work for you, or fail? Please send a [bank report](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) so this table stays accurate. Details for each bank are in [Banks](docs/banks.md).
+Ngân hàng nào chạy được hoặc bị lỗi, bạn hãy gửi [báo cáo ngân hàng](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) để bảng này luôn đúng. Chi tiết từng ngân hàng ở [Ngân hàng](docs/banks.md).
 
-## Documentation
+## Tài liệu
 
-| Guide                                            | About                                                |
-| ------------------------------------------------ | ---------------------------------------------------- |
-| [Installation](docs/installation.md)             | Install, build from source, everyday commands        |
-| [Upgrading](docs/upgrading.md)                   | Move to a new version, including 0.1 to 0.2          |
-| [Configuration](docs/configuration.md)           | Environment variables                                |
-| [Banks](docs/banks.md)                           | Settings for each bank and proxies                   |
-| [API and webhooks](docs/api.md)                  | Payment requests, webhooks, "I have paid" button     |
-| [Dashboard and MCP](docs/dashboard.md)           | Login, Cloudflare Access, simulator, delivery queue  |
-| [Notifications](docs/bots.md)                    | Telegram, Discord, Gmail or your own mail server     |
-| [Embedding in Node.js](docs/embedding-nodejs.md) | `createMypay()`                                      |
-| [AI integration](docs/ai-integration.md)         | Prompts for AI coding tools                          |
-| [Troubleshooting](docs/troubleshooting.md)       | Common problems                                      |
+Các trang hướng dẫn hiện chỉ có tiếng Anh.
 
-## Project history
+| Hướng dẫn                                             | Nội dung                                               |
+| ----------------------------------------------------- | ------------------------------------------------------ |
+| [Cài đặt](docs/installation.md)                       | Cài, build từ mã nguồn, các lệnh thường dùng           |
+| [Nâng cấp](docs/upgrading.md)                         | Lên phiên bản mới, gồm cả từ 0.1 lên 0.2               |
+| [Cấu hình](docs/configuration.md)                     | Biến môi trường                                        |
+| [Ngân hàng](docs/banks.md)                            | Cài đặt từng ngân hàng và proxy                        |
+| [API và webhook](docs/api.md)                         | Yêu cầu thanh toán, webhook, nút "Đã thanh toán"       |
+| [Dashboard và MCP](docs/dashboard.md)                 | Đăng nhập, Cloudflare Access, giả lập, hàng đợi gửi    |
+| [Thông báo](docs/bots.md)                             | Telegram, Discord, Gmail hoặc máy chủ mail riêng       |
+| [Nhúng vào Node.js](docs/embedding-nodejs.md)         | `createMypay()`                                        |
+| [Tích hợp bằng AI](docs/ai-integration.md)            | Câu lệnh cho các công cụ lập trình AI                  |
+| [Xử lý sự cố](docs/troubleshooting.md)                | Các lỗi thường gặp                                     |
 
-| Date             | Milestone                                                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 12 December 2026 | The project, then written in NestJS, became Mypay and started running on its author's own server, logged in to a real Vietcombank account. |
-| 24 December 2026 | Added VPBank, VietinBank, BIDV, OCB and Timo, tested on sample data only, and the demo page.                                             |
-| 25 December 2026 | Rewritten in Rust. The author's server moved to the Rust version, which read the same real Vietcombank history.                          |
+## Lịch sử dự án
 
-The commits of 12 and 24 December were restored from server backups of those days, without private settings. See the [changelog](CHANGELOG.md) for details.
+| Ngày       | Cột mốc                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| 12/12/2026 | Dự án, khi đó viết bằng NestJS, lấy tên Mypay và bắt đầu chạy trên server của tác giả, đăng nhập vào một tài khoản Vietcombank thật. |
+| 24/12/2026 | Thêm VPBank, VietinBank, BIDV, OCB và Timo, mới thử với dữ liệu mẫu, cùng trang xem thử.                                         |
+| 25/12/2026 | Viết lại bằng Rust. Server của tác giả chuyển sang bản Rust và đọc đúng lịch sử Vietcombank thật như trước.                      |
 
-## Contributing
+Các commit ngày 12/12 và 24/12 được khôi phục từ bản sao lưu trên server của những ngày đó, đã bỏ cấu hình riêng. Chi tiết ở [nhật ký thay đổi](CHANGELOG.md).
 
-Bug reports, bank reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Please report security problems [privately](SECURITY.md).
+## Đóng góp
 
-## Disclaimer
+Mypay hoan nghênh báo lỗi, báo cáo ngân hàng và pull request. Bắt đầu với [CONTRIBUTING.md](CONTRIBUTING.md) và [quy tắc ứng xử](CODE_OF_CONDUCT.md). Lỗi bảo mật xin báo [riêng tư](SECURITY.md).
 
-Mypay is an independent project. It is not affiliated with, approved by or supported by any bank, and bank names are only used to say which banks it can read.
+## Miễn trừ trách nhiệm
 
-- **Your own accounts only.** Mypay is made for one owner who reads their own transaction history with their own login. Do not use it to access someone else's account or to collect other people's bank logins.
-- **Not a payment service.** Mypay is software you run yourself. It does not hold, collect or transfer money. In Vietnam, providing payment intermediary services to others requires a license from the State Bank of Vietnam.
-- **Your responsibility.** Automated access may break your bank's terms of service. The bank may suspend your access, and may not cover losses if your login details leak. You are responsible for your accounts and for following the law and your bank's terms.
+Mypay là dự án độc lập, không liên kết với ngân hàng nào, cũng không được ngân hàng nào phê duyệt hay hỗ trợ. Tên ngân hàng chỉ dùng để cho biết Mypay đọc được ngân hàng nào.
 
-This is not legal advice. If you plan to use Mypay in a business and are unsure, ask a lawyer. The software comes without warranty, as described in the [license](LICENSE).
+- **Chỉ dùng tài khoản của chính bạn.** Mypay dành cho một chủ tài khoản đọc lịch sử giao dịch của mình bằng đăng nhập của mình. Đừng dùng để truy cập tài khoản người khác hay thu thập thông tin đăng nhập ngân hàng của người khác.
+- **Không phải dịch vụ thanh toán.** Mypay là phần mềm bạn tự chạy, không giữ, thu hay chuyển tiền. Tại Việt Nam, cung ứng dịch vụ trung gian thanh toán cho người khác phải có giấy phép của Ngân hàng Nhà nước.
+- **Bạn tự chịu trách nhiệm.** Truy cập tự động có thể trái điều khoản của ngân hàng. Ngân hàng có thể tạm khóa truy cập và có thể không bồi thường nếu thông tin đăng nhập bị lộ. Bạn chịu trách nhiệm về tài khoản của mình, về việc tuân thủ pháp luật và điều khoản của ngân hàng.
 
-## License
+Đây không phải tư vấn pháp lý. Nếu bạn định dùng Mypay để kinh doanh mà còn băn khoăn, hãy hỏi luật sư. Phần mềm không kèm bảo hành nào, như ghi trong [giấy phép](LICENSE).
+
+## Giấy phép
 
 [Apache License 2.0](LICENSE)

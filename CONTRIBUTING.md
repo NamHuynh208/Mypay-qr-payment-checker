@@ -35,7 +35,7 @@ CI runs the same checks and also looks at the scripts, links between documents, 
 - Use made-up test data only. Never commit a real password, token, cookie, account number or transaction.
 - Update the docs and [CHANGELOG.md](CHANGELOG.md) when users will notice the change.
 
-Code, comments, docs and messages are in English. Some strings in `src/gates/` are Vietnamese on purpose: they are matched against text on the banks' pages, so do not translate them.
+Code, comments, docs and messages are in English. Only `README.md` is in Vietnamese; when you change it, change `README.en.md` too. Some strings in `src/gates/` are Vietnamese on purpose: they are matched against text on the banks' pages, so do not translate them.
 
 Security problems do not belong in public issues. See [SECURITY.md](SECURITY.md).
 

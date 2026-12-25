@@ -20,7 +20,8 @@ The structure of Mypay and the technical rules to know before changing it.
 
 ## Language
 
-Code, comments, messages and docs are in English. The dashboard is written in English and
+Code, comments, messages and docs are in English, except `README.md`, which is in Vietnamese.
+`README.en.md` is the same page in English: change both together. The dashboard is written in English and
 shown in Vietnamese by default: `public/vi.json` maps each English text (`{}` for a value)
 to Vietnamese. Use `t('...')` in scripts and add the translation, `tests/web.rs` fails
 without it. Server messages shown on the dashboard go through `translateMessage()`; add
