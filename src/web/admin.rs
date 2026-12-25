@@ -47,8 +47,8 @@ pub struct BankInput {
     bank_id: Option<String>,
     device_id: Option<String>,
     user_agent: Option<String>,
-    /// Take both from the window of `DeviceFinder` instead.
-    device_from_window: bool,
+    /// Take both from this window of `DeviceFinder` instead.
+    device_from_window: Option<String>,
 }
 
 impl Web {
@@ -232,8 +232,9 @@ impl Web {
         mut input: BankInput,
         mut entry: Mapping,
     ) -> Result<Bank> {
-        if input.device_from_window {
-            let device = self.app.devices.found(gate_type)?;
+        let window = input.device_from_window.take();
+        if let Some(window) = &window {
+            let device = self.app.devices.found(window, gate_type)?;
             input.device_id = Some(device.id);
             // The bank ties the id to the browser it came from.
             input.user_agent = (gate_type == GateType::Vcbbank).then_some(device.user_agent);
@@ -274,8 +275,8 @@ impl Web {
             entry.insert("enabled".into(), enabled.into());
         }
         let bank = self.store_bank(name, entry).await?;
-        if input.device_from_window {
-            self.app.devices.close();
+        if let Some(window) = window {
+            self.app.devices.close(&window);
         }
         Ok(bank)
     }

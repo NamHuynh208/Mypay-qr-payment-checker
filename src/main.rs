@@ -112,7 +112,7 @@ fn serve(in_background: bool) -> anyhow::Result<()> {
             .with_graceful_shutdown(async move {
                 stop_signal().await;
                 app.gates.close();
-                app.devices.close();
+                app.devices.close(&app.devices.state().id);
             })
             .await?;
         Ok(())

@@ -13,9 +13,16 @@ use chromiumoxide::{
 use futures::StreamExt;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet, env, fs, future::Future, path::PathBuf, sync::Mutex, thread, time::Duration,
+    collections::BTreeSet,
+    env, fs,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::{Mutex, Once},
+    thread,
+    time::Duration,
 };
 use tokio::{
+    runtime::{Handle, RuntimeFlavor},
     sync::oneshot,
     time::{sleep, timeout},
 };
@@ -65,7 +72,23 @@ fn executable() -> Result<PathBuf> {
 static IN_USE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 fn temporary_folder() -> PathBuf {
+    static CLEANED: Once = Once::new();
+    CLEANED.call_once(|| remove_leftovers(&env::temp_dir()));
     env::temp_dir().join(format!("mypay-{}", uuid::Uuid::new_v4()))
+}
+
+/// A crash or a power cut leaves folders behind, with the cookies of a bank in them.
+fn remove_leftovers(folder: &Path) {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let id = name.to_str().and_then(|name| name.strip_prefix("mypay-"));
+        let age = entry.metadata().ok().filter(|data| data.is_dir());
+        let age = age.and_then(|data| data.modified().ok()?.elapsed().ok());
+        if id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) && age.is_some_and(|age| age > DAY) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 struct Profile {
@@ -142,7 +165,13 @@ impl Drop for Driver {
     fn drop(&mut self) {
         self.stop.take();
         if let Some(thread) = self.thread.take() {
-            if let Err(panic) = thread.join() {
+            // Closing Chrome takes seconds, in which the other tasks of this thread must go on.
+            let flavor = Handle::try_current().map(|runtime| runtime.runtime_flavor());
+            let joined = match flavor {
+                Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(|| thread.join()),
+                _ => thread.join(),
+            };
+            if let Err(panic) = joined {
                 if !thread::panicking() {
                     std::panic::resume_unwind(panic);
                 }
@@ -653,7 +682,31 @@ pub(crate) mod tests {
         assert_eq!(tab.text().await.unwrap(), "qua proxy");
     }
 
-    #[tokio::test]
+    #[test]
+    fn only_old_folders_of_mypay_are_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+        let make = |name: String, is_old: bool| {
+            let path = temp.path().join(name);
+            fs::create_dir(&path).unwrap();
+            if is_old {
+                fs::File::open(&path).unwrap().set_modified(old).unwrap();
+            }
+            path
+        };
+        let uuid = uuid::Uuid::new_v4;
+        let leftover = make(format!("mypay-{}", uuid()), true);
+        let kept = [
+            make(format!("mypay-{}", uuid()), false),
+            make("mypay-notes".into(), true),
+            make(uuid().to_string(), true),
+        ];
+        remove_leftovers(temp.path());
+        assert!(!leftover.exists());
+        assert!(kept.iter().all(|path| path.exists()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn cancellation_reaps_chrome() {
         let (cx, _dir) = context(GateType::Mbbank);
         let tab = Tab::open(&cx).await.unwrap();

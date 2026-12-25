@@ -603,7 +603,10 @@ function updateBankFields(setDefaultBankId = true) {
 let deviceSearch = null;
 
 function stopDeviceSearch() {
-  if (deviceSearch) api('/device-id', { method: 'DELETE' }).catch(() => {});
+  // The answer that opens the window names it, so that no other window gets closed.
+  deviceSearch?.opened
+    .then(({ id }) => api(`/device-id?id=${id}`, { method: 'DELETE' }))
+    .catch(() => {});
   deviceSearch = null;
   showDeviceState({});
 }
@@ -625,36 +628,47 @@ function showDeviceState({ open, found, error }) {
   if (found) input.value = '';
   input.placeholder = found
     ? t('Taken from the window')
-    : editingBankName
+    : savedBank()?.deviceIdConfigured
     ? t('Leave empty to keep the current Device ID')
     : '';
 }
 
 async function pollDevice(search, request) {
+  let state;
   try {
-    const state = await request;
-    if (deviceSearch !== search) return;
-    search.found = state.found;
-    showDeviceState(state);
-    if (state.open)
-      setTimeout(() => {
-        if (deviceSearch === search) pollDevice(search, api('/device-id'));
-      }, 1500);
+    state = await request;
+    search.failures = 0;
   } catch (error) {
-    if (deviceSearch === search) showDeviceState({ error: error.message });
+    search.failures += 1;
+    // Without a first answer no window was opened; later the connection may only be cut briefly.
+    state = { open: search.id && search.failures < 5, found: search.found };
+    if (!state.open) state.error = error.message;
   }
+  if (deviceSearch !== search) return;
+  search.id ??= state.id;
+  if (state.id && state.id !== search.id) {
+    deviceSearch = null;
+    showDeviceState({
+      error: 'Another page of Mypay opened its own window. Open the window again here',
+    });
+    return;
+  }
+  search.found = Boolean(state.found && !state.error);
+  showDeviceState(state);
+  if (state.open)
+    setTimeout(() => {
+      if (deviceSearch === search) pollDevice(search, api('/device-id'));
+    }, 1500);
 }
 
 $('#device-find').addEventListener('click', () => {
-  deviceSearch = { found: false };
+  const opened = api('/device-id', {
+    method: 'POST',
+    body: JSON.stringify({ type: $('#bank-type').value }),
+  });
+  deviceSearch = { opened, id: null, found: false, failures: 0 };
   showDeviceState({ open: true });
-  pollDevice(
-    deviceSearch,
-    api('/device-id', {
-      method: 'POST',
-      body: JSON.stringify({ type: $('#bank-type').value }),
-    }),
-  );
+  pollDevice(deviceSearch, opened);
 });
 
 bankForm.addEventListener('submit', async (event) => {
@@ -674,7 +688,7 @@ bankForm.addEventListener('submit', async (event) => {
     ].map((key) => [key, formData.get(key)]),
   );
   payload.enabled = formData.get('enabled') === 'on';
-  payload.deviceFromWindow = Boolean(deviceSearch?.found);
+  if (deviceSearch?.found) payload.deviceFromWindow = deviceSearch.id;
   const wasEditing = Boolean(editingBankName);
   let saved;
   await submitForm(bankForm, '#bank-form-error', async () => {
@@ -699,36 +713,44 @@ bankForm.addEventListener('submit', async (event) => {
 // ---------- Bank login ----------
 let loginBankName = null;
 let loginChallengeId = null;
+/** Counts the openings of the window, so that only the newest one asks for news. */
+let loginRun = 0;
 
 async function openLoginModal(name) {
   loginBankName = name;
   $('#login-modal-title').textContent = t('Connect {}', name);
   showLoginState({ connecting: true });
   loginModal.classList.remove('hidden');
-  await pollLogin(name, 'POST');
+  loginRun += 1;
+  await pollLogin(name, loginRun, 'POST');
 }
 
-async function pollLogin(name, method = 'GET') {
+async function pollLogin(name, run, method = 'GET', failures = 0) {
+  // The modal may have been closed or opened again meanwhile.
+  const isOpen = () => loginBankName === name && loginRun === run;
+  const later = (failed) =>
+    setTimeout(() => {
+      if (isOpen()) pollLogin(name, run, 'GET', failed);
+    }, 1500);
   try {
     const state = await api(`/banks/${encodeURIComponent(name)}/login`, {
       method,
     });
-    // The modal may have been closed or reopened for another bank meanwhile.
-    if (loginBankName !== name) return;
-    if (state.connected) {
+    if (!isOpen()) return;
+    if (state.connected && !state.error) {
       closeModals();
       showToast(t('Bank connected'));
       await refreshAll();
       return;
     }
     showLoginState(state);
-    if (state.connecting)
-      setTimeout(() => {
-        if (loginBankName === name) pollLogin(name);
-      }, 1500);
+    if (state.connecting) later(0);
     else await refreshAll();
   } catch (error) {
-    if (loginBankName === name) showLoginState({ error: error.message });
+    if (!isOpen()) return;
+    // The login goes on in Mypay while the connection to this page is cut.
+    if (method === 'GET' && failures < 4) later(failures + 1);
+    else showLoginState({ error: error.message });
   }
 }
 

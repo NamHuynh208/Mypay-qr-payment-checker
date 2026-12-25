@@ -477,7 +477,7 @@
       [
         'POST',
         /^\/api\/admin\/device-id$/,
-        () => ({ open: false, found: true, error: null }),
+        () => ({ id: 'demo', open: false, found: true, error: null }),
       ],
       ['DELETE', /^\/api\/admin\/device-id$/, () => ({ closed: true })],
       [

@@ -860,7 +860,7 @@ async fn the_device_id_window() {
     let server = start(&[]);
     let path = "/api/admin/device-id";
     assert_eq!(server.anonymous("POST", path).await.status, 401);
-    let nothing = json!({ "open": false, "found": false, "error": null });
+    let nothing = json!({ "id": "", "open": false, "found": false, "error": null });
     assert_eq!(server.get(path).await.json(), nothing);
     for bank in ["BIDV", "TEST", "x"] {
         assert_eq!(
@@ -868,11 +868,12 @@ async fn the_device_id_window() {
             400
         );
     }
-    let bank = json!({ "name": "vcb_1", "type": "VCBBANK", "loginId": "u", "password": "x", "account": "1", "deviceFromWindow": true });
+    let bank = json!({ "name": "vcb_1", "type": "VCBBANK", "loginId": "u", "password": "x", "account": "1", "deviceFromWindow": "abc" });
     let refused = server.call("POST", "/api/admin/banks", bank).await;
     assert_eq!(refused.status, 400);
     assert!(refused.text.contains("no Device ID yet"), "{}", refused.text);
-    assert_eq!(server.call("DELETE", path, json!({})).await.status, 200);
+    let closed = server.call("DELETE", &format!("{path}?id=abc"), json!({})).await;
+    assert_eq!((closed.status, closed.json()), (200, json!({ "closed": false })));
 }
 
 #[tokio::test]

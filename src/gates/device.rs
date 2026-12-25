@@ -2,9 +2,11 @@
 //! Mypay opens, instead of copying the id from the developer tools.
 use crate::browser::Tab;
 use crate::error::{AppError, Result};
+use crate::settings::random_hex;
 use crate::types::GateType;
 use anyhow::{bail, ensure};
 use serde::Serialize;
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::{sleep, timeout, Instant};
@@ -48,6 +50,8 @@ pub struct Device {
 /// What the dashboard sees. The id itself stays on the server.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct DeviceState {
+    /// Tells the window of one dashboard page from that of another.
+    pub id: String,
     pub open: bool,
     pub found: bool,
     pub error: Option<String>,
@@ -55,6 +59,7 @@ pub struct DeviceState {
 
 #[derive(Default)]
 struct Search {
+    id: String,
     gate_type: Option<GateType>,
     open: bool,
     device: Option<Device>,
@@ -89,6 +94,7 @@ impl DeviceFinder {
             let mut search = self.0.lock().unwrap();
             search.closed.cancel();
             *search = Search {
+                id: random_hex(8),
                 gate_type: Some(gate_type),
                 open: true,
                 closed: closed.clone(),
@@ -122,32 +128,40 @@ impl DeviceFinder {
     pub fn state(&self) -> DeviceState {
         let search = self.0.lock().unwrap();
         DeviceState {
+            id: search.id.clone(),
             open: search.open,
             found: search.device.is_some(),
             error: search.error.clone(),
         }
     }
 
-    pub fn found(&self, gate_type: GateType) -> Result<Device> {
+    pub fn found(&self, id: &str, gate_type: GateType) -> Result<Device> {
         let search = self.0.lock().unwrap();
         let device = search
             .device
             .clone()
-            .filter(|_| search.gate_type == Some(gate_type));
+            .filter(|_| search.id == id && search.gate_type == Some(gate_type));
         device.ok_or_else(|| {
             AppError::bad_request("There is no Device ID yet: log in to the bank in the window Mypay opened")
         })
     }
 
-    /// Closes the window and forgets the id.
-    pub fn close(&self) {
+    /// Closes this window and forgets what it found. False when another one took its place.
+    pub fn close(&self, id: &str) -> bool {
         let mut search = self.0.lock().unwrap();
+        if search.id != id {
+            return false;
+        }
         search.closed.cancel();
         *search = Search::default();
+        true
     }
 }
 
 async fn watch(url: &str, script: &str, headless: bool, found: impl Fn(Device)) -> anyhow::Result<()> {
+    // The owner may open another site in the window, which must not choose the id.
+    let origin = json!(url::Url::parse(url)?.origin().ascii_serialization());
+    let script = format!("location.origin === {origin} ? {script} : Promise.resolve('')");
     let tab = Tab::window(headless).await?;
     tab.goto(url, 60).await?;
     let deadline = Instant::now() + LIMIT;
@@ -155,7 +169,7 @@ async fn watch(url: &str, script: &str, headless: bool, found: impl Fn(Device)) 
     let mut failures = 0;
     while Instant::now() < deadline {
         // Fails while a page loads, and for good once the owner has closed the window.
-        match timeout(Duration::from_secs(20), tab.eval_async(script)).await {
+        match timeout(Duration::from_secs(20), tab.eval_async(&script)).await {
             Ok(Ok(value)) => {
                 failures = 0;
                 let value = value.as_str().unwrap_or_default();
@@ -192,7 +206,8 @@ mod tests {
         let finder = DeviceFinder::default();
         let script = login_page(GateType::Tpbank).unwrap().1;
         finder.open(GateType::Tpbank, url, script, true);
-        assert!(finder.found(GateType::Tpbank).is_err());
+        let id = finder.state().id;
+        assert!(finder.found(&id, GateType::Tpbank).is_err());
         let wait = async {
             while !finder.state().found {
                 assert_eq!(finder.state().error, None);
@@ -200,14 +215,35 @@ mod tests {
             }
         };
         timeout(Duration::from_secs(40), wait).await.unwrap();
-        let device = finder.found(GateType::Tpbank).unwrap();
+        let device = finder.found(&id, GateType::Tpbank).unwrap();
         assert_eq!(device.id, "trusted-1");
         assert!(device.user_agent.contains("Chrome/"), "{}", device.user_agent);
         // Never given to another bank.
-        assert!(finder.found(GateType::Vcbbank).is_err());
-        finder.close();
-        assert!(finder.found(GateType::Tpbank).is_err());
+        assert!(finder.found(&id, GateType::Vcbbank).is_err());
+        // Nor to another page of the dashboard, which cannot close the window either.
+        assert!(finder.found("other", GateType::Tpbank).is_err());
+        assert!(!finder.close("other") && finder.found(&id, GateType::Tpbank).is_ok());
+        assert!(finder.close(&id));
+        assert!(finder.found(&id, GateType::Tpbank).is_err());
         assert!(!finder.state().open);
         assert!(finder.start(GateType::Bidv).is_err());
+    }
+
+    #[tokio::test]
+    async fn another_site_in_the_window_cannot_choose_the_id() {
+        let page = "<script>localStorage.deviceId='planted'</script>";
+        let other = serve(Router::new().route("/", get(move || async move { Html(page) }))).await;
+        let moved = Html(format!("<script>location.href={}</script>", json!(other)));
+        let url = serve(Router::new().route("/", get(move || async move { moved }))).await;
+        let finder = DeviceFinder::default();
+        finder.open(
+            GateType::Tpbank,
+            url,
+            login_page(GateType::Tpbank).unwrap().1,
+            true,
+        );
+        sleep(Duration::from_secs(6)).await;
+        let state = finder.state();
+        assert!(state.open && !state.found, "{state:?}");
     }
 }

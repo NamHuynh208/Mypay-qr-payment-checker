@@ -258,8 +258,7 @@ impl Web {
             }
             ("GET", ["api", "admin", "device-id"]) => ok(app.devices.state()),
             ("DELETE", ["api", "admin", "device-id"]) => {
-                app.devices.close();
-                ok(json!({ "closed": true }))
+                ok(json!({ "closed": app.devices.close(&query("id").unwrap_or_default()) }))
             }
             ("GET", ["api", "admin", "overview"]) => ok(self.overview()?),
             ("GET", ["api", "admin", "stats"]) => {
