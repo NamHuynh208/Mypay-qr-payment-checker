@@ -1,0 +1,73 @@
+# Troubleshooting
+
+## Mypay does not start
+
+Run `docker compose logs --tail 50 app`. The line that starts with `Mypay could not start:` says what to fix.
+
+- **`localhost:3001` does not open:** check that Docker Desktop is running, then run `docker compose ps`. If another program uses port 3001, add `PORT=3002` to `.env` and run `docker compose up -d` again.
+- **Forgotten dashboard password:** run `docker compose exec app cat config/mypay.env`.
+- **Too many wrong passwords:** wait one minute.
+- **Webhooks do not reach a website on the same machine:** inside Docker, `localhost` is the container itself. Use `http://host.docker.internal:<port>/...`.
+
+## Cannot connect to the Docker daemon
+
+Open Docker Desktop, wait for the engine to start, then check:
+
+```bash
+docker info
+```
+
+The `Server` section must show daemon details, not `Cannot connect to the Docker daemon`.
+
+## Chrome or Chromium was not found
+
+MB Bank, ACB and Techcombank need Chrome, Chromium or Edge. Outside Docker, install one of them or set `CHROME_PATH` to the browser's executable.
+
+## Wrong captcha
+
+Captcha services misread an image now and then. MB Bank and ACB need `CAPTCHA_API_BASE_URL` (with Docker: `CAPTCHA_API_BASE_URL_DOCKER`); Vietcombank captchas are read locally. Avoid very short scan intervals, which can cause many logins.
+
+## ACB history cannot be read the first time
+
+Check the SafeKey (`ACB_SAFEKEY_CONSOLE=true`, or `ACB_MANUAL_LOGIN=true` outside Docker with a display) and `.browser-data`. When an old session expires, Mypay logs in again and retries the history once.
+
+## TPBank received the money but the payment is not confirmed
+
+Call `POST /api/payment-requests/:id/verify`, then look for `PaymentCheck` in the log:
+
+- `payments=0`: the API has not returned the transaction yet, or the wrong account is being read.
+- `payments` above `0` but `matched=false`: check the amount, the `PAY...` description and the receiving account.
+- If TPBank answers `401`, Mypay logs in again and retries once.
+
+## Vietcombank reports `20231`
+
+Check that:
+
+- You verified the browser with Vietcombank and chose to save it.
+- `device_id` was read on the Vietcombank website itself.
+- `user_agent` in the settings is the User-Agent used for that verification.
+- The browser profile and anti-fingerprinting settings have not changed since.
+
+## Vietcombank reports `030`
+
+Vietcombank only returns the last 30 days. Set `get_transaction_day_limit` to 30 or less.
+
+## Techcombank history cannot be read
+
+Check that:
+
+- The Chromium window opened by Mypay is logged in and the login was approved in Techcombank Mobile.
+- `login_id` and `password` are correct if Mypay runs headless or on a server.
+- `account` is the receiving account in Techcombank.
+- `TECHCOMBANK_LOGIN_TIMEOUT_MS` gives you enough time to approve on your phone.
+- After a session expires, you approve the new login request in Techcombank Mobile. Mypay sends it by itself when `login_id` and `password` are set.
+
+## A transaction does not show up
+
+Check:
+
+- The gateway is on and its status is not `error`.
+- The receiving account, the amount and the `PAY...` description are right.
+- The bank itself already shows the transaction.
+- The time limits and number of checks in `.env`.
+- `get_transaction_day_limit` and `get_transaction_count_limit`.

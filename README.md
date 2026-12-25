@@ -1,0 +1,144 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="88" height="88" alt="">
+
+# Mypay
+
+**Accept Vietnamese bank transfers on your website, with no payment intermediary.**
+
+[![CI](https://github.com/NamHuynh208/mypay/actions/workflows/ci.yml/badge.svg)](https://github.com/NamHuynh208/mypay/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-4f6f5a)](LICENSE)
+[![Built with Rust](https://img.shields.io/badge/built_with-Rust-4f6f5a?logo=rust)](https://www.rust-lang.org)
+[![Docker: amd64 and arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-4f6f5a?logo=docker&logoColor=white)](docs/installation.md)
+
+[Install](#install) · [Connect your website](#connect-your-website) · [Banks](#supported-banks) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+Mypay is a self-hosted payment gateway for [VietQR](https://vietqr.net) transfers. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account.
+
+![Mypay dashboard with sample data](docs/dashboard.png)
+
+> [!WARNING]
+> **Read this before you use it**
+>
+> - Mypay does not use an official bank API. A bank can change its website and break Mypay, or lock your login.
+> - Bank passwords are stored as plain text in `config/config.yml` on your machine. Anyone who can read that file can log in to your bank.
+> - Use a secondary account that holds little money and only receives payments.
+
+## Features
+
+- **Ten Vietnamese banks and USDT**, each with its own [status](#supported-banks).
+- **One small program.** Written in Rust with a built-in SQLite database. No Redis, no message queue, no extra services.
+- **Webhooks with retries.** Deliveries are stored, tried up to three times, and can be sent again from the dashboard.
+- **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access.
+- **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
+- **Telegram and Discord** notifications.
+- **MCP server**, so Claude and other AI tools can read transactions and create payment requests.
+- **Embeddable** in a Node.js app, without running a server.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant W as Your website
+    participant M as Mypay
+    participant B as Your bank
+    C->>W: Places an order
+    W->>M: Create a payment request
+    M-->>W: QR code and transfer code
+    W-->>C: Shows the QR code
+    C->>B: Transfers the money
+    loop While the request is unpaid
+        M->>B: Reads the transaction history
+    end
+    M->>W: Webhook with the matching transfer
+    W-->>C: Order paid
+```
+
+## Install
+
+You need [Docker](https://www.docker.com/products/docker-desktop/). Start it, then run one command.
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/NamHuynh208/mypay/releases/latest/download/install.ps1 | iex
+```
+
+macOS, Linux:
+
+```bash
+curl -fsSL https://github.com/NamHuynh208/mypay/releases/latest/download/install.sh | sh
+```
+
+The terminal then shows the dashboard address and password. Open <http://localhost:3001>, log in and add a bank. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+
+You can also [build from source](docs/installation.md#from-source).
+
+**Not ready to connect a bank?** Open <http://localhost:3001/demo> to look around with sample data, or [turn on the simulator](docs/installation.md#try-it-before-connecting-a-bank) to try the whole flow with fake transfers.
+
+## Connect your website
+
+Create a payment request from your backend and show the returned `qrUrl` and `description` to the customer:
+
+```bash
+curl -X POST http://localhost:3001/api/payment-requests \
+  -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":50000,"gatewayName":"test_bank"}'
+```
+
+When the money arrives, Mypay calls your webhook.
+
+| You are                       | Start with                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Building your site with AI    | [Ready-made prompts for Claude, Cursor and others](docs/ai-integration.md)                                                      |
+| A developer                   | [API and webhooks](docs/api.md), sample shops for [Express](examples/express), [Next.js](examples/nextjs), [PHP](examples/php) |
+| Not planning to run a server  | [Embedding in a Node.js app](docs/embedding-nodejs.md)                                                                          |
+
+## Supported banks
+
+No bank has been tested from a real transfer all the way to a webhook yet. Send yourself a small transfer before you start selling.
+
+| Bank                  | Tested so far                                 | Needs                                                  |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------ |
+| Vietcombank           | Real login and real transaction history       | Device ID, explained on the dashboard                  |
+| TPBank                | Sample data only                              | Device ID, explained on the dashboard                  |
+| ACB                   | Sample data only                              | Your own captcha service                               |
+| MB Bank               | Sample data only                              | Your own captcha service                               |
+| Techcombank           | Sample data only                              | Login approval in the mobile app                       |
+| VPBank                | Sample data only                              | Balance-change share code, no bank password            |
+| VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |
+| Timo                  | Sample data only                              | OTP the first time; blocks some foreign server IPs     |
+| USDT (TRC20, BEP20)   | Sample data only                              | A wallet address; does not work with VietQR codes      |
+
+Did a bank work for you, or fail? Please send a [bank report](https://github.com/NamHuynh208/mypay/issues/new?template=bank_report.yml) so this table stays accurate. Details for each bank are in [Banks](docs/banks.md).
+
+## Documentation
+
+| Guide                                            | About                                                |
+| ------------------------------------------------ | ---------------------------------------------------- |
+| [Installation](docs/installation.md)             | Install, build from source, everyday commands        |
+| [Upgrading](docs/upgrading.md)                   | Move to a new version, including 0.1 to 0.2          |
+| [Configuration](docs/configuration.md)           | Environment variables                                |
+| [Banks](docs/banks.md)                           | Settings for each bank, USDT and proxies             |
+| [API and webhooks](docs/api.md)                  | Payment requests, webhooks, "I have paid" button     |
+| [Dashboard and MCP](docs/dashboard.md)           | Login, Cloudflare Access, simulator, delivery queue  |
+| [Bots](docs/bots.md)                             | Telegram and Discord                                 |
+| [Embedding in Node.js](docs/embedding-nodejs.md) | `createMypay()`                                      |
+| [AI integration](docs/ai-integration.md)         | Prompts for AI coding tools                          |
+| [Troubleshooting](docs/troubleshooting.md)       | Common problems                                      |
+
+## Contributing
+
+Bug reports, bank reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Please report security problems [privately](SECURITY.md).
+
+## Disclaimer
+
+Mypay is not affiliated with any bank. You are responsible for your account and for following your bank's terms of service.
+
+## License
+
+[Apache License 2.0](LICENSE)

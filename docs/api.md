@@ -1,0 +1,182 @@
+# API and webhooks
+
+## How a payment is confirmed
+
+### On demand (default)
+
+With `GATEWAY_AUTO_CRON=false`, Mypay only reads the bank while a payment is expected:
+
+1. Connect a bank on the dashboard. For VietinBank, BIDV, OCB and Timo, press **Connect** to verify the login.
+2. Your backend calls `GET /api/payment-requests/targets` and picks a `gatewayName`.
+3. It sends `amount` and `gatewayName` to `POST /api/payment-requests`, stores the returned `id` with the order and shows the `qrUrl` image to the customer.
+4. While a request is unpaid, Mypay scans that bank every 5 seconds by default. If the bank keeps failing, the pause grows up to 60 seconds.
+5. Your backend reads `GET /api/payment-requests/:id`. The status becomes `success` when a transfer matches all of these:
+   - the receiving account,
+   - the amount,
+   - the transfer description,
+   - a time no earlier than two minutes before the request was created.
+
+Every call in steps 2 to 5 needs `Authorization: Bearer <GATEWAY_API_TOKEN>`. Call the API from your backend only and never expose this token to a browser.
+
+Mypay passes every new transaction it finds to the webhook and bot filters, so a notification can belong to a different order.
+
+A request expires after 15 minutes (its status becomes `expired`). Requests live in memory and are lost when Mypay restarts. Valid amounts are `2,000` to `9,999,999,999,999` VND.
+
+### Continuous polling
+
+Set `GATEWAY_AUTO_CRON=true` to make each gateway read its history every `repeat_interval_in_sec`, even when no payment is expected.
+
+## VietQR
+
+`qrUrl` is a VietQR Quick Link:
+
+```text
+https://img.vietqr.io/image/<BANK_ID>-<ACCOUNT_NO>-qr_only.png
+```
+
+The customer must transfer the exact amount with the exact `description`. To check right away, call `POST /api/payment-requests/:id/verify`. These variables limit the total time, the pause and the number of reads of one verification:
+
+```dotenv
+PAYMENT_CHECK_TIMEOUT_SEC=30
+PAYMENT_CHECK_INTERVAL_SEC=15
+PAYMENT_CHECK_MAX_ATTEMPTS=2
+```
+
+If the first read finds nothing, Mypay waits and reads again. If the bank itself fails, the request reports that error instead of "not found".
+
+Each `verify` attempt writes a `PaymentCheck` log line with the gateway, the attempt, the number of transactions read and whether one matched. Fast scans only write it when a transfer matches. The line never contains passwords, tokens or transfer descriptions.
+
+## API
+
+These routes need `Authorization: Bearer <GATEWAY_API_TOKEN>` and answer 401 without it. Errors look like `{"message": "..."}`.
+
+### Payments
+
+| Method | Route                              | Purpose                                    |
+| ------ | ---------------------------------- | ------------------------------------------ |
+| `GET`  | `/payments`                        | Stored payments, 500 at most.              |
+| `GET`  | `/api/payment-requests/targets`    | Accounts that can receive money by VietQR. |
+| `POST` | `/api/payment-requests`            | Create a payment request.                  |
+| `GET`  | `/api/payment-requests/:id`        | Read the status of a request.              |
+| `POST` | `/api/payment-requests/:id/verify` | Read the bank history and check a request. |
+
+```bash
+curl -X POST http://localhost:3001/api/payment-requests \
+  -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":50000,"gatewayName":"mb_bank_1"}'
+```
+
+### Gateways
+
+Pause the polling of a gateway for a number of seconds:
+
+```bash
+curl -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
+  'http://localhost:3001/gateways/stop-gate?name=mb_bank_1&time_in_sec=600'
+```
+
+This only affects continuous polling; on-demand checks still reach the bank. When the pause ends, polling of that gateway starts even if `GATEWAY_AUTO_CRON=false`.
+
+Scan a gateway now:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GATEWAY_API_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"mb_bank_1"}' \
+  http://localhost:3001/gateways/scan
+```
+
+It returns `{"payments":[...]}`, 400 without a name, 404 for an unknown gateway, or 429 with `retryAfterSeconds` when called again within 15 seconds. It only returns the list: nothing is stored and no webhook is sent.
+
+## Webhooks
+
+Add webhooks on the dashboard or in `config/config.yml`:
+
+```yml
+webhooks:
+  local_webhook:
+    url: 'http://localhost:4000/api/payment/callback'
+    token: 'local-secret'
+    conditions:
+      content_regex: '.*'
+      account_regex: '.*'
+```
+
+A webhook only receives transactions that match both regexes. Mypay sends this JSON in a `POST` request:
+
+```json
+{
+  "token": "local-secret",
+  "payment": {
+    "transaction_id": "mbbank-FT26163080804748",
+    "amount": 50000,
+    "content": "PAYABC234XYZ",
+    "date": "2026-06-12T12:00:00.000Z",
+    "gate": "MBBANK",
+    "account_receiver": "0123456789"
+  }
+}
+```
+
+Deliveries are stored in `config/mypay.db` and tried up to three times, with pauses of 1 and 2 minutes, until your server answers with a 2xx status. Check the `token`, and ignore a `transaction_id` you have already handled. [AGENTS.md](../AGENTS.md#webhook) lists the full rules for a safe receiver.
+
+### Try webhooks on your own machine
+
+This small Node.js server prints every webhook it receives. It is for local tests only.
+
+```bash
+node -e "
+const http = require('http');
+http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (data) => body += data);
+  req.on('end', () => {
+    console.log('WEBHOOK:', body);
+    res.writeHead(200);
+    res.end('OK');
+  });
+}).listen(4000, '0.0.0.0', () => console.log('Listening on port 4000'));
+"
+```
+
+Leave it running and check it from a second terminal:
+
+```bash
+curl -i -X POST http://localhost:4000/api/payment/callback \
+  -H 'Content-Type: application/json' \
+  -d '{"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}'
+```
+
+The first terminal prints:
+
+```text
+WEBHOOK: {"token":"local-secret","payment":{"amount":20000,"content":"PAYTEST"}}
+```
+
+The right webhook URL depends on where each side runs:
+
+| Mypay runs    | Your receiver runs             | URL                                                 |
+| ------------- | ------------------------------ | --------------------------------------------------- |
+| On the host   | On the host                    | `http://localhost:4000/...`                         |
+| In Docker     | On the host                    | `http://host.docker.internal:4000/...`              |
+| In Docker     | In the same Compose project    | `http://<service name>:4000/...`                    |
+
+Inside a container, `localhost` is the container itself. The Compose files in this repository already map `host.docker.internal` on Linux. After editing `config/config.yml`, run `docker compose restart app`.
+
+## "I have paid" button
+
+`POST /api/public/check` lets your backend ask whether an order has been paid. Two layers protect it:
+
+- Mypay: `Authorization: Bearer <webhook token>`. The answer only covers transactions that match that webhook's `content_regex` and `account_regex`.
+- Cloudflare Access, if you use it: a separate application for `/api/public` with a Service Auth policy and a service token for the merchant (`CF-Access-Client-Id` and `CF-Access-Client-Secret` headers). That token cannot open the dashboard, the admin API or `/mcp`.
+
+```bash
+curl -X POST http://localhost:3001/api/public/check \
+  -H "Authorization: Bearer $WEBHOOK_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"content":"PAY7K2M9XQAB","amount":50000}'
+```
+
+The order code needs at least 6 letters or digits. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
+
+The answer is `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`; 401 for a wrong token, 400 for invalid data, 503 when the bank cannot be read.

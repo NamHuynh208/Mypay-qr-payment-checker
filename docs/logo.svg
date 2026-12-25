@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Mypay logo">
+  <g fill="#5f8a6d">
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(0 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(30 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(60 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(90 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(120 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(150 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(180 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(210 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(240 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(270 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(300 24 24)"/>
+    <rect x="22" y="2" width="4" height="13" rx="2" transform="rotate(330 24 24)"/>
+  </g>
+</svg>

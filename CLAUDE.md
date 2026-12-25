@@ -1,0 +1,347 @@
+# Repository guide
+
+The structure of Mypay and the technical rules to know before changing it.
+
+## Runtime
+
+- Language: Rust stable, edition 2021 (`Cargo.toml`).
+- HTTP server: Axum (`src/web/`).
+- HTTP client with Chrome's TLS fingerprint: `wreq` (`src/http.rs`).
+- Browser automation (MB Bank, ACB, Techcombank): `chromiumoxide` (`src/browser.rs`)
+  with an installed Chrome, Chromium or Edge (or `CHROME_PATH`).
+- VCB captcha: `tract-onnx` with the model `assets/vcb_captcha.onnx`, embedded in the binary.
+- Storage and queue: SQLite through `rusqlite` (`config/mypay.db`, `src/db.rs`).
+- Web assets (`admin-ui/`, `public/`) and `mcp_tools.json` are embedded in the
+  binary with `include_str!`.
+- Embeddable npm package: `npm/` runs the binary with `mypay embed` (`src/embed.rs`).
+- Business settings: `config/config.yml`.
+- Environment settings: `.env` and `config/mypay.env`.
+
+## Language
+
+Code, comments, messages, dashboard and docs are in English. Vietnamese strings in
+`src/gates/` and test data are matched against the banks' own pages and responses.
+Do not translate them.
+
+## Commands
+
+Building from source needs Rust stable, CMake, a C/C++ compiler, `clang`
+(`libclang`) and, on Windows, NASM (for BoringSSL in `wreq`).
+
+```bash
+cp .env.example .env
+cargo run
+```
+
+Commands of the `mypay` binary:
+
+- `mypay`: run the HTTP server (there is no `serve` command).
+- `mypay embed`: JSON-lines engine on stdin/stdout for the `npm/` package.
+- `mypay import-payments`: load a JSON list of transactions from stdin into `config/mypay.db`.
+- `mypay healthcheck`: exit 0 if the server on `PORT` answers `/login`.
+- `mypay --version`: print the version.
+
+Checks before finishing a change:
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+npm package (build the binary first):
+
+```bash
+cd npm && MYPAY_BINARY=../target/debug/mypay node --test
+```
+
+## Local environment
+
+With `cargo run`:
+
+```dotenv
+PORT=3001
+GATEWAY_AUTO_CRON=false
+GATEWAY_PRELOGIN=true
+PAYMENT_CHECK_TIMEOUT_SEC=30
+PAYMENT_CHECK_INTERVAL_SEC=15
+PAYMENT_CHECK_MAX_ATTEMPTS=2
+```
+
+Order of precedence in `settings::prepare_env` (`src/settings.rs`): existing
+environment variables, then `.env`, then `config/mypay.env`. `prepare_env` creates
+`config/config.yml` and generates `GATEWAY_API_TOKEN` and `ADMIN_PASSWORD` if they
+are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
+
+## Architecture
+
+### Core and state
+
+- `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
+- `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
+  gateways and checkout to `Payments`, `Webhooks`, `Bots` and `Jobs`.
+- `src/settings.rs`: reads and validates environment variables (`Settings::from_vars`,
+  `Settings::for_embedding`), `prepare_env`.
+- `src/payment_config.rs`: reads and writes `config/config.yml` through a temporary file
+  and an atomic rename (`write_private`, mode `0600` on Unix).
+- `src/db.rs`: opens `config/mypay.db` (mode `0600`, `journal_mode=DELETE`,
+  `synchronous=FULL` to be safe on Docker bind mounts).
+- `src/error.rs`: `AppError`. Status 500 is always logged internally and only returns
+  `"Internal server error"` to the HTTP client.
+
+### Gateways
+
+- `src/gates/mod.rs`: the `Bank` trait, `GateContext` and `create_bank()`.
+- `src/gates/config.rs`: the `GateConfig` struct and YAML validation.
+- `src/gates/login.rs`: `Owner`, `LoginState`, `LoginChallenge` and `Approval` for banks
+  with step-by-step login.
+- `src/gates/manager.rs`: `GateManager`, cron, pre-login (`warm_up`), `keep_alive`,
+  protection against duplicate scans (`running_scan`), `GateState` and `simulate_payment`.
+- `src/gates/simulator.rs`: the in-memory `test_bank` when `SIMULATOR=true`.
+- `src/gates/*`: one implementation per bank, `exchange.rs` (Binance P2P rate),
+  `vcb_crypto.rs`, `vcb_captcha.rs`.
+
+`Bank::history(&mut self, cx: &GateContext)` returns `Result<Vec<Payment>>` with
+`Payment` (`src/types.rs`):
+
+```rust
+pub struct Payment {
+    pub transaction_id: String,
+    pub content: String,
+    pub amount: i64,
+    pub date: DateTime<Utc>,
+    pub gate: GateType,
+    pub account_receiver: String,
+}
+```
+
+`GateManager::scan()` keeps one running `Shared` future per gateway, so concurrent
+requests never call the bank in parallel. The proxy is read again with
+`Proxies::get()` before every operation because its IP address can rotate.
+
+### Checkout
+
+- `src/checkout.rs`: creates VietQR requests, fast background scans, matching (`verify`)
+  and `find_transfer()` for `POST /api/public/check`.
+
+Checkout requests live in memory, expire after 15 minutes (kept in the map for up to
+24 hours) and are lost on restart. While a request is unpaid, `Checkout` scans its
+gateway every `PAYMENT_FAST_SCAN_INTERVAL_SEC` (default 5 s, backing off to 60 s on
+errors) and reports `transfers_seen` so webhooks and bots fire. It stops when nothing
+is waiting. `POST /api/public/check` (merchant, webhook token) also keeps this loop
+running for 5 more minutes and reuses scan results for up to 10 seconds. Verification
+follows `PAYMENT_CHECK_TIMEOUT_SEC`, `PAYMENT_CHECK_INTERVAL_SEC` and
+`PAYMENT_CHECK_MAX_ATTEMPTS`. A match needs the receiving account, the amount, the
+description (normalized to uppercase ASCII letters and digits) and the time
+(`>= created_at - 120s`).
+
+### Embedded library (`npm/` and `src/embed.rs`)
+
+- `src/embed.rs`: the JSON-lines protocol on stdin/stdout for `mypay embed`.
+- `npm/index.js`, `npm/index.d.ts`: the Node.js package (`createMypay()`). It spawns
+  `npm/bin/mypay-<platform>-<arch>[.exe]` or `MYPAY_BINARY`. Every method, including
+  `stop()`, returns a `Promise`. Read `docs/embedding-nodejs.md` before changing this API.
+
+### Payment events (`Hub`)
+
+The event flow in `src/app.rs`:
+
+```text
+GateManager / Checkout
+  -> Events::transfers_seen() (Hub)
+  -> Payments::add() (one SQLite transaction: store new payments + create a NewJob per webhook and bot)
+  -> Jobs::wake()
+  -> background workers send HTTP to webhooks, Telegram and Discord
+```
+
+`Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite,
+deletes transactions older than 180 days and keeps at most the 500 latest in memory.
+
+### Web, admin and MCP
+
+- `src/web/mod.rs`: the router, token and session guards, `check_same_site`,
+  `/payments`, `/api/payment-requests/*`, `/gateways/*`, `/api/public/check`,
+  `/bot/:token`, `/demo`, `/admin/queues`.
+- `src/web/auth.rs`: `AdminAuth` and `CfAccess`. With both `CF_ACCESS_TEAM_DOMAIN` and
+  `CF_ACCESS_AUD`, only Cloudflare Access is used (the `Cf-Access-Jwt-Assertion` JWT is
+  verified). Otherwise `ADMIN_PASSWORD` is used (a `mypay_session` cookie signed with HMAC
+  for 7 days, or Bearer, limited to 5 wrong attempts per minute).
+  `ADMIN_AUTH_DISABLED=true` is for local use only.
+- `src/web/admin.rs`: overview, bank CRUD and toggle (answers `400` with a reason for
+  invalid settings), interactive login, transactions, simulation.
+- `src/web/mcp.rs` and `src/web/mcp_tools.json`: stateless MCP Streamable HTTP at
+  `POST /mcp`.
+- `admin-ui/*`, `public/*`: the dashboard, the login page and the queue page
+  `/admin/queues` (uses `GET /api/admin/jobs` and `POST /api/admin/jobs/:kind/:id/retry`).
+
+The admin supports ACB, MB Bank, TPBank, VCB, Techcombank, VPBank, VietinBank, BIDV,
+OCB and Timo (`GateType::is_admin_managed()`). Never return a raw password, `device_id`
+or `login_id` to the frontend (only `maskedLoginId`). VCB returns `userAgent` because it
+is not a credential.
+
+### Queue, bots and webhooks
+
+- `src/jobs.rs`: the SQLite queue (`jobs`) and workers for `JobKind::Webhook` and
+  `JobKind::Bot`. At most 3 attempts (after 1 minute, then 2 minutes). `done` jobs are
+  deleted after 72 hours and `failed` jobs after 720 hours.
+- `src/webhooks.rs`: load, save, remove and test webhooks, filter by `Conditions`
+  (`fancy_regex` imitates JavaScript's `RegExp(..., 'gmi')`), constant-time token comparison.
+- `src/bots.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise) and
+  Discord webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token).
+
+### Simulator and integration guide
+
+- `SIMULATOR=true` adds the in-memory gateway `test_bank` (`GateType::Test`).
+  `GateManager::simulate_payment()` emits fake transactions. `TEST` is rejected in
+  `config.yml`.
+- `AGENTS.md` is for AI tools that add Mypay to another application. When the API or the
+  webhook changes, update it together with `examples/`.
+
+## Bank-specific behavior
+
+### MB Bank (`src/gates/mbbank.rs`)
+
+- Logs in through Chrome/Chromium (`--headless=new`, `src/browser.rs`).
+- The captcha comes from the `/getCaptchaImage` response and is solved through
+  `CAPTCHA_API_BASE_URL`.
+- After login, the history API is called with the session ID and device ID.
+- When reading the history fails, only the session for the next scan is refreshed. The
+  failed request is not retried.
+
+### ACB (`src/gates/acb.rs`)
+
+- Uses the persistent profile `.browser-data/acb-<gateway-name>`.
+- Solves the captcha through `CAPTCHA_API_BASE_URL` (at most 3 attempts).
+- `ACB_SAFEKEY_CONSOLE=true` reads a six-digit OTP from the terminal.
+- `ACB_MANUAL_LOGIN=true` opens the browser for manual verification (when the console
+  option is off).
+- After login, the cookies are moved to a `wreq::cookie::Jar`.
+- If the history is missing (no `#table1`), it drops the session, logs in again and
+  retries exactly once.
+
+### TPBank (`src/gates/tpbank.rs`)
+
+- Logs in and reads the history through the API (`wreq` with Chrome TLS). Needs `device_id`.
+- The access token is dropped 10 seconds before it expires.
+- If the history answers HTTP 401, it drops the token, logs in again and retries exactly once.
+- The time is taken from `transactionDate`, then `valueDate`, then `bookingDate`
+  (`types::bank_date`).
+- If TPBank only returns today's date without a time, the scan time is used, so checkout
+  does not reject a transfer that just arrived.
+
+### Vietcombank (`src/gates/vcb.rs`, `src/gates/vcb_crypto.rs`, `src/gates/vcb_captcha.rs`)
+
+- Solves the captcha locally with the ONNX model `assets/vcb_captcha.onnx` (`tract-onnx`).
+- Requests and responses use AES-CTR + RSA encryption in `vcb_crypto.rs`.
+- Needs `device_id`. The same `user_agent` must be used for captcha, login and history.
+- `browser()` derives `DT`, `PM` and `OV` from the User-Agent.
+- Code `20231` means the browser is not verified or the fingerprint does not match.
+- The history covers 30 days at most; asking for more fails with code `030`.
+- Do not change the public/private keys or metadata without comparing them with the VCB
+  frontend.
+
+### Techcombank (`src/gates/techcombank.rs`)
+
+- Uses the persistent profile `.browser-data/techcombank-<gateway-name>` and keeps the tab
+  open between scans so the session approved in the app is not lost.
+- With `TECHCOMBANK_HEADLESS=false` and no `login_id`/`password`, it opens a window for the
+  owner to log in. With `true` (or on a server) both are required.
+- When the API answers `401`, it reloads the dashboard once to refresh the token, without
+  entering the password again.
+
+### VPBank (`src/gates/vpbank.rs`)
+
+- Reads the balance-change sharing feed: `login_id` = KeyShare, `password` = PIN.
+- Only accepts amounts with an explicit `+`. Do not relax this without a real sample.
+
+### VietinBank, BIDV, OCB, Timo (`GateType::is_interactive()`)
+
+- Only log in when the owner presses "Connect" (`POST /api/admin/banks/:name/login`). Ask
+  for a captcha or OTP through `Owner::ask()` and wait for app approval through
+  `Owner::approval()`. Background scans must never log in by themselves (except Timo, once
+  on 401 with a trusted device).
+- `GateManager::keep_alive()` scans every 2 minutes through `scan_gate()`.
+- BIDV (`src/gates/bidv.rs`) changes its token after every response, so never call it in
+  parallel. The approved device is stored in `.browser-data/bidv-<name>.json`. The captcha
+  request must send `Accept: image/*`.
+- Timo (`src/gates/timo.rs`): `APP_VERSION` must match the Timo web app, otherwise it
+  answers code 6777.
+
+### USDT (`src/gates/usdt_tron.rs`, `src/gates/usdt_bep20.rs`, `src/gates/exchange.rs`)
+
+- TRON uses TronGrid. BEP20 uses Etherscan V2 (`password` is the API key).
+- Both convert USDT to VND through Binance P2P (cached for 5 minutes).
+- They are not in `GateType::bank()`, so they do not appear in the VietQR targets.
+  Watching them continuously needs `GATEWAY_AUTO_CRON=true`.
+
+## Configuration invariants
+
+The schema is checked in `GateConfig::parse` (`src/gates/config.rs`) and
+`Web::create_bank` (`src/web/admin.rs`).
+
+- Gateway names created in the admin: 3-50 ASCII letters, digits, `_` or `-`.
+- `config.yml` uses `#[serde(deny_unknown_fields)]` on `GateConfig`.
+- `repeat_interval_in_sec`: 1-120.
+- `get_transaction_day_limit`: 1-100, default 14.
+- `get_transaction_count_limit`: 1-100, default 100.
+- Every bank except `TECHCOMBANK`, `TRON_USDT_BLOCKCHAIN` and `BEP20_USDT_BLOCKCHAIN`
+  needs `login_id` and `password`.
+- `TPBANK` and `VCBBANK` need `device_id`.
+- `user_agent` is at most 500 characters, `account_name` 50 and `bank_id` 20.
+
+When adding a field:
+
+1. Update `GateConfig` (`src/gates/config.rs`), and `BankInput` (`src/web/admin.rs`) if it
+   can be edited in the UI.
+2. Update `config/config.example.yml` and `docs/banks.md`.
+3. Update `npm/index.d.ts` if the embedded version exposes it.
+4. If it is sensitive, test that an empty input keeps the old value when editing.
+
+## Adding a gateway
+
+1. Add a variant to `GateType` (`src/types.rs`), and update `GateType::bank()` if it is
+   used for VietQR.
+2. Create a module in `src/gates/` that implements the `Bank` trait.
+3. Register it in `create_bank()` (`src/gates/mod.rs`) and add validation to `GateConfig`
+   (`src/gates/config.rs`).
+4. If the admin manages it, update `admin-ui/admin.html` and `public/admin.js`
+   (`bankNames`, `interactiveBanks`, `bankHints`...).
+5. Update `npm/index.js` and `npm/index.d.ts` (`GateType`).
+6. Write unit tests in `#[cfg(test)] mod tests` for parsing, session expiry and retries.
+
+## Testing guidance
+
+- `tests/golden/*.json` holds HTTP conversations recorded from the old version with
+  made-up accounts. `src/gates/golden.rs` replays them to make sure requests and
+  `transaction_id` match exactly.
+- HTTP tests for the web, admin and MCP are in `tests/web.rs`.
+- npm package tests are in `npm/index.test.js`.
+- Parsers of HTML and API responses need tests for valid responses and for missing data.
+- Session expiry needs tests for logging in again and for the retry limit.
+- Editing in the admin needs a test that an empty string keeps the old credential. Secrets
+  must not leak into JSON responses or error messages (`Debug` is written by hand for
+  `GateConfig` and `ProxyConfig`).
+
+## Operational notes
+
+- Never commit `config/config.yml`, `config/mypay.env`, `config/mypay.db` or `.browser-data`.
+- Never log passwords, tokens, cookies, SafeKeys, OTPs, the full configuration or URLs that
+  contain secrets (use `error.without_uri()` on `wreq` errors).
+- Payment requests live in memory only. A restart loses the ones still waiting.
+- The `PaymentCheck` log line never contains credentials or transfer descriptions.
+- `/payments`, `/api/payment-requests*` and `/gateways/*` use `AdminAuth::check_api_token()`
+  (Bearer `GATEWAY_API_TOKEN`). Add new routes to the check list in `src/web/mod.rs` and to
+  `tests/web.rs`.
+- Proxies are loaded once in `App::start`. Changing `proxies` in the YAML needs a restart.
+- Adding or editing a gateway in the admin writes the YAML atomically and calls
+  `GateManager::apply()` right away, without a restart.
+- Avoid unrelated refactoring in the gateways: bank flows change easily and are hard to
+  test end to end.
+
+## Project memory guidelines
+
+`memory/` is local only and is never committed.
+
+- Before starting a task, read `memory/activeContext.md` and `memory/progress.md`.
+- After finishing a task or changing direction, update both files.
+- When the project structure, stack or code conventions change, update `memory/architecture.md`.
