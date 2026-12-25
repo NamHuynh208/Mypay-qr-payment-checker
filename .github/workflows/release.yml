@@ -1,0 +1,170 @@
+# Push a tag such as v0.2.0 to build the x86 and ARM images, compile the programs and create a GitHub Release.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/namhuynh208/mypay
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify tag matches Cargo.toml and npm/package.json
+        run: |
+          python3 -c '
+          import json, os, sys, tomllib
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          with open("Cargo.toml", "rb") as f:
+              cargo = tomllib.load(f)["package"]["version"]
+          with open("npm/package.json", encoding="utf-8") as f:
+              npm = json.load(f)["version"]
+          if cargo != tag or npm != tag:
+              sys.exit(f"Tag {tag} does not match Cargo.toml ({cargo}) or npm/package.json ({npm})")
+          '
+
+  image:
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        id: build
+        with:
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+      - run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          test -n "$digest"
+          touch "/tmp/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+
+  image-manifest:
+    needs: [image, binary] # so :latest moves only when the whole release works
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - working-directory: /tmp/digests
+        run: |
+          docker buildx imagetools create -t "$IMAGE:${GITHUB_REF_NAME#v}" -t "$IMAGE:latest" \
+            $(printf "$IMAGE@sha256:%s " *)
+
+  binary:
+    needs: check
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            asset: mypay-linux-x64
+            bin: mypay
+          - runner: ubuntu-22.04-arm
+            asset: mypay-linux-arm64
+            bin: mypay
+          - runner: macos-latest
+            asset: mypay-darwin-arm64
+            bin: mypay
+          - runner: macos-15-intel
+            asset: mypay-darwin-x64
+            bin: mypay
+          - runner: windows-latest
+            asset: mypay-win32-x64.exe
+            bin: mypay.exe
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake clang libclang-dev ninja-build nasm
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+          if (Test-Path 'C:\Program Files\LLVM\bin') {
+            echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          }
+      - run: cargo build --locked --release --bin mypay
+      - name: Stage binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: [image-manifest, binary]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: npm/bin
+          merge-multiple: true
+      - run: chmod +x npm/bin/mypay-linux-* npm/bin/mypay-darwin-*
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: cp ../LICENSE . && npm pack
+        working-directory: npm
+      - name: Prepare release assets
+        run: |
+          mkdir -p release
+          cp npm/bin/mypay-* npm/*.tgz scripts/install.ps1 scripts/install.sh docker-compose.yml release/
+          (cd release && sha256sum * > ../SHA256SUMS)
+          mv SHA256SUMS release/SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" release/* --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
