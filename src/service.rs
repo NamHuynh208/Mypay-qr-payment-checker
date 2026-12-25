@@ -23,28 +23,35 @@ pub fn install(prepare: impl FnOnce() -> Result<SocketAddrV4>) -> Result<()> {
     std::env::set_current_dir(&folder)?;
     let address = prepare()?;
 
+    let program = folder.join(PROGRAM);
     os::stop(&folder)?;
     let port = address.port();
-    retry(10, || Ok(TcpListener::bind(address).map(drop)?)).with_context(|| {
-        format!(
+    if let Err(error) = retry(10, || Ok(TcpListener::bind(address).map(drop)?)) {
+        if program.exists() {
+            // The installed version comes back by itself once the port is free.
+            let _ = os::start(&program);
+        }
+        return Err(error.context(format!(
             "Port {port} is used by another program. Close it, or add the line PORT={} to {}, then try again",
             port.wrapping_add(1),
             folder.join(".env").display()
-        )
-    })?;
-
-    let program = folder.join(PROGRAM);
-    copy_to(&std::env::current_exe()?, &program)?;
-    os::start(&program)?;
-    if retry(30, || answers(address)).is_err() {
-        let log = fs::read_to_string(LOG).unwrap_or_default();
-        let lines: Vec<_> = log.lines().collect();
-        let end = lines[lines.len().saturating_sub(10)..].join("\n");
-        bail!(
-            "The server does not answer. End of {}:\n{end}",
-            folder.join(LOG).display()
-        );
+        )));
     }
+
+    let start = || {
+        os::start(&program)?;
+        if retry(30, || answers(address)).is_err() {
+            let log = fs::read_to_string(LOG).unwrap_or_default();
+            let lines: Vec<_> = log.lines().collect();
+            let end = lines[lines.len().saturating_sub(10)..].join("\n");
+            bail!(
+                "The server does not answer. End of {}:\n{end}",
+                folder.join(LOG).display()
+            );
+        }
+        Ok(())
+    };
+    replace(&std::env::current_exe()?, &program, start, || os::stop(&folder))?;
     let awake = if cfg!(any(windows, target_os = "macos")) {
         ". It will not go to sleep by itself, but closing a laptop still does it"
     } else {
@@ -172,6 +179,34 @@ fn folder() -> Result<PathBuf> {
     }
     let home = std::env::home_dir().context("Could not find your home folder, set MYPAY_DIR")?;
     Ok(home.join("mypay"))
+}
+
+/// Installs the `new` program. An update that does not start gives way to the version before it.
+fn replace(
+    new: &Path,
+    program: &Path,
+    start: impl Fn() -> Result<()>,
+    stop: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let old = program.with_extension("old");
+    let is_update = program.exists() && fs::canonicalize(new)? != fs::canonicalize(program)?;
+    let kept = if is_update { copy_to(program, &old) } else { Ok(()) };
+    let updated = kept.and_then(|()| copy_to(new, program)).and_then(|()| start());
+    if is_update {
+        if let Err(error) = updated {
+            // Not to stderr: there PowerShell may take it for the end of the installation.
+            println!("{error:#}\n\nThe update failed. Going back to the version from before...");
+            stop()?;
+            if old.exists() {
+                copy_to(&old, program)?;
+            }
+            start().context("The version from before does not start either")?;
+            let _ = fs::remove_file(old);
+            bail!("Mypay was not updated. The version from before runs again");
+        }
+        let _ = fs::remove_file(old);
+    }
+    updated
 }
 
 /// Through a rename, so a failed copy never leaves half a program.
@@ -519,5 +554,41 @@ mod tests {
         copy_to(&old, &old).unwrap();
         assert_eq!(fs::read_to_string(&old).unwrap(), "2");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_version_that_does_not_start_gives_way_to_the_one_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let (new, program) = (folder.path().join("download"), folder.path().join(PROGRAM));
+        let log = std::cell::RefCell::new(String::new());
+        let install = |version: &str| {
+            fs::write(&new, version).unwrap();
+            log.borrow_mut().clear();
+            let start = || {
+                let version = fs::read_to_string(&program)?;
+                log.borrow_mut().push_str(&version);
+                ensure!(!version.contains("broken"), "no answer");
+                Ok(())
+            };
+            let stop = || {
+                log.borrow_mut().push_str(" stop ");
+                Ok(())
+            };
+            let result = replace(&new, &program, start, stop).map_err(|error| error.to_string());
+            // Only the download and the program stay.
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
+            (result, log.borrow().clone())
+        };
+        assert_eq!(install("broken 1"), (Err("no answer".into()), "broken 1".into()));
+        // The first installation has nothing to go back to, and the next try replaces it.
+        assert_eq!(install("2"), (Ok(()), "2".into()));
+        let (result, steps) = install("broken 3");
+        assert_eq!(
+            result.unwrap_err(),
+            "Mypay was not updated. The version from before runs again"
+        );
+        assert_eq!(steps, "broken 3 stop 2");
+        assert_eq!(fs::read_to_string(&program).unwrap(), "2");
+        assert_eq!(install("4"), (Ok(()), "4".into()));
     }
 }

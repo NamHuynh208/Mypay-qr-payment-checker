@@ -87,7 +87,8 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 ### Core and state
 
 - `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
-- `src/service.rs`: `mypay install` (as root on Linux only in a folder of root), and
+- `src/service.rs`: `mypay install` (as root on Linux only in a folder of root; `replace()` puts
+  the old program back when the new one does not start), and
   `keep_awake()` for `mypay background` (Windows, macOS, off with `KEEP_AWAKE=false`). Part of
   the program, not of the library.
 - `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
