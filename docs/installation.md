@@ -5,13 +5,13 @@
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/NamHuynh208/mypay/releases/latest/download/install.ps1 | iex
+irm https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download/install.ps1 | iex
 ```
 
 macOS, Linux:
 
 ```bash
-curl -fsSL https://github.com/NamHuynh208/mypay/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
 The script asks which version you want:
