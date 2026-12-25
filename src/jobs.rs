@@ -83,7 +83,7 @@ impl NewJob {
     }
 }
 
-/// Persistent queue: three attempts, one minute apart and then two.
+/// Persistent queue: tries again after each of `PAUSES`, then gives up.
 pub struct Jobs {
     db: Arc<Db>,
     wake: watch::Sender<()>,
@@ -154,10 +154,10 @@ impl Jobs {
         Ok(result)
     }
 
-    /// Gives a failed job three new attempts, starting now.
+    /// Sends a job that failed at least once again now, with all its attempts.
     pub fn retry(&self, kind: JobKind, id: &str) -> Result<()> {
         let conn = self.db.connection.lock().unwrap();
-        let changed = conn.execute("UPDATE jobs SET state='waiting', attempts=0, error=NULL, due=0, updated=? WHERE kind=? AND id=? AND state='failed'",
+        let changed = conn.execute("UPDATE jobs SET state='waiting', attempts=0, error=NULL, due=0, updated=? WHERE kind=? AND id=? AND state<>'done' AND error IS NOT NULL",
             params![Utc::now().timestamp_millis(), kind.name(), id]).map_err(db_error)?;
         if changed == 0 {
             if conn
@@ -185,6 +185,10 @@ fn db_error(error: rusqlite::Error) -> AppError {
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
+/// Minutes between attempts, about a day in all: a shop that is down for a night still hears of
+/// its payments.
+const PAUSES: &str = "[1, 2, 5, 15, 60, 180, 360, 720]";
+const LONGEST_PAUSE: i64 = 720 * MINUTE;
 
 fn cleanup(db: &Db, now: i64) -> rusqlite::Result<usize> {
     db.connection.lock().unwrap().execute(
@@ -196,9 +200,9 @@ fn cleanup(db: &Db, now: i64) -> rusqlite::Result<usize> {
 fn finish(db: &Db, kind: JobKind, id: &str, error: Option<String>, now: i64) -> rusqlite::Result<usize> {
     db.connection.lock().unwrap().execute(
         "UPDATE jobs SET attempts=attempts+1, error=?1, updated=?2,
-         state=CASE WHEN ?1 IS NULL THEN 'done' WHEN attempts>=2 THEN 'failed' ELSE 'waiting' END,
-         due=?2 + (attempts+1)*60000 WHERE kind=?3 AND id=?4",
-        params![error, now, kind.name(), id],
+         state=CASE WHEN ?1 IS NULL THEN 'done' WHEN attempts>=json_array_length(?5) THEN 'failed' ELSE 'waiting' END,
+         due=?2 + COALESCE(json_extract(?5, '$[' || attempts || ']'), 0)*60000 WHERE kind=?3 AND id=?4",
+        params![error, now, kind.name(), id, PAUSES],
     )
 }
 
@@ -260,7 +264,7 @@ async fn worker(
                 Ok(jobs) => {
                     for job in jobs {
                         // Further away than any retry: the clock was set back, so send now.
-                        if (1..=2 * MINUTE).contains(&(job.due - current)) {
+                        if (1..=LONGEST_PAUSE).contains(&(job.due - current)) {
                             delay = delay.min(job.due - current);
                             break;
                         }
@@ -395,8 +399,13 @@ mod tests {
         assert_eq!(bad.error.as_deref(), Some("Request failed with status code 500"));
         assert_eq!(jobs.retry(Webhook, "FT1-good").unwrap_err().status, 409);
         assert_eq!(jobs.retry(Bot, "FT1-good").unwrap_err().status, 404);
-        for (seconds, n) in [(60, 1), (120, 2)] {
-            tokio::time::advance(Duration::from_secs(seconds - 1)).await;
+        // One that waits for its next attempt can be sent at once too.
+        jobs.retry(Webhook, &bad.id).unwrap();
+        settle(&jobs, 1).await;
+        let pauses: Vec<u64> = serde_json::from_str(PAUSES).unwrap();
+        assert_eq!(pauses.iter().max(), Some(&(LONGEST_PAUSE as u64 / MINUTE as u64)));
+        for (minutes, n) in pauses.iter().zip(1..) {
+            tokio::time::advance(Duration::from_secs(minutes * 60 - 1)).await;
             tokio::task::yield_now().await;
             assert_eq!(
                 jobs.list(2)
@@ -409,7 +418,8 @@ mod tests {
             );
             tokio::time::advance(Duration::from_secs(1)).await;
             let rows = settle(&jobs, n + 1).await;
-            assert_eq!(rows[0].state, if n == 2 { Failed } else { Waiting });
+            let last = n as usize == pauses.len();
+            assert_eq!(rows[0].state, if last { Failed } else { Waiting });
         }
         assert_eq!(good.load(Ordering::Relaxed), 1);
         jobs.retry(Webhook, &bad.id).unwrap();
@@ -421,8 +431,8 @@ mod tests {
             .unwrap();
         assert_eq!((fresh.attempts, fresh.error, fresh.state), (0, None, Waiting));
         settle(&jobs, 1).await;
-        for (seconds, n) in [(60, 2), (120, 3)] {
-            tokio::time::advance(Duration::from_secs(seconds)).await;
+        for (minutes, n) in pauses.iter().zip(2..) {
+            tokio::time::advance(Duration::from_secs(minutes * 60)).await;
             settle(&jobs, n).await;
         }
         let now = jobs.list(1).unwrap()[0].updated_at.timestamp_millis();

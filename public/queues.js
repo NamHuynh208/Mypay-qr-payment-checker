@@ -66,7 +66,7 @@ function row(job) {
   cell(translateMessage(job.error) || '', 'content');
 
   const actions = cell('');
-  if (job.state === 'failed') {
+  if (job.state !== 'done' && job.error) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn ghost small';

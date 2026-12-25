@@ -789,6 +789,19 @@ async function loadTransactions() {
 }
 
 // ---------- Webhooks ----------
+/** Whether the token travels unencrypted beyond this computer and the home network. */
+function isUnencrypted(address) {
+  if (!/^http:/i.test(address) || !URL.canParse(address)) return false;
+  const host = new URL(address).hostname;
+  return !(
+    /^[^.:]+$|\.(local|localhost|internal|lan|home|test)$/.test(host) ||
+    /^(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
+      host,
+    ) ||
+    /^\[(::1|f[cd].*|fe80.*)\]$/.test(host)
+  );
+}
+
 function renderWebhooks() {
   $('#webhooks-grid').innerHTML = webhooks.length
     ? webhooks
@@ -819,6 +832,11 @@ function renderWebhooks() {
                 webhook.tokenConfigured ? t('Set (hidden)') : t('Not set')
               }</strong></div>
             </div>
+            ${
+              isUnencrypted(webhook.url)
+                ? `<p class="form-error">${t('This address uses http://, so anyone on the way can read the token. Use https:// instead.')}</p>`
+                : ''
+            }
             <div class="item-foot">
               <button class="btn primary small" data-webhook-test="${escapeHtml(
                 webhook.name,
@@ -909,7 +927,7 @@ async function testWebhook(button) {
         ? t('Success: HTTP {} ({} ms)', result.status, result.ms)
         : t(
             'Failed: {}',
-            result.status
+            result.status >= 400
               ? `HTTP ${result.status}`
               : translateMessage(result.error),
           ),

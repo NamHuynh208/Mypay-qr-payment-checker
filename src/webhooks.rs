@@ -192,7 +192,11 @@ impl Webhooks {
             items: RwLock::new(Self::read(&config)?),
             config,
             editing: tokio::sync::Mutex::new(()),
-            client: http::client(None)?,
+            // Following a redirect would hand the token and the payment to another server.
+            client: http::builder(None)?
+                .redirect(wreq::redirect::Policy::none())
+                .build()
+                .map_err(anyhow::Error::from)?,
         })
     }
 
@@ -358,11 +362,14 @@ impl Webhooks {
         let (status, error) = match response {
             Ok(response) => {
                 let code = response.status();
-                (
-                    Some(code.as_u16()),
-                    (!code.is_success())
-                        .then(|| format!("Request failed with status code {}", code.as_u16())),
-                )
+                let error = if code.is_success() {
+                    None
+                } else if code.is_redirection() {
+                    Some("The webhook address redirects to another address. Enter the final address".into())
+                } else {
+                    Some(format!("Request failed with status code {}", code.as_u16()))
+                };
+                (Some(code.as_u16()), error)
             }
             Err(error) if error.is_timeout() => {
                 (None, Some(format!("timeout of {}ms exceeded", seconds * 1000)))
@@ -582,5 +589,29 @@ mod tests {
         let test = hooks.test("shop").await.unwrap();
         assert!(!test.ok && test.status.is_none());
         assert!(!test.error.unwrap().contains("private"));
+    }
+
+    #[tokio::test]
+    async fn a_redirect_does_not_take_the_token_along() {
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = called.clone();
+        let router = Router::new()
+            .route(
+                "/hook",
+                post(|| async { axum::response::Redirect::temporary("/elsewhere") }),
+            )
+            .route(
+                "/elsewhere",
+                post(move || async move { flag.store(true, std::sync::atomic::Ordering::SeqCst) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let (_dir, hooks) = setup();
+        hooks.save(input("moved", &url, "secret"), None).await.unwrap();
+        let result = hooks.test("moved").await.unwrap();
+        assert_eq!((result.ok, result.status), (false, Some(307)));
+        assert!(result.error.unwrap().contains("Enter the final address"));
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

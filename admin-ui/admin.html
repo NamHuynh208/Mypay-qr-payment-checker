@@ -475,8 +475,8 @@
             <article class="card doc-card">
               <h2>What a webhook receives</h2>
               <p class="muted">
-                A JSON <code>POST</code> request, tried up to 3 times (with growing
-                pauses) if the URL returns an error. Check the <code>token</code> to be
+                A JSON <code>POST</code> request, tried again for about a day (with
+                growing pauses) if the URL returns an error. Check the <code>token</code> to be
                 sure the request comes from Mypay.
               </p>
               <pre><code>{
@@ -1135,6 +1135,6 @@
     </div>
 
     <div class="toast hidden" id="toast" role="status"></div>
-    <script src="/admin.js?v=11" defer></script>
+    <script src="/admin.js?v=12" defer></script>
   </body>
 </html>

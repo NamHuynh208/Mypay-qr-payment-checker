@@ -20,8 +20,8 @@
         <div>
           <h1>Delivery queue</h1>
           <p class="muted">
-            Each row is one transaction notification to a webhook or bot. Mypay tries
-            up to three times.
+            Each row is one transaction notification to a webhook or bot. If it fails,
+            Mypay keeps trying for about a day.
           </p>
         </div>
         <div class="filters">
@@ -54,6 +54,6 @@
         <p class="empty hidden" id="empty">Nothing here yet.</p>
       </div>
     </main>
-    <script src="/queues.js?v=3" defer></script>
+    <script src="/queues.js?v=4" defer></script>
   </body>
 </html>
