@@ -4,7 +4,7 @@
   "description": "Confirm VietQR transfers to your own bank account from a Node.js app.",
   "keywords": ["vietqr", "payment", "vietnam", "bank-transfer"],
   "license": "Apache-2.0",
-  "repository": "github:NamHuynh208/mypay-vietqr-payment-checker",
+  "repository": "github:NamHuynh208/Mypay-qr-payment-checker",
   "private": true,
   "main": "index.js",
   "types": "index.d.ts",

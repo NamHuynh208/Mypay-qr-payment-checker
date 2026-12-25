@@ -1,9 +1,9 @@
-# irm https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download/install.ps1 | iex
+# irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
 # ASCII only: Windows PowerShell 5.1 misreads accented text piped from irm.
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
-  $release = 'https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download'
+  $release = 'https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download'
   $dir = if ($env:MYPAY_DIR) { $env:MYPAY_DIR } else { Join-Path $env:USERPROFILE 'mypay' }
   $program = Join-Path $dir 'mypay.exe'
   $newProgram = Join-Path $dir '.mypay-download.exe'

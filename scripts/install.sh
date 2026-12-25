@@ -1,8 +1,8 @@
 #!/bin/sh
-# curl -fsSL https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download/install.sh | sh
+# curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 set -eu
 
-release='https://github.com/NamHuynh208/mypay-vietqr-payment-checker/releases/latest/download'
+release='https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download'
 dir="${MYPAY_DIR:-$HOME/mypay}"
 new_program="$dir/.mypay.download"
 new_compose="$dir/.docker-compose.yml.new"

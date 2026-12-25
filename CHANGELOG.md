@@ -69,4 +69,4 @@ The first version, written in NestJS. It ran on the author's own server before t
 - The MCP server at `POST /mcp`.
 - Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
-[Unreleased]: https://github.com/NamHuynh208/mypay-vietqr-payment-checker/commits/main
+[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/commits/main

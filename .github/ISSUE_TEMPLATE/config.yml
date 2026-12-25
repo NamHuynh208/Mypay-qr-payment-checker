@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security problem
-    url: https://github.com/NamHuynh208/mypay-vietqr-payment-checker/security/advisories/new
+    url: https://github.com/NamHuynh208/Mypay-qr-payment-checker/security/advisories/new
     about: Report it privately. Do not open a public issue.
