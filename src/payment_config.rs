@@ -128,6 +128,9 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path)?;
+    // The mode above only counts for a new file. Some mounted folders do not allow this.
+    #[cfg(unix)]
+    let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -155,9 +158,8 @@ fn named(name: &str, entry: &Value) -> Result<Value> {
             "config.yml: entry {name} has an invalid structure"
         )));
     };
-    let mut result = Mapping::new();
+    let mut result = entry.clone();
     result.insert("name".into(), name.into());
-    result.extend(entry.clone());
     Ok(Value::Mapping(result))
 }
 

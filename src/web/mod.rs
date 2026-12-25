@@ -277,7 +277,7 @@ impl Web {
             }
             ("PATCH", ["api", "admin", "banks", _, "toggle"]) => {
                 let body: Value = read(headers, body).await?;
-                ok(self.toggle_bank(&param(3)?, body["enabled"] == true).await?)
+                ok(self.toggle_bank(&param(3)?, enabled(&body)?).await?)
             }
             ("POST", ["api", "admin", "banks", _, "login"]) => created(app.gates.start_login(&param(3)?)?),
             ("GET", ["api", "admin", "banks", _, "login"]) => ok(app.gates.login_state(&param(3)?)?),
@@ -373,6 +373,11 @@ impl Web {
         }
         Ok(ok(json!({ "payments": *result? })))
     }
+}
+
+fn enabled(body: &Value) -> Result<bool> {
+    let enabled = body["enabled"].as_bool();
+    enabled.ok_or_else(|| AppError::bad_request("enabled must be true or false"))
 }
 
 /// Both days are included; None when neither is given.

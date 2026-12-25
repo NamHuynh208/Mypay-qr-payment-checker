@@ -58,7 +58,7 @@ if ($route === 'POST /orders') {
         'http' => [
             'method' => 'POST',
             'header' => "Content-Type: application/json\r\nAuthorization: Bearer " . env('MYPAY_API_TOKEN'),
-            'content' => json_encode(['amount' => $amount, 'gatewayName' => env('MYPAY_GATEWAY', 'test_bank')]),
+            'content' => json_encode(['amount' => $amount, 'gatewayName' => env('MYPAY_GATEWAY')]),
             'ignore_errors' => true,
             'timeout' => 15,
         ],

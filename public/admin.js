@@ -410,7 +410,9 @@ function renderRecent(payments) {
               <strong title="${escapeHtml(payment.content)}">${escapeHtml(
                 payment.content || payment.transaction_id,
               )}</strong>
-              <small>${formatDate(payment.date)}</small>
+              <small>${formatDate(payment.date)} · ${escapeHtml(
+                bankName(payment.gate),
+              )}</small>
             </div>
             <span class="amount-pill">+${formatMoney(payment.amount)}</span>
           </div>`,
@@ -508,15 +510,6 @@ function openBankModal(name) {
   bankForm.reset();
   $('#bank-form-error').classList.add('hidden');
   $('#bank-name').readOnly = Boolean(bank);
-  $('#bank-login-id').placeholder = bank
-    ? t('Leave empty to keep the current username')
-    : '';
-  $('#bank-password').placeholder = bank
-    ? t('Leave empty to keep the current password')
-    : '';
-  $('#device-id').placeholder = bank?.deviceIdConfigured
-    ? t('Leave empty to keep the current Device ID')
-    : '';
   $('#bank-modal-title').textContent = bank
     ? t('Edit {}', bankName(bank.type))
     : t('Add bank');
@@ -541,8 +534,16 @@ function openBankModal(name) {
   (bank ? bankForm.elements.account : bankForm.elements.name).focus();
 }
 
+/** The saved bank, while the form still describes the same one: only then empty fields keep their value. */
+const savedBank = () =>
+  banks.find(
+    (bank) =>
+      bank.name === editingBankName && bank.type === $('#bank-type').value,
+  );
+
 function updateBankFields(setDefaultBankId = true) {
   const type = $('#bank-type').value;
+  const saved = savedBank();
   const defaults = {
     MBBANK: '970422',
     ACBBANK: '970416',
@@ -577,15 +578,22 @@ function updateBankFields(setDefaultBankId = true) {
   }
   const requiresUserAgent = type === 'VCBBANK';
   const requiresCredentials = type !== 'TECHCOMBANK';
-  $('#bank-login-id').required = requiresCredentials && !editingBankName;
-  $('#bank-password').required = requiresCredentials && !editingBankName;
+  $('#bank-login-id').required = requiresCredentials && !saved;
+  $('#bank-login-id').placeholder = saved
+    ? t('Leave empty to keep the current username')
+    : '';
+  $('#bank-password').required = requiresCredentials && !saved;
+  $('#bank-password').placeholder = saved
+    ? t('Leave empty to keep the current password')
+    : '';
   $('#device-id-field').classList.toggle('hidden', !requiresDevice);
-  $('#device-id').required = requiresDevice && !editingBankName;
+  $('#device-id').required = requiresDevice && !saved;
   $('#user-agent-field').classList.toggle('hidden', !requiresUserAgent);
   const userAgent = $('#bank-user-agent');
   userAgent.required = requiresUserAgent;
-  if (requiresUserAgent && !userAgent.value.trim())
-    userAgent.value = defaultVcbUserAgent;
+  if (!requiresUserAgent) userAgent.value = '';
+  else if (!userAgent.value.trim())
+    userAgent.value = saved?.userAgent || defaultVcbUserAgent;
   $('#device-window').classList.toggle('hidden', !requiresDevice);
   stopDeviceSearch();
 }
@@ -776,8 +784,12 @@ async function loadTransactions() {
   try {
     const transactions = await api(`/transactions?${params}`);
     if (search !== lastSearch) return;
+    // Fake money only counts when asked for.
+    const counted = transactions.filter(
+      (payment) => payment.gate !== 'TEST' || gate === 'TEST',
+    );
     const amount = formatMoney(
-      transactions.reduce((sum, payment) => sum + payment.amount, 0),
+      counted.reduce((sum, payment) => sum + payment.amount, 0),
     );
     $('#transactions-summary').textContent =
       transactions.length < 500

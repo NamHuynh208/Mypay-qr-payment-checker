@@ -238,8 +238,9 @@
 
   function overview(state) {
     const today = new Date();
-    const paymentsToday = state.transactions.filter((payment) =>
-      isSameLocalDay(new Date(payment.date), today),
+    const paymentsToday = state.transactions.filter(
+      (payment) =>
+        payment.gate !== 'TEST' && isSameLocalDay(new Date(payment.date), today),
     );
     return {
       banks: {
@@ -348,7 +349,7 @@
       else next.setDate(at.getDate() + 1);
       const found = state.transactions.filter((payment) => {
         const date = new Date(payment.date);
-        return date >= at && date < next;
+        return payment.gate !== 'TEST' && date >= at && date < next;
       });
       points.push({
         at: at.toISOString(),

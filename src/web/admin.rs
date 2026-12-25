@@ -4,6 +4,7 @@ use crate::gates::config::{GateConfig, DEFAULT_VCB_USER_AGENT};
 use crate::gates::device::DeviceState;
 use crate::gates::login::LoginState;
 use crate::gates::manager::{GateState, GateStatus};
+use crate::gates::simulator;
 use crate::settings::ScanSettings;
 use crate::types::{js_string, vn_day_start, vn_now, vn_zone, GateType, Payment};
 use chrono::{NaiveDate, TimeDelta};
@@ -71,12 +72,16 @@ impl Web {
     }
 
     pub async fn save_simulator(&self, body: &Value) -> Result<Value> {
-        let on = body["enabled"]
-            .as_bool()
-            .ok_or_else(|| AppError::bad_request("enabled must be true or false"))?;
-        self.app.gates.set_simulator(on)?;
+        let on = super::enabled(body)?;
+        let _guard = self.editing_banks.lock().await;
+        if on && self.app.config.gateway(simulator::NAME)?.is_some() {
+            return Err(AppError::conflict(
+                "One of your banks is named test_bank, so the simulator cannot be turned on",
+            ));
+        }
         let entry = Mapping::from_iter([("enabled".into(), on.into())]);
         self.app.config.set("settings", "simulator", Some(entry)).await?;
+        self.app.gates.set_simulator(on)?;
         Ok(self.settings())
     }
 
@@ -92,7 +97,10 @@ impl Web {
         let today = vn_now().date_naive();
         let today: Vec<_> = payments
             .iter()
-            .filter(|payment| payment.date.with_timezone(&vn_zone()).date_naive() == today)
+            .filter(|payment| {
+                // Fake money is no income.
+                payment.gate != GateType::Test && payment.date.with_timezone(&vn_zone()).date_naive() == today
+            })
             .collect();
         let in_state = |state| banks.iter().filter(|bank| bank.status.state == state).count();
         Ok(json!({
@@ -156,7 +164,14 @@ impl Web {
                 "Gateway name must be 3-50 letters, digits, hyphens or underscores",
             ));
         }
-        if self.app.config.gateway(&name)?.is_some() {
+        if name.eq_ignore_ascii_case(simulator::NAME) {
+            return Err(AppError::bad_request(
+                "The name test_bank is reserved for the simulator",
+            ));
+        }
+        // Windows and macOS keep the browser data of "VCB" and "vcb" in one folder.
+        let mut names = self.banks()?.into_iter().map(|bank| bank.name);
+        if self.app.config.gateway(&name)?.is_some() || names.any(|known| known.eq_ignore_ascii_case(&name)) {
             return Err(AppError::conflict("Gateway name already exists"));
         }
         let entry = serde_norway::from_str(
@@ -166,20 +181,38 @@ impl Web {
             .await
     }
 
-    /// Fields that are missing or blank keep their old value.
+    /// Fields that are missing or blank keep their old value, unless it belongs to another bank.
     pub async fn update_bank(&self, name: &str, input: BankInput) -> Result<Bank> {
         let _guard = self.editing_banks.lock().await;
-        let existing = self.existing_bank(name)?;
+        let mut existing = self.existing_bank(name)?;
+        let old_type = existing.get("type").and_then(Yaml::as_str).and_then(admin_type);
         let gate_type = match input.gate_type.as_deref().filter(|text| !text.is_empty()) {
             Some(gate_type) => admin_type(gate_type),
-            None => existing.get("type").and_then(Yaml::as_str).and_then(admin_type),
+            None => old_type,
         };
+        if gate_type != old_type {
+            for secret in [
+                "login_id",
+                "password",
+                "token",
+                "device_id",
+                "user_agent",
+                "bank_id",
+            ] {
+                existing.shift_remove(secret);
+            }
+        }
         let gate_type = gate_type.ok_or_else(unsupported)?;
         self.save_bank(name, gate_type, input, existing).await
     }
 
     pub async fn toggle_bank(&self, name: &str, enabled: bool) -> Result<Bank> {
         let _guard = self.editing_banks.lock().await;
+        let bank = self.bank(name)?;
+        // Starting the gateway again would repeat a login that the bank has refused.
+        if bank.enabled == enabled {
+            return Ok(bank);
+        }
         let mut entry = self.existing_bank(name)?;
         entry.insert("enabled".into(), enabled.into());
         self.store_bank(name, entry).await

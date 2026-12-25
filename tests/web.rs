@@ -544,19 +544,31 @@ async fn a_payment_from_request_to_webhook() {
     );
     assert_eq!(check("other", code, 50000).await.status, 401);
 
+    // Fake money is listed, but is no income.
     let overview = server.get("/api/admin/overview").await.json();
     assert_eq!(
         overview["transactions"],
-        json!({ "total": 1, "today": 1, "todayAmount": 50000 })
+        json!({ "total": 1, "today": 0, "todayAmount": 0 })
+    );
+    let real = json!([{
+        "transaction_id": "FT1", "content": "real", "amount": 7000, "date": chrono::Utc::now(),
+        "gate": "VCBBANK", "account_receiver": "1",
+    }]);
+    let real: Vec<mypay::types::Payment> = serde_json::from_value(real).unwrap();
+    server.app.payments.add(&real, |_| vec![]).unwrap();
+    let overview = server.get("/api/admin/overview").await.json();
+    assert_eq!(
+        overview["transactions"],
+        json!({ "total": 2, "today": 1, "todayAmount": 7000 })
     );
     let count = |answer: Answer| answer.json().as_array().unwrap().len();
     for (query, expected) in [
-        ("", 1),
+        ("", 2),
         ("?query=ck%20pay", 1),
         ("?query=nothing", 0),
         ("?gate=TEST&limit=0", 1),
-        ("?gate=VCBBANK", 0),
-        ("?limit=abc", 1),
+        ("?gate=TPBANK", 0),
+        ("?limit=abc", 2),
         ("?limit=-3", 1),
         ("?from=2020-01-01&to=2020-12-31", 0),
     ] {
@@ -567,7 +579,7 @@ async fn a_payment_from_request_to_webhook() {
     let days = stats.as_array().unwrap();
     assert_eq!(
         (days.len(), &days[29]["count"], &days[29]["amount"]),
-        (30, &json!(1), &json!(50000))
+        (30, &json!(1), &json!(7000))
     );
     for query in [
         "from=2026-01-02&to=2026-01-01",
@@ -673,6 +685,27 @@ async fn banks_keep_their_secrets() {
         (&json!("new-agent"), &json!(""))
     );
 
+    // Another bank gets nothing that belongs to the old one.
+    let other = json!({ "type": "TPBANK", "loginId": "0911111112", "password": "new-password" });
+    let answer = server
+        .call("PATCH", "/api/admin/banks/vcb_1", other.clone())
+        .await;
+    assert_eq!(answer.status, 400, "{}", answer.text);
+    assert!(server.config().contains("old-device"));
+    let mut complete = other;
+    complete["deviceId"] = "new-device".into();
+    let answer = server.call("PATCH", "/api/admin/banks/vcb_1", complete).await;
+    assert_eq!((answer.status, &answer.json()["bankId"]), (200, &json!("970423")));
+    for old in ["0900000001", "old-password", "old-device", "new-agent"] {
+        assert!(!server.config().contains(old), "{old}");
+    }
+
+    // A missing "enabled" must not switch the bank off.
+    for body in [json!({}), json!({ "enabled": "true" })] {
+        let answer = server.call("PATCH", "/api/admin/banks/vcb_1/toggle", body).await;
+        assert_eq!(answer.status, 400);
+    }
+
     // Techcombank needs no login in the config.
     let techcombank =
         json!({ "name": "tcb_1", "type": "TECHCOMBANK", "account": "1234567890", "enabled": false });
@@ -684,6 +717,7 @@ async fn banks_keep_their_secrets() {
     let mut wrong = json!({ "name": "new_1", "type": "TPBANK", "loginId": "a", "password": "b", "account": "1", "deviceId": "d" });
     for (key, value) in [
         ("name", json!("a b")),
+        ("name", json!("Test_Bank")),
         ("name", json!(5)),
         ("name", json!(null)),
         ("type", json!("TEST")),
@@ -698,6 +732,9 @@ async fn banks_keep_their_secrets() {
         assert_eq!(answer.status, 400, "{key} {value}: {}", answer.text);
         wrong[key] = good;
     }
+    // One folder on Windows and macOS.
+    wrong["name"] = "VCB_1".into();
+    assert_eq!(server.call("POST", "/api/admin/banks", wrong).await.status, 409);
     for path in ["nope", "test_bank"] {
         let path = format!("/api/admin/banks/{path}");
         assert_eq!(server.call("PATCH", &path, json!({})).await.status, 404);
@@ -805,6 +842,17 @@ async fn the_simulator_has_a_switch() {
     let again = App::start(Settings::from_vars(&vars.into()).unwrap()).unwrap();
     assert!(!again.gates.is_simulator_on());
     assert!(!again.gates.scan_settings().continuous);
+}
+
+#[tokio::test]
+async fn a_bank_named_like_the_simulator_keeps_it_off() {
+    let bank = "gateways:\n  test_bank: {type: VCBBANK, login_id: u, password: x, device_id: d, account: '1', repeat_interval_in_sec: 60, enabled: false}\n";
+    let server = start(&[("SIMULATOR", "")]);
+    std::fs::write(server.folder.path().join("config.yml"), bank).unwrap();
+    let on = json!({ "enabled": true });
+    let answer = server.call("PUT", "/api/admin/settings/simulator", on).await;
+    assert_eq!(answer.status, 409, "{}", answer.text);
+    assert!(!server.config().contains("simulator") && !server.app.gates.is_simulator_on());
 }
 
 #[tokio::test]

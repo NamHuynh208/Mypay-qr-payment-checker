@@ -743,8 +743,9 @@ impl Bots {
                 let lines = payments.iter().take(5).map(|payment| {
                     let date = payment.date.with_timezone(&vn_zone()).format("%H:%M %d/%m");
                     format!(
-                        "{date}  +{}\n{}",
+                        "{date}  +{} · {}\n{}",
                         bot.language.money(payment.amount),
+                        payment.gate.bank().1,
                         payment.content
                     )
                 });
@@ -805,7 +806,10 @@ impl Bots {
             1 => language.t("Today, {}", &[&today.format("%d/%m/%Y").to_string()]),
             _ => language.t("Last {} days", &[&days.to_string()]),
         };
-        Ok(summary(language, &title, &payments.between(range)?))
+        let mut payments = payments.between(range)?;
+        // Fake money is no income.
+        payments.retain(|payment| payment.gate != GateType::Test);
+        Ok(summary(language, &title, &payments))
     }
 
     fn report(self: &Arc<Self>, hour: u32) {

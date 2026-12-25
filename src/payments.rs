@@ -62,7 +62,8 @@ impl Payments {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    /// Count and amount of every day in Vietnam, or of every hour of a single day.
+    /// Count and amount of every day in Vietnam, or of every hour of a single day, without the
+    /// fake money of the simulator.
     pub fn totals(&self, first: NaiveDate, last: NaiveDate) -> Result<Vec<Total>> {
         let step = if first == last {
             TimeDelta::hours(1)
@@ -83,7 +84,8 @@ impl Payments {
         let conn = self.db.connection.lock().unwrap();
         let mut query = conn.prepare_cached(
             "SELECT (date - ?1) / ?3, COUNT(*), SUM(json_extract(payment, '$.amount'))
-             FROM payments WHERE date >= ?1 AND date < ?2 GROUP BY 1",
+             FROM payments WHERE date >= ?1 AND date < ?2 AND json_extract(payment, '$.gate') <> 'TEST'
+             GROUP BY 1",
         )?;
         let limits = [
             start.timestamp_millis(),
