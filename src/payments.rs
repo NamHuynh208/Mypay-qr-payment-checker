@@ -8,6 +8,11 @@ use serde::Serialize;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+/// Banks use some reference numbers again, such as the VCB counter. The same number with
+/// another amount, or this long after, is another transfer. The date itself can move a little:
+/// some banks give only the day at first.
+const REUSED_AFTER: TimeDelta = TimeDelta::days(3);
+
 #[derive(Debug, Serialize)]
 pub struct Total {
     #[serde(with = "iso_date")]
@@ -103,15 +108,36 @@ impl Payments {
         let removed = tx.execute("DELETE FROM payments WHERE date < ?", [cutoff])?;
         let mut created = Vec::new();
         {
-            let mut seen = tx.prepare_cached("SELECT 1 FROM payments WHERE transaction_id = ?")?;
+            // '$' follows '#', so this also finds the ids that got a day and an amount below.
+            let mut same_id = tx.prepare_cached(
+                "SELECT date, json_extract(payment, '$.amount') FROM payments
+                 WHERE transaction_id = ?1 OR (transaction_id > ?1 || '#' AND transaction_id < ?1 || '$')",
+            )?;
             let mut insert =
                 tx.prepare_cached("INSERT INTO payments(transaction_id,date,payment) VALUES(?,?,?)")?;
             for payment in found {
-                if payment.date.timestamp_millis() < cutoff || seen.exists([&payment.transaction_id])? {
+                if payment.date.timestamp_millis() < cutoff {
+                    continue;
+                }
+                let known = same_id
+                    .query_map([&payment.transaction_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+                let close = |date: i64| {
+                    (date - payment.date.timestamp_millis()).abs() < REUSED_AFTER.num_milliseconds()
+                };
+                if known
+                    .iter()
+                    .any(|&(date, amount)| amount == payment.amount && close(date))
+                {
                     continue;
                 }
                 let mut payment = payment.clone();
                 let date = payment.date.with_timezone(now.offset());
+                if !known.is_empty() {
+                    // Shops ignore an id they know, so this transfer needs one of its own.
+                    let own = format!("#{}-{}", date.format("%Y%m%d"), payment.amount);
+                    payment.transaction_id.push_str(&own);
+                }
                 if date.date_naive() == now.date_naive() && date.num_seconds_from_midnight() == 0 {
                     payment.date = now.to_utc();
                 }
@@ -257,5 +283,36 @@ mod tests {
             Jobs::new(db).list(1).unwrap()[0].payment.date.timestamp_millis(),
             added[0].date.timestamp_millis()
         );
+    }
+
+    #[test]
+    fn a_reference_the_bank_uses_again_is_another_transfer() {
+        let store = Payments::open(Arc::new(Db::in_memory().unwrap())).unwrap();
+        let on = |days, amount| Payment {
+            transaction_id: "vcbbank-5213 - 12345".into(),
+            date: Utc::now() - TimeDelta::days(days),
+            amount,
+            ..payment(1)
+        };
+        let first = on(90, 50000);
+        let moved = Payment {
+            date: first.date + TimeDelta::hours(20),
+            ..first.clone()
+        };
+        let scan = [first.clone(), moved, on(1, 50000), on(1, 990_000)];
+        let added = store.add(&scan, job).unwrap();
+        let day = scan[2].date.with_timezone(vn_now().offset()).format("%Y%m%d");
+        let ids: Vec<_> = added.iter().map(|p| p.transaction_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "vcbbank-5213 - 12345".to_owned(),
+                format!("vcbbank-5213 - 12345#{day}-50000"),
+                format!("vcbbank-5213 - 12345#{day}-990000"),
+            ]
+        );
+        // The next scan shows them again.
+        assert!(store.add(&scan, job).unwrap().is_empty());
+        assert_eq!(Jobs::new(store.db.clone()).list(10).unwrap().len(), 3);
     }
 }

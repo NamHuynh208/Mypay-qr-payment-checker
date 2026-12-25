@@ -1,7 +1,7 @@
 use crate::error::{AppError, Result};
 use crate::gates::manager::{Events, GateManager};
 use crate::settings::Settings;
-use crate::types::{iso_date, now, GateType, Payment, PaymentTarget};
+use crate::types::{iso_date, now, vn_day_start, vn_zone, GateType, Payment, PaymentTarget};
 use chrono::TimeDelta;
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -46,9 +46,31 @@ pub struct CheckoutRequest {
 
 type Verification = Shared<BoxFuture<'static, Result<CheckoutRequest>>>;
 
+/// Which code each transfer has paid for, so that one transfer never pays for two orders.
+/// Transfers are told apart by id and description, because banks use some ids again.
+// shortcut: in memory like the requests, so a restart forgets it; store it in mypay.db if shops
+// that only use `find_transfer` need more.
+#[derive(Default)]
+struct Claims(HashMap<[String; 2], (String, DateTime<Utc>)>);
+
+impl Claims {
+    /// False when another code already has the transfer.
+    fn claim(&mut self, payment: &Payment, code: &str) -> bool {
+        let transfer = [payment.transaction_id.clone(), payment.content.clone()];
+        if let Some((owner, _)) = self.0.get(&transfer) {
+            return owner == code;
+        }
+        // Longer than a transfer can be found by its code.
+        self.0.retain(|_, (_, at)| *at >= now() - TimeDelta::days(3));
+        self.0.insert(transfer, (code.to_owned(), now()));
+        true
+    }
+}
+
 #[derive(Default)]
 struct State {
     requests: HashMap<String, CheckoutRequest>,
+    claims: Claims,
     watched: HashSet<String>,
     watch_until: HashMap<String, Instant>,
     last_scans: HashMap<String, (Instant, Arc<Vec<Payment>>)>,
@@ -192,7 +214,9 @@ impl Checkout {
                 None => None,
             };
             let rows = payments.as_deref().map_or(&[][..], Vec::as_slice);
-            let matched = rows.iter().find(|p| request.matches(p));
+            let matched = rows.iter().find(|p| {
+                request.matches(p) && self.state.lock().unwrap().claims.claim(p, &request.description)
+            });
             tracing::info!(
                 gateway = name,
                 attempt,
@@ -294,11 +318,15 @@ impl Checkout {
                         // Not stored: keep scanning, or its webhook would never be sent.
                         let stored = checkout.publish(&name, &payments);
                         let mut state = checkout.state.lock().unwrap();
+                        let state = &mut *state;
                         for id in waiting.into_iter().filter(|_| stored) {
                             let Some(request) = state.requests.get_mut(&id) else {
                                 continue;
                             };
-                            if let Some(payment) = payments.iter().find(|p| request.matches(p)) {
+                            let paid = |p: &&Payment| {
+                                request.matches(p) && state.claims.claim(p, &request.description)
+                            };
+                            if let Some(payment) = payments.iter().find(paid) {
                                 request.confirm(payment, now());
                                 tracing::info!(
                                     gateway = name,
@@ -383,8 +411,9 @@ impl Checkout {
                     if let Some(payment) = payments.iter().find(|p| {
                         p.amount == amount
                             && normalize(&p.content).contains(&code)
-                            && p.date.timestamp_millis() >= since.timestamp_millis()
+                            && is_since(p, since)
                             && allowed(p)
+                            && self.state.lock().unwrap().claims.claim(p, &code)
                     }) {
                         return Ok(Some(payment.clone()));
                     }
@@ -416,12 +445,23 @@ fn normalize(s: &str) -> String {
         .collect()
 }
 
+/// Some banks give only the day, which reads as midnight: that transfer counts all day.
+fn is_since(payment: &Payment, since: DateTime<Utc>) -> bool {
+    let day = |date: DateTime<Utc>| vn_day_start(date.with_timezone(&vn_zone()).date_naive());
+    let since = if payment.date == day(payment.date) {
+        day(since)
+    } else {
+        since
+    };
+    payment.date.timestamp_millis() >= since.timestamp_millis()
+}
+
 impl CheckoutRequest {
     fn matches(&self, p: &Payment) -> bool {
         p.amount == self.amount
             && normalize(&p.account_receiver) == normalize(&self.target.account_no)
             && normalize(&p.content).contains(&self.description)
-            && p.date.timestamp_millis() >= self.created_at.timestamp_millis() - 120_000
+            && is_since(p, self.created_at - TimeDelta::minutes(2))
     }
 
     fn confirm(&mut self, payment: &Payment, now: DateTime<Utc>) {
@@ -763,5 +803,39 @@ mod tests {
         fake.full_disk.store(false, Ordering::Relaxed);
         sleep(Duration::from_secs(12)).await;
         assert_eq!(checkout.get(&request.id).unwrap().status, CheckoutStatus::Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_transfer_pays_for_one_order() {
+        let (c, bank) = setup(0);
+        let a = c.create(Some(50000), "gate_1").unwrap();
+        let b = c.create(Some(50000), "gate_1").unwrap();
+        bank.set(vec![transfer(&format!("{} {}", a.description, b.description))]);
+        assert_eq!(c.verify(&a.id).await.unwrap().status, CheckoutStatus::Success);
+        assert_eq!(c.verify(&b.id).await.unwrap().status, CheckoutStatus::Failed);
+        let mut found = Vec::new();
+        // Asking again for the paid order still finds it.
+        for request in [&a, &b, &a] {
+            let transfer = c.find_transfer(&request.description, Some(50000), |_| true);
+            found.push(transfer.await.unwrap().is_some());
+        }
+        assert_eq!(found, [true, false, true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_transfer_without_a_time_counts_all_day() {
+        let (c, bank) = setup(0);
+        let r = c.create(Some(50000), "gate_1").unwrap();
+        let today = vn_day_start(crate::types::vn_now().date_naive());
+        for (date, status) in [
+            (today - TimeDelta::days(1), CheckoutStatus::Failed),
+            (today, CheckoutStatus::Success),
+        ] {
+            bank.set(vec![Payment {
+                date,
+                ..transfer(&r.description)
+            }]);
+            assert_eq!(c.verify(&r.id).await.unwrap().status, status);
+        }
     }
 }
