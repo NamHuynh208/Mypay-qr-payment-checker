@@ -1,5 +1,6 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
 use super::{vcb_crypto, Bank, GateContext};
+use crate::browser::create_private;
 use crate::http;
 use crate::payment_config::write_private;
 use crate::settings::random_hex;
@@ -11,7 +12,7 @@ use chrono::{DateTime, Utc};
 use rsa::PrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const WEB_ORIGIN: &str = "https://smartbanking.bidv.com.vn";
 // Public key shipped in the SmartBanking web client.
@@ -55,9 +56,11 @@ struct Device {
 
 impl Device {
     fn file(cx: &GateContext) -> PathBuf {
-        let name = Path::new(&cx.config.name).file_name().unwrap_or_default();
-        let file = format!("bidv-{}.json", name.to_string_lossy());
-        cx.settings.browser_data_dir.join(file)
+        // Names written by hand may hold these. They must lead neither to another folder nor to
+        // the file of another gateway.
+        let name = cx.config.name.replace('%', "%25").replace('/', "%2F");
+        let name = name.replace('\\', "%5C").replace(':', "%3A");
+        cx.settings.browser_data_dir.join(format!("bidv-{name}.json"))
     }
 
     /// Empty when nothing usable is saved: BIDV then asks for approval in the app.
@@ -70,7 +73,7 @@ impl Device {
     }
 
     fn save(&self, cx: &GateContext) -> Result<()> {
-        std::fs::create_dir_all(&cx.settings.browser_data_dir)?;
+        create_private(&cx.settings.browser_data_dir, true)?;
         write_private(&Self::file(cx), &serde_json::to_vec(self)?)?;
         Ok(())
     }
@@ -278,7 +281,7 @@ impl Bank for Bidv {
                     }
                     approval.wait().await?;
                 }
-                check_success(&result, refused)?;
+                check_success(&result, refused).map_err(|error| super::refused(error.to_string()))?;
             }
             other => bail!("BIDV asked for an unsupported login method: {other}"),
         }
@@ -383,6 +386,39 @@ mod tests {
             })
         })
         .await;
+    }
+
+    #[test]
+    fn every_gateway_has_its_own_device_file() {
+        let (mut cx, dir) = crate::browser::tests::context(crate::types::GateType::Bidv);
+        cx.settings = Arc::new(crate::settings::Settings {
+            browser_data_dir: dir.path().join("browser"),
+            ..(*cx.settings).clone()
+        });
+        let names = ["shop", "web/a", "shop/a", "../a", r"shop\a", "c:a", "shop%2Fa"];
+        for name in names {
+            cx.config.name = name.into();
+            let device = Device {
+                browser_id: format!("{name}0900000000"),
+                ..Device::default()
+            };
+            device.save(&cx).unwrap();
+        }
+        for name in names {
+            cx.config.name = name.into();
+            assert_eq!(
+                Device::load(&cx, "0900000000").browser_id,
+                format!("{name}0900000000")
+            );
+        }
+        let folder = &cx.settings.browser_data_dir;
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), names.len());
+        assert!(folder.join("bidv-shop.json").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(folder.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        }
     }
 
     #[test]

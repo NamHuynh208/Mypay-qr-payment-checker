@@ -1,4 +1,6 @@
-use super::{config::DEFAULT_VCB_USER_AGENT, refused, vcb_captcha, vcb_crypto, Bank, GateContext};
+use super::{
+    config::DEFAULT_VCB_USER_AGENT, refused, session_ended, vcb_captcha, vcb_crypto, Bank, GateContext,
+};
 use crate::http::{self, Client};
 use crate::types::{integer, parse_vn, parse_vnd, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
@@ -21,6 +23,7 @@ pub struct Vcb {
     server_key: String,
     client_key: OnceCell<rsa::PrivateKey>,
     session: Option<Session>,
+    outage: bool,
     read_captcha: fn(&[u8]) -> Result<String>,
 }
 
@@ -92,6 +95,7 @@ impl Vcb {
             server_key: vcb_crypto::SERVER_KEY.into(),
             client_key: OnceCell::new(),
             session: None,
+            outage: false,
             read_captcha: vcb_captcha::solve,
         }
     }
@@ -319,13 +323,14 @@ impl Bank for Vcb {
             self.login_session(&client, cx).await?;
         }
         let result = self.transactions(&client, cx).await;
+        let ended = session_ended(result.as_ref().err(), &mut self.outage);
         if let Err(error) = &result {
             if error
                 .downcast_ref::<wreq::Error>()
                 .is_some_and(wreq::Error::is_connect)
             {
                 tokio::time::sleep(StdDuration::from_secs(10)).await;
-            } else {
+            } else if ended {
                 self.session = None;
             }
         }
@@ -649,6 +654,18 @@ mod tests {
         tokio::time::pause();
         assert!(bank.history(&cx).await.is_err());
         assert!(bank.session.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_second_outage_ends_the_session() {
+        let (mut bank, cx, _) = setup(vec![login()]).await;
+        bank.prepare(&cx).await.unwrap();
+        let down = Router::new().fallback(|| async { StatusCode::BAD_GATEWAY });
+        bank.base_url = crate::browser::tests::serve(down).await;
+        for kept in [true, false] {
+            assert!(bank.history(&cx).await.is_err());
+            assert_eq!(bank.session.is_some(), kept);
+        }
     }
 
     #[tokio::test]

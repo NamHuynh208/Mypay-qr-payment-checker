@@ -1,5 +1,5 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{refused, Bank, GateContext};
+use super::{refused, session_ended, Bank, GateContext};
 use crate::{
     browser::{line_with, wait, Tab, ACB_UA},
     http,
@@ -32,6 +32,7 @@ struct Session {
 pub struct Acb {
     base: String,
     session: Option<Session>,
+    outage: bool,
 }
 
 #[cfg(unix)]
@@ -170,6 +171,7 @@ impl Acb {
         Self {
             base: "https://online.acb.com.vn/acbib/".into(),
             session: None,
+            outage: false,
         }
     }
 
@@ -264,21 +266,18 @@ impl Acb {
         let html = Html::parse_document(&body);
         let hidden = |name: &str| {
             let selector = Selector::parse(&format!("input[type=hidden][name={name}]")).ok()?;
-            html.select(&selector).next()?.attr("value").map(str::to_owned)
+            let value = html.select(&selector).next()?.attr("value")?;
+            Some(value.to_owned()).filter(|value| !value.is_empty())
         };
-        Ok(Session {
-            jar,
-            id: hidden("dse_sessionId").unwrap_or_default(),
-            processor: hidden("dse_processorId").unwrap_or_default(),
-        })
+        match (hidden("dse_sessionId"), hidden("dse_processorId")) {
+            (Some(id), Some(processor)) => Ok(Session { jar, id, processor }),
+            // Takes a pause: a page that ACB has changed will not be any better in a second.
+            _ => Err(refused(SESSION_ERROR.into())),
+        }
     }
 
     async fn fetch(&self, cx: &GateContext) -> Result<Vec<Payment>> {
-        let session = self
-            .session
-            .as_ref()
-            .filter(|s| !s.id.is_empty() && !s.processor.is_empty())
-            .context(SESSION_ERROR)?;
+        let session = self.session.as_ref().context(SESSION_ERROR)?;
         let now = vn_now();
         let from = (now - Days::new(cx.config.get_transaction_day_limit.into()))
             .format("%d/%m/%Y")
@@ -379,33 +378,36 @@ fn parse_history(body: &str, account: &str) -> Result<Vec<Payment>> {
 #[async_trait]
 impl Bank for Acb {
     async fn prepare(&mut self, cx: &GateContext) -> Result<()> {
-        if self.session.as_ref().is_none_or(|s| s.id.is_empty()) {
+        if self.session.is_none() {
             ensure!(cx.captcha.available(), LOGIN_REQUIRED);
             self.session = Some(self.sign_in(cx, None).await?);
         }
         Ok(())
     }
     fn has_session(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| !s.id.is_empty())
+        self.session.is_some()
     }
     async fn login(&mut self, cx: &GateContext, owner: &Owner) -> Result<()> {
         self.session = Some(self.sign_in(cx, Some(owner)).await?);
-        ensure!(self.has_session(), SESSION_ERROR);
         sleep(Duration::from_secs(1)).await;
         Ok(())
     }
     async fn history(&mut self, cx: &GateContext) -> Result<Vec<Payment>> {
-        if self.session.as_ref().is_none_or(|s| s.id.is_empty()) {
+        if self.session.is_none() {
             self.prepare(cx).await?;
             sleep(Duration::from_secs(1)).await;
         }
         let result = self.fetch(cx).await;
+        let ended = session_ended(result.as_ref().err(), &mut self.outage);
         let Err(error) = &result else { return result };
         if !cx.captcha.available() {
-            // Only the owner can log in again, so not for a bank that is briefly down.
-            if !error.is::<wreq::Error>() {
+            // Only the owner can log in again, so not for a bank that is down.
+            if !http::is_outage(error) {
                 self.session = None;
             }
+            return result;
+        }
+        if !ended {
             return result;
         }
         tracing::warn!("ACBBankService history request failed, refreshing session");
@@ -564,6 +566,40 @@ mod tests {
         assert!(bank.history(&cx).await.is_err());
         assert!(!bank.has_session());
         Ok(())
+    }
+    #[tokio::test]
+    async fn a_changed_page_takes_a_pause_and_an_outage_no_login() {
+        let (cx, _dir) = context(GateType::Acbbank);
+        let mut bank = Acb::new();
+        let changed = router()
+            .route(
+                "/login",
+                post(|| async { Html("<a href='detail'>123456789</a>") }),
+            )
+            .route(
+                "/detail",
+                get(|| async { Html("<input type=hidden name=dse_sessionId value=new>") }),
+            );
+        bank.base = serve(changed).await + "/";
+        let error = bank.prepare(&cx).await.unwrap_err();
+        assert!(error.is::<crate::gates::LoginRefused>(), "{error}");
+        assert!(!bank.has_session());
+
+        let logins = Arc::new(AtomicUsize::new(0));
+        let count = logins.clone();
+        let down = Router::new().fallback(move || async move {
+            count.fetch_add(1, SeqCst);
+            axum::http::StatusCode::BAD_GATEWAY
+        });
+        bank.base = serve(down).await + "/";
+        bank.session = Some(Session {
+            jar: Arc::default(),
+            id: "id".into(),
+            processor: "proc".into(),
+        });
+        assert!(bank.history(&cx).await.is_err());
+        assert!(bank.has_session());
+        assert_eq!(logins.load(SeqCst), 1);
     }
     #[tokio::test]
     async fn new_device_and_safekey() -> Result<()> {

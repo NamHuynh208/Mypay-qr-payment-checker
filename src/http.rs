@@ -21,10 +21,8 @@ pub fn builder(proxy: Option<&ProxyConfig>) -> Result<ClientBuilder> {
     Ok(match proxy {
         Some(proxy) => {
             let mut route = wreq::Proxy::all(proxy.server())?;
-            if !proxy.username.is_empty() {
-                // Written percent-encoded in config.yml when they hold special characters.
-                let plain = |text| percent_encoding::percent_decode_str(text).decode_utf8_lossy();
-                route = route.basic_auth(&plain(&proxy.username), &plain(&proxy.password));
+            if let Some((username, password)) = proxy.credentials() {
+                route = route.basic_auth(&username, &password);
             }
             builder.proxy(route)
         }
@@ -45,12 +43,36 @@ pub fn plain_client() -> Result<Client> {
         .build()?)
 }
 
-/// Fails on anything but 2xx, with the message axios used.
+/// An answer other than 2xx, with the message axios used.
+#[derive(Debug)]
+struct BadStatus(u16);
+
+impl std::fmt::Display for BadStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Request failed with status code {}", self.0)
+    }
+}
+impl std::error::Error for BadStatus {}
+
 pub fn check_status(response: Response) -> Result<Response> {
-    anyhow::ensure!(
-        response.status().is_success(),
-        "Request failed with status code {}",
-        response.status().as_u16()
-    );
-    Ok(response)
+    match response.status() {
+        status if status.is_success() => Ok(response),
+        status => Err(BadStatus(status.as_u16()).into()),
+    }
+}
+
+/// Whether the server is down or out of reach, which says nothing about a login there.
+pub fn is_outage(error: &anyhow::Error) -> bool {
+    let status = match (
+        error.downcast_ref::<BadStatus>(),
+        error.downcast_ref::<wreq::Error>(),
+    ) {
+        (Some(BadStatus(status)), _) => *status,
+        (_, Some(error)) => match error.status() {
+            Some(status) => status.as_u16(),
+            None => return !error.is_decode(),
+        },
+        _ => return false,
+    };
+    status >= 500 || status == 429
 }

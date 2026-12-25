@@ -1,5 +1,113 @@
 [
  {
+  "name": "refused after the approval",
+  "config": {
+   "name": "bank_1",
+   "type": "BIDV",
+   "login_id": "0900000000",
+   "password": "p@ss đ",
+   "account": "123456789",
+   "repeat_interval_in_sec": 10,
+   "get_transaction_day_limit": 14,
+   "get_transaction_count_limit": 100
+  },
+  "ops": [
+   [
+    "captch"
+   ]
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "GET",
+     "url": "https://omnigateway.bidv.com.vn/authensrv/captcha/<uuid>",
+     "headers": {
+      "accept": "image/*",
+      "accept-language": "vi",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "origin": "https://smartbanking.bidv.com.vn",
+      "referer": "https://smartbanking.bidv.com.vn/"
+     },
+     "body": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "image/jpeg"
+     },
+     "body": "JPG"
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://omnigateway.bidv.com.vn/authensrv/auth/login",
+     "headers": {
+      "accept": "application/json",
+      "content-type": "application/json",
+      "accept-language": "vi",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "origin": "https://smartbanking.bidv.com.vn",
+      "referer": "https://smartbanking.bidv.com.vn/",
+      "authorization": "",
+      "x-channel": "IB",
+      "x-request-id": "<ms><10 digits>"
+     },
+     "body": null,
+     "outer": {
+      "d": "<d>",
+      "k": "<k>",
+      "mid": 1
+     },
+     "plain": "{\"clientPubKey\":\"<key>\",\"user\":\"0900000000\",\"pin\":\"p@ss đ\",\"captchaToken\":\"<uuid>\",\"captchaValue\":\"captch\",\"mid\":1,\"DT\":\"WINDOWS_WEB\",\"PM\":\"Chrome\",\"OV\":\"156.0.8078.129\",\"appVersion\":\"3.15.12.75\",\"E\":\"\",\"clientId\":\"\",\"lang\":\"vi\",\"function\":\"1\"}"
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer tok-1"
+     },
+     "body": "{\"code\":\"00\",\"loginType\":\"8\",\"token\":\"cross\"}"
+    }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://omnigateway.bidv.com.vn/authensrv/auth/result-cross-login",
+     "headers": {
+      "accept": "application/json",
+      "content-type": "application/json",
+      "accept-language": "vi",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+      "origin": "https://smartbanking.bidv.com.vn",
+      "referer": "https://smartbanking.bidv.com.vn/",
+      "authorization": "Bearer tok-1",
+      "x-channel": "IB",
+      "x-request-id": "<ms><10 digits>"
+     },
+     "body": null,
+     "outer": {
+      "d": "<d>",
+      "k": "<k>",
+      "mid": 30
+     },
+     "plain": "{\"clientPubKey\":\"<key>\",\"user\":\"0900000000\",\"token\":\"cross\",\"mid\":30,\"DT\":\"WINDOWS_WEB\",\"PM\":\"Chrome\",\"OV\":\"156.0.8078.129\",\"appVersion\":\"3.15.12.75\",\"E\":\"<10 hex>0900000000\",\"clientId\":\"\",\"lang\":\"vi\",\"function\":\"1\"}"
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json",
+      "authorization": "bearer Bearer tok-2"
+     },
+     "body": "{\"code\":\"01\",\"des\":\"Đã từ chối\"}"
+    }
+   }
+  ],
+  "connected": false,
+  "refused": true,
+  "error": "BIDV refused the login: Đã từ chối"
+ },
+ {
   "name": "approve in the app, then history pages",
   "config": {
    "name": "bank_1",

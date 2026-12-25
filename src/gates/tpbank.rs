@@ -1,4 +1,4 @@
-use super::{refused, Bank, GateContext, LoginRefused};
+use super::{refused, session_ended, Bank, GateContext, LoginRefused};
 use crate::http::{self, header::HeaderMap, header::HeaderValue, StatusCode};
 use crate::types::{self, GateType, Payment};
 use anyhow::{anyhow, bail, Result};
@@ -19,6 +19,7 @@ pub struct TpBank {
     access_token: Option<String>,
     token_expires_at: Option<Instant>,
     device_id: String,
+    outage: bool,
 }
 
 impl TpBank {
@@ -28,6 +29,7 @@ impl TpBank {
             access_token: None,
             token_expires_at: None,
             device_id: String::new(),
+            outage: false,
         }
     }
 
@@ -218,10 +220,14 @@ impl Bank for TpBank {
             found = self.fetch_history(cx).await;
         }
         let error = match found {
-            Ok(Some(rows)) => return Ok(map_transactions(&rows, &cx.config.account, types::vn_now())),
+            Ok(Some(rows)) => {
+                self.outage = false;
+                return Ok(map_transactions(&rows, &cx.config.account, types::vn_now()));
+            }
             Ok(None) => anyhow!("Request failed with status code 401"),
             Err(error) => error,
         };
+        let ended = session_ended(Some(&error), &mut self.outage);
         tracing::error!("TPBank transaction history failed: {error}");
         if error
             .downcast_ref::<wreq::Error>()
@@ -229,7 +235,7 @@ impl Bank for TpBank {
         {
             // The network is down, not the session: logging in again would not help.
             tokio::time::sleep(Duration::from_secs(10)).await;
-        } else {
+        } else if ended {
             self.clear_token();
         }
         bail!("Error while fetching transaction history")

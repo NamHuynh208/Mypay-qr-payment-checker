@@ -387,7 +387,13 @@ async fn run(
     }
     let node_error = scenario["error"].as_str().unwrap_or_default();
     match outcome {
-        Err(error) => compare("error", node_error.to_string(), error.to_string()),
+        Err(error) => {
+            compare("error", node_error.to_string(), error.to_string());
+            if let Some(refused) = scenario["refused"].as_bool() {
+                let rust = error.is::<super::LoginRefused>();
+                compare("refused", refused.to_string(), rust.to_string());
+            }
+        }
         Ok(payments) => {
             compare("error", node_error.to_string(), String::new());
             let node = scenario["payments"].as_array().cloned().unwrap_or_default();

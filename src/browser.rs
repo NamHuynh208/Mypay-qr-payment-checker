@@ -95,6 +95,14 @@ struct Profile {
     path: PathBuf,
     temporary: bool,
 }
+/// A folder for this account only: the sessions of the banks are in it.
+pub(crate) fn create_private(folder: &Path, recursive: bool) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(recursive).create(folder)
+}
+
 impl Profile {
     /// None while another browser uses the profile.
     fn new(cx: &GateContext) -> Result<Option<Self>> {
@@ -120,10 +128,7 @@ impl Profile {
         }
         let profile = Self { path, temporary };
         let path = &profile.path;
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.recursive(!temporary).create(path)?;
+        create_private(path, !temporary)?;
         ensure!(!path.is_symlink(), "Invalid browser folder");
         #[cfg(target_os = "linux")]
         {
@@ -402,13 +407,8 @@ impl Tab {
     async fn proxy(&self, proxy: ProxyConfig) -> Result<()> {
         let mut requests = self.page.event_listener::<fetch::EventRequestPaused>().await?;
         // The library answers the proxy's login request itself, so it has to hold the password.
-        if !proxy.username.is_empty() {
-            self.page
-                .authenticate(Credentials {
-                    username: proxy.username,
-                    password: proxy.password,
-                })
-                .await?;
+        if let Some((username, password)) = proxy.credentials() {
+            self.page.authenticate(Credentials { username, password }).await?;
         }
         let page = self.page.clone();
         tokio::spawn(async move {
@@ -543,47 +543,43 @@ impl Tab {
             .event_listener::<network::EventLoadingFinished>()
             .await?;
         let page = self.page.clone();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        // The time counts from when the caller waits: a slow page must not use it up.
         Ok(async move {
-            wait(
-                deadline.saturating_duration_since(tokio::time::Instant::now()),
-                path,
-                async {
-                    while let Some(event) = responses.next().await {
-                        let response = &event.response;
-                        if path == "/getCaptchaImage"
-                            && event.r#type == network::ResourceType::Document
-                            && response.status == 403
-                        {
-                            bail!("MBBank rejected the browser with HTTP 403");
-                        }
-                        if !(if path == "doLogin" {
-                            response.url.ends_with(path)
-                        } else {
-                            response.url.contains(path) && response.status == 200
-                        }) {
-                            continue;
-                        }
-                        while let Some(done) = finished.next().await {
-                            if done.request_id == event.request_id {
-                                let data = page
-                                    .execute(network::GetResponseBodyParams::new(event.request_id.clone()))
-                                    .await
-                                    .map_err(|_| anyhow!("Could not read the response of {path}"))?
-                                    .result;
-                                use base64::{engine::general_purpose::STANDARD, Engine};
-                                return match (path == "/Captcha.jpg", data.base64_encoded) {
-                                    (true, false) => Ok(STANDARD.encode(data.body)),
-                                    (false, true) => Ok(String::from_utf8(STANDARD.decode(data.body)?)
-                                        .map_err(|_| anyhow!("Invalid response"))?),
-                                    _ => Ok(data.body),
-                                };
-                            }
+            wait(Duration::from_secs(seconds), path, async {
+                while let Some(event) = responses.next().await {
+                    let response = &event.response;
+                    if path == "/getCaptchaImage"
+                        && event.r#type == network::ResourceType::Document
+                        && response.status == 403
+                    {
+                        bail!("MBBank rejected the browser with HTTP 403");
+                    }
+                    if !(if path == "doLogin" {
+                        response.url.ends_with(path)
+                    } else {
+                        response.url.contains(path) && response.status == 200
+                    }) {
+                        continue;
+                    }
+                    while let Some(done) = finished.next().await {
+                        if done.request_id == event.request_id {
+                            let data = page
+                                .execute(network::GetResponseBodyParams::new(event.request_id.clone()))
+                                .await
+                                .map_err(|_| anyhow!("Could not read the response of {path}"))?
+                                .result;
+                            use base64::{engine::general_purpose::STANDARD, Engine};
+                            return match (path == "/Captcha.jpg", data.base64_encoded) {
+                                (true, false) => Ok(STANDARD.encode(data.body)),
+                                (false, true) => Ok(String::from_utf8(STANDARD.decode(data.body)?)
+                                    .map_err(|_| anyhow!("Invalid response"))?),
+                                _ => Ok(data.body),
+                            };
                         }
                     }
-                    bail!("Chromium closed while waiting for {path}")
-                },
-            )
+                }
+                bail!("Chromium closed while waiting for {path}")
+            })
             .await
         })
     }
@@ -674,12 +670,24 @@ pub(crate) mod tests {
             ip: "127.0.0.1".into(),
             port: proxy.rsplit(':').next().unwrap().into(),
             username: "user".into(),
-            password: "p@ss".into(),
+            password: "p%40ss".into(),
             ..Default::default()
         });
         let tab = Tab::open(&cx).await.unwrap();
         tab.goto("http://bank.test/", 30).await.unwrap();
         assert_eq!(tab.text().await.unwrap(), "qua proxy");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_response_starts_with_the_caller() {
+        let base = serve(axum::Router::new().route("/late", axum::routing::get(|| async { "here" }))).await;
+        let (cx, _dir) = context(GateType::Mbbank);
+        let tab = Tab::open(&cx).await.unwrap();
+        let answer = tab.response("/late", 1).await.unwrap();
+        // Typing in the login takes a while.
+        sleep(Duration::from_millis(1500)).await;
+        tab.goto(&format!("{base}/late"), 30).await.unwrap();
+        assert_eq!(answer.await.unwrap(), "here");
     }
 
     #[test]

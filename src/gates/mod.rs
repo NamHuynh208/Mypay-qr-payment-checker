@@ -86,6 +86,14 @@ pub fn refused(message: String) -> anyhow::Error {
     LoginRefused { message, for_good }.into()
 }
 
+/// Whether to log in again after a scan. A bank that is down for a moment says nothing about the
+/// session, but one that stays down might be tired of it. `outage` remembers the last scan.
+pub fn session_ended(error: Option<&anyhow::Error>, outage: &mut bool) -> bool {
+    let now = error.is_some_and(crate::http::is_outage);
+    let before = std::mem::replace(outage, now);
+    error.is_some() && (before || !now)
+}
+
 /// One bank account. `&mut self` is safe to use for session state:
 /// the manager never runs two operations of the same gateway at once.
 #[async_trait]
@@ -131,6 +139,7 @@ pub fn create_bank(config: &GateConfig) -> Option<Box<dyn Bank>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http;
 
     #[test]
     fn knows_wrong_details_from_a_wrong_captcha_and_from_a_bank_that_is_down() {
@@ -151,5 +160,53 @@ mod tests {
             kind("MBBank login failed (GW283): Mã kiểm tra không chính xác"),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn one_outage_does_not_end_a_session() {
+        use axum::http::StatusCode;
+        let router = axum::Router::new().route(
+            "/{status}",
+            axum::routing::get(|status: axum::extract::Path<u16>| async move {
+                (StatusCode::from_u16(status.0).unwrap(), "no JSON")
+            }),
+        );
+        let base = crate::browser::tests::serve(router).await;
+        let get = |path: &str| http::client(None).unwrap().get(path).send();
+        let mut errors = vec![];
+        for (status, outage) in [(500, true), (503, true), (429, true), (401, false), (404, false)] {
+            let answer = get(&format!("{base}/{status}")).await.unwrap();
+            let error = http::check_status(answer).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("Request failed with status code {status}")
+            );
+            assert_eq!(http::is_outage(&error), outage, "{status}");
+            errors.push(error);
+        }
+        let closed = get("http://127.0.0.1:1").await.unwrap_err().into();
+        assert!(http::is_outage(&closed));
+        let answer = get(&format!("{base}/200")).await.unwrap();
+        let no_json = answer.json::<serde_json::Value>().await.unwrap_err().into();
+        assert!(!http::is_outage(&no_json));
+        assert!(!http::is_outage(&anyhow::anyhow!("Session expired")));
+
+        let (down, expired) = (Some(&errors[0]), Some(&errors[3]));
+        let mut outage = false;
+        for (step, (scan, ended)) in [
+            (down, false),
+            (None, false),
+            (down, false),
+            // It may be the session that makes the bank fail.
+            (down, true),
+            (None, false),
+            (expired, true),
+            (down, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(session_ended(scan, &mut outage), ended, "{step}");
+        }
     }
 }

@@ -33,7 +33,11 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error
     }
 }
 fn seconds<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<f64, D::Error> {
-    Ok(text(d)?.trim().parse().unwrap_or(0.0))
+    // Not "inf" either, which no Duration can hold.
+    let seconds = text(d)?.trim().parse().ok();
+    Ok(seconds
+        .filter(|s| Duration::try_from_secs_f64(*s).is_ok())
+        .unwrap_or(0.0))
 }
 
 // Hand-written so a log line can never show the password.
@@ -47,6 +51,15 @@ impl ProxyConfig {
     /// scheme://ip:port, without credentials.
     pub fn server(&self) -> String {
         format!("{}://{}:{}", self.schema, self.ip, self.port)
+    }
+
+    /// Written percent-encoded in config.yml when they hold special characters.
+    pub fn credentials(&self) -> Option<(String, String)> {
+        let plain = |text| {
+            let text = percent_encoding::percent_decode_str(text);
+            text.decode_utf8_lossy().into_owned()
+        };
+        (!self.username.is_empty()).then(|| (plain(&self.username), plain(&self.password)))
     }
 }
 
@@ -134,5 +147,11 @@ mod tests {
 
         let blank: ProxyConfig = serde_norway::from_str("{name: p, username: , password: 123456}").unwrap();
         assert_eq!((blank.username.as_str(), blank.password.as_str()), ("", "123456"));
+        // No Duration can hold these.
+        for number in ["inf", "'1e300'", "-1", "nan"] {
+            let proxy: ProxyConfig =
+                serde_norway::from_str(&format!("{{change_interval_in_sec: {number}}}")).unwrap();
+            assert_eq!(proxy.change_interval_in_sec, 0.0, "{number}");
+        }
     }
 }

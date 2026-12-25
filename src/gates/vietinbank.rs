@@ -81,7 +81,7 @@ impl VietinBank {
         }
     }
 
-    async fn post(&self, cx: &GateContext, path: &str, values: Value) -> Result<Value> {
+    async fn post(&mut self, cx: &GateContext, path: &str, values: Value) -> Result<Value> {
         let Value::Object(mut payload) = values else {
             bail!("Invalid VietinBank request");
         };
@@ -111,7 +111,12 @@ impl VietinBank {
         }
         match serde_json::from_slice(&response.bytes().await?) {
             Ok(data @ Value::Object(_)) => Ok(data),
-            _ => bail!("Unexpected response from VietinBank (HTTP {status})"),
+            _ => {
+                if status == 401 || status == 403 {
+                    self.session_id = None;
+                }
+                bail!("Unexpected response from VietinBank (HTTP {status})")
+            }
         }
     }
 

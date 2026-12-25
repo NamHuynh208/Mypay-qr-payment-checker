@@ -1,5 +1,5 @@
 use super::login::{Owner, LOGIN_REQUIRED};
-use super::{refused, Bank, GateContext, LoginRefused};
+use super::{refused, session_ended, Bank, GateContext, LoginRefused};
 use crate::{
     browser::{wait, Tab},
     http,
@@ -25,6 +25,7 @@ const FIND_LOGIN: &str = r#"(()=>{
 pub struct MbBank {
     base: String,
     session: Option<(String, String)>,
+    outage: bool,
 }
 
 impl MbBank {
@@ -32,6 +33,7 @@ impl MbBank {
         Self {
             base: "https://online.mbbank.com.vn".into(),
             session: None,
+            outage: false,
         }
     }
 
@@ -160,11 +162,18 @@ impl Bank for MbBank {
     async fn history(&mut self, cx: &GateContext) -> Result<Vec<Payment>> {
         self.prepare(cx).await?;
         let result = self.fetch(cx).await;
+        let ended = session_ended(result.as_ref().err(), &mut self.outage);
         if let Err(error) = &result {
             let network = error.downcast_ref::<wreq::Error>();
             if network.is_some_and(wreq::Error::is_connect) {
                 sleep(Duration::from_secs(10)).await;
-            } else if cx.captcha.available() {
+            } else if !cx.captcha.available() {
+                // Only the owner can log in again, so not for a bank that is down or shows a page
+                // instead of data.
+                if !http::is_outage(error) && !network.is_some_and(wreq::Error::is_decode) {
+                    self.session = None;
+                }
+            } else if ended {
                 // MB refreshes for the next scan, never retries the failed request.
                 match self.sign_in(cx, None).await {
                     Err(refusal) if refusal.is::<LoginRefused>() => {
@@ -173,9 +182,6 @@ impl Bank for MbBank {
                     }
                     _ => {}
                 }
-            } else if network.is_none_or(|e| e.status().is_some_and(|s| [401, 403].contains(&s.as_u16()))) {
-                // Only the owner can log in again, so not for a bank that is briefly down.
-                self.session = None;
             }
         }
         result
@@ -188,7 +194,7 @@ mod tests {
     use crate::browser::tests::{answer, context, serve, NoCaptchaService};
     use crate::gates::login::ChallengeKind;
     use axum::{
-        http::HeaderMap,
+        http::{HeaderMap, StatusCode},
         response::Html,
         routing::{get, post},
         Json, Router,
@@ -213,6 +219,7 @@ mod tests {
             Box::new(Recorded(MbBank {
                 base,
                 session: Some(("SESSION".into(), "DEVICE".into())),
+                outage: false,
             }))
         })
         .await;
@@ -276,8 +283,22 @@ mod tests {
         );
         assert_eq!(calls.load(SeqCst), 1);
 
+        // MB Bank is down for a moment, which needs no other login.
+        let up = std::mem::take(&mut bank.base);
+        bank.base = serve(Router::new().fallback(|| async { StatusCode::BAD_GATEWAY })).await;
+        assert!(bank.history(&cx).await.is_err());
+        assert!(bank.has_session());
+
         // Without a captcha service only the owner logs in, never a scan.
         cx.captcha = Arc::new(NoCaptchaService);
+        for _ in 0..2 {
+            assert!(bank.history(&cx).await.is_err());
+            assert!(bank.has_session());
+        }
+        bank.base = serve(Router::new().fallback(|| async { Html("Bảo trì") })).await;
+        assert!(bank.history(&cx).await.is_err());
+        assert!(bank.has_session());
+        bank.base = up;
         bank.session = Some(("expired".into(), "dev".into()));
         for expected in ["Session expired", LOGIN_REQUIRED] {
             assert_eq!(bank.history(&cx).await.unwrap_err().to_string(), expected);
