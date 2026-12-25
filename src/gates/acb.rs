@@ -1,5 +1,5 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext};
 use crate::{
     browser::{line_with, wait, Tab, ACB_UA},
     http,
@@ -234,7 +234,7 @@ impl Acb {
             }
             let reason = line_with(&text, &["không đúng", "không hợp lệ", "bị khóa"])
                 .unwrap_or_else(|| "Unknown login error".into());
-            bail!("ACB login failed: {reason}");
+            return Err(refused(format!("ACB login failed: {reason}")));
         }
         let link = tab.eval(&format!("[...document.querySelectorAll('a[href]')].find(e=>e.innerText.includes({}))?.getAttribute('href') || ''",json!(cx.config.account))).await?;
         let href = link

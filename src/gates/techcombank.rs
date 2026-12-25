@@ -1,9 +1,9 @@
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext, LoginRefused};
 use crate::{
     browser::{line_with, wait, Tab},
     types::{bank_date, integer, vn_now, GateType, Payment},
 };
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, Days, FixedOffset, Utc};
 use serde_json::{json, Value};
@@ -72,7 +72,7 @@ impl Techcombank {
                     if !refresh {
                         let text = tab.text().await.unwrap_or_default();
                         if let Some(reason) = line_with(&text, &REFUSED) {
-                            bail!("Techcombank login failed: {reason}");
+                            return Err(refused(format!("Techcombank login failed: {reason}")));
                         }
                     }
                     sleep(Duration::from_millis(250)).await;
@@ -248,6 +248,9 @@ impl Bank for Techcombank {
         .await;
         result.map_err(|error| {
             tracing::error!("TechcombankService transaction history failed: {error:#}");
+            if error.is::<LoginRefused>() {
+                return error;
+            }
             anyhow!("Error while fetching Techcombank transaction history")
         })
     }

@@ -41,6 +41,45 @@ pub struct GateContext {
     pub proxy: Option<ProxyConfig>,
 }
 
+/// The bank answered a login, and the answer was no. The manager then stops logging in,
+/// because banks lock an account after a few wrong passwords.
+#[derive(Debug)]
+pub struct LoginRefused {
+    pub message: String,
+    /// The login details are wrong or the account is locked, so only the owner can help.
+    pub for_good: bool,
+}
+
+impl std::fmt::Display for LoginRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for LoginRefused {}
+
+/// The error for a refused login. A captcha that was read wrong is not a refusal.
+pub fn refused(message: String) -> anyhow::Error {
+    let text = message.to_lowercase();
+    let mentions = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if mentions(&["captcha", "mã kiểm tra", "mã xác thực", "mã bảo mật"]) {
+        return anyhow::anyhow!(message);
+    }
+    let for_good = mentions(&[
+        "mật khẩu",
+        "password",
+        "tên đăng nhập",
+        "tên truy cập",
+        "username",
+        "không đúng",
+        "không chính xác",
+        "incorrect",
+        "khóa",
+        "khoá",
+        "locked",
+    ]);
+    LoginRefused { message, for_good }.into()
+}
+
 /// One bank account. `&mut self` is safe to use for session state:
 /// the manager never runs two operations of the same gateway at once.
 #[async_trait]
@@ -81,4 +120,30 @@ pub fn create_bank(config: &GateConfig) -> Option<Box<dyn Bank>> {
         GateType::Timo => Box::new(timo::Timo::new(config)),
         GateType::Test => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_wrong_details_from_a_wrong_captcha_and_from_a_bank_that_is_down() {
+        let kind = |text: &str| {
+            let error = refused(text.into());
+            assert_eq!(error.to_string(), text);
+            error
+                .downcast_ref::<LoginRefused>()
+                .map(|refused| refused.for_good)
+        };
+        assert_eq!(
+            kind("VCB login failed (1): Quý khách nhập sai Mật khẩu"),
+            Some(true)
+        );
+        assert_eq!(kind("ACB login failed: Tài khoản đã bị khoá"), Some(true));
+        assert_eq!(kind("VCB login failed (99): Hệ thống đang bảo trì"), Some(false));
+        assert_eq!(
+            kind("MBBank login failed (GW283): Mã kiểm tra không chính xác"),
+            None
+        );
+    }
 }

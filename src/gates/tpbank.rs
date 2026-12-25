@@ -1,4 +1,4 @@
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext, LoginRefused};
 use crate::http::{self, header::HeaderMap, header::HeaderValue, StatusCode};
 use crate::types::{self, GateType, Payment};
 use anyhow::{anyhow, bail, Result};
@@ -92,7 +92,11 @@ impl TpBank {
             Err(error) => {
                 self.clear_token();
                 tracing::error!("TPBankService login failed: {error}");
-                Err(anyhow!("TPBank login failed: {error}"))
+                let message = format!("TPBank login failed: {error}");
+                Err(match error.downcast::<LoginRefused>() {
+                    Ok(refused) => LoginRefused { message, ..refused }.into(),
+                    Err(_) => anyhow!(message),
+                })
             }
         }
     }
@@ -121,6 +125,16 @@ impl TpBank {
             .await
             .map_err(|error| error.without_uri())?;
 
+        if matches!(
+            response.status(),
+            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
+        ) {
+            return Err(LoginRefused {
+                message: format!("Request failed with status code {}", response.status().as_u16()),
+                for_good: true,
+            }
+            .into());
+        }
         let payload: Value = http::check_status(response)?
             .json()
             .await
@@ -129,7 +143,7 @@ impl TpBank {
             .get("access_token")
             .and_then(Value::as_str)
             .filter(|token| !token.is_empty())
-            .ok_or_else(|| anyhow!("TPBank login response does not contain access_token"))?
+            .ok_or_else(|| refused("TPBank login response does not contain access_token".into()))?
             .to_string();
 
         // Cleared 10 seconds before the bank does.

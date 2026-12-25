@@ -1,7 +1,7 @@
 use super::config::GateConfig;
 use super::login::{LoginState, Owner, LOGIN_REQUIRED};
 use super::simulator::{self, Simulator};
-use super::{create_bank, Bank, GateContext};
+use super::{create_bank, Bank, GateContext, LoginRefused};
 use crate::captcha::CaptchaSolver;
 use crate::error::{AppError, Result};
 use crate::proxy::Proxies;
@@ -16,12 +16,15 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 // BIDV drops a session after 5 idle minutes; each drop costs the owner a login.
 const KEEP_ALIVE: Duration = Duration::from_secs(2 * 60);
 /// Errors in a row before the owner is told; one lost connection is not an outage.
 const OUTAGE: u32 = 6;
+/// Minutes without a login after each refusal in a row; the last one repeats.
+const LOGIN_PAUSES: [u64; 4] = [5, 30, 2 * 60, 6 * 60];
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// What the gateways report to the rest of the app.
@@ -72,6 +75,12 @@ enum Source {
     Simulator(Simulator),
 }
 
+/// The bank is left alone after a refused login: until then, or for good when there is no time.
+struct Hold {
+    message: String,
+    until: Option<Instant>,
+}
+
 struct Gate {
     config: GateConfig,
     source: Source,
@@ -86,6 +95,8 @@ struct Gate {
     cron_started: AtomicBool,
     /// Errors since the bank last answered.
     errors: AtomicU32,
+    refusals: AtomicU32,
+    hold: Mutex<Option<Hold>>,
     keep_alive_started: AtomicBool,
     closed: CancellationToken,
 }
@@ -109,6 +120,8 @@ impl Gate {
             cron_on: tokio::sync::watch::channel(false).0,
             cron_started: AtomicBool::new(false),
             errors: AtomicU32::new(0),
+            refusals: AtomicU32::new(0),
+            hold: Mutex::default(),
             keep_alive_started: AtomicBool::new(false),
             closed,
         }
@@ -121,6 +134,48 @@ impl Gate {
             return Ok(());
         }
         Err(AppError::internal(LOGIN_REQUIRED))
+    }
+
+    /// Why the bank must not be asked now.
+    fn held(&self) -> Option<AppError> {
+        let hold = self.hold.lock().unwrap();
+        let hold = hold.as_ref()?;
+        hold.until
+            .is_none_or(|until| until > Instant::now())
+            .then(|| AppError::internal(hold.message.clone()))
+    }
+
+    /// Stops logging in when the bank refused it. Saving the bank on the dashboard starts over,
+    /// because that replaces the gateway.
+    fn check_login<T>(&self, result: anyhow::Result<T>) -> Result<T> {
+        let error = match result {
+            Ok(value) => {
+                self.refusals.store(0, Ordering::SeqCst);
+                *self.hold.lock().unwrap() = None;
+                return Ok(value);
+            }
+            Err(error) => error,
+        };
+        let Some(refused) = error.downcast_ref::<LoginRefused>() else {
+            return Err(error.into());
+        };
+        let count = self.refusals.fetch_add(1, Ordering::SeqCst) as usize;
+        let reason = refused.to_string();
+        let reason = reason.trim_end_matches('.');
+        let (message, until) = if refused.for_good {
+            (format!("{reason}. Mypay stopped logging in, so that the bank does not lock the account. Correct the login details and save the bank again."), None)
+        } else {
+            let minutes = LOGIN_PAUSES[count.min(LOGIN_PAUSES.len() - 1)];
+            (
+                format!("{reason}. Mypay waits {minutes} minutes before the next login, so that the bank does not lock the account."),
+                Some(Instant::now() + Duration::from_secs(minutes * 60)),
+            )
+        };
+        *self.hold.lock().unwrap() = Some(Hold {
+            message: message.clone(),
+            until,
+        });
+        Err(AppError::internal(message))
     }
 
     fn login_state(&self) -> LoginState {
@@ -332,6 +387,9 @@ impl GateManager {
         if let Some(scan) = &*running {
             return scan.clone();
         }
+        if let Some(error) = gate.held() {
+            return std::future::ready(Err(error)).boxed().shared();
+        }
         self.set_status(gate, GateState::Scanning, None);
         let manager = self.clone();
         let this = gate.clone();
@@ -372,7 +430,10 @@ impl GateManager {
         let result = gate.unless_closed(bank.history(&context)).await;
         let connected = !gate.needs_owner || bank.has_session();
         gate.connected.store(connected, Ordering::SeqCst);
-        Ok(result?)
+        let mut payments = gate.check_login(result)?;
+        // Some banks list money going out as an incoming transfer of 0.
+        payments.retain(|payment| payment.amount > 0);
+        Ok(payments)
     }
 
     /// Starts a login that the owner finishes through `answer_login` or their app.
@@ -497,8 +558,8 @@ impl GateManager {
                 () = gate.closed.cancelled() => return,
                 _ = cron_on.wait_for(|on| *on) => {}
             }
-            if !gate.connected.load(Ordering::SeqCst) {
-                // Asking the bank is pointless until the owner logs in.
+            if !gate.connected.load(Ordering::SeqCst) || gate.held().is_some() {
+                // Asking the bank is pointless until the owner logs in, or harmful after a refusal.
                 if !gate.sleep(Duration::from_secs(5)).await {
                     return;
                 }
@@ -537,7 +598,7 @@ impl GateManager {
             gate.require_session()?;
             let context = self.context(gate).await;
             if let Source::Bank(bank) = &gate.source {
-                gate.unless_closed(bank.lock().await.prepare(&context)).await?;
+                gate.check_login(gate.unless_closed(bank.lock().await.prepare(&context)).await)?;
             }
             Result::<()>::Ok(())
         }
@@ -614,7 +675,7 @@ impl GateManager {
             self.events.gate_recovered(name);
         }
         if state == GateState::Error {
-            let more = if gate.connected.load(Ordering::SeqCst) {
+            let more = if gate.connected.load(Ordering::SeqCst) && gate.held().is_none() {
                 1
             } else {
                 OUTAGE
@@ -933,5 +994,73 @@ mod tests {
         assert!(manager.targets().is_empty());
         assert_eq!(manager.status("gate_1").state, GateState::Disabled);
         assert!(manager.start_login("gate_1").is_err());
+    }
+
+    /// Refuses the first `refusals` logins with that reason; then reports money in and out.
+    struct RefusingBank {
+        reason: &'static str,
+        refusals: usize,
+        logins: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl Bank for RefusingBank {
+        async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {
+            if self.logins.fetch_add(1, Ordering::SeqCst) < self.refusals {
+                return Err(crate::gates::refused(self.reason.into()));
+            }
+            let payment = |amount: i64| Payment {
+                transaction_id: amount.to_string(),
+                content: String::new(),
+                amount,
+                date: Utc::now(),
+                gate: GateType::Vcbbank,
+                account_receiver: "1".into(),
+            };
+            Ok(vec![payment(0), payment(5000), payment(-5000)])
+        }
+    }
+    fn refusing(reason: &'static str, refusals: usize) -> (Arc<GateManager>, Arc<Log>, Arc<AtomicUsize>) {
+        let (manager, log) = manager(false);
+        let logins = Arc::new(AtomicUsize::new(0));
+        let bank = RefusingBank {
+            reason,
+            refusals,
+            logins: logins.clone(),
+        };
+        manager.add_for_test(GateConfig::for_test(GateType::Vcbbank), Box::new(bank));
+        manager.start_all_cron();
+        (manager, log, logins)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_bank_password_is_sent_only_once() {
+        let (manager, log, logins) = refusing("Sai mật khẩu.", usize::MAX);
+        tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
+        let error = manager.scan("gate_1").await.unwrap_err();
+        assert!(error
+            .message
+            .starts_with("Sai mật khẩu. Mypay stopped logging in"));
+        assert_eq!(logins.load(Ordering::SeqCst), 1);
+        assert_eq!(log.failing.load(Ordering::SeqCst), 1);
+        let status = manager.status("gate_1");
+        assert_eq!(
+            (status.state, status.message),
+            (GateState::Error, Some(error.message))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unclear_refusal_is_repeated_less_and_less_often() {
+        let (manager, log, logins) = refusing("Hệ thống đang bảo trì", 3);
+        for (minutes, expected) in [(4, 1), (2, 2), (28, 2), (3, 3), (115, 3), (10, 4)] {
+            tokio::time::sleep(Duration::from_secs(minutes * 60)).await;
+            assert_eq!(logins.load(Ordering::SeqCst).min(4), expected);
+        }
+        assert_eq!(manager.status("gate_1").state, GateState::Ready);
+        assert_eq!(log.failing.load(Ordering::SeqCst), 1);
+        assert_eq!(log.recovered.load(Ordering::SeqCst), 1);
+        // Money going out is not a payment.
+        let found = manager.scan("gate_1").await.unwrap();
+        assert_eq!(found.iter().map(|p| p.amount).collect::<Vec<_>>(), [5000]);
     }
 }

@@ -1,4 +1,4 @@
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext};
 use crate::http;
 use crate::types::{js_string, parse_vn_strict, parse_vnd, GateType, Payment};
 use anyhow::{bail, Result};
@@ -80,7 +80,12 @@ impl VpBank {
             .await?;
         match share["Jwt"].as_str().filter(|jwt| !jwt.is_empty()) {
             Some(jwt) if share["Status"] == "1" => self.jwt = Some(jwt.into()),
-            _ => bail!("VPBank refused the share code: check the KeyShare, the PIN and the sharing expiry"),
+            _ => {
+                return Err(refused(
+                    "VPBank refused the share code: check the KeyShare, the PIN and the sharing expiry"
+                        .into(),
+                ))
+            }
         }
         Ok(())
     }

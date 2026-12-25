@@ -1,4 +1,4 @@
-use super::{config::DEFAULT_VCB_USER_AGENT, vcb_captcha, vcb_crypto, Bank, GateContext};
+use super::{config::DEFAULT_VCB_USER_AGENT, refused, vcb_captcha, vcb_crypto, Bank, GateContext};
 use crate::http::{self, Client};
 use crate::types::{integer, parse_vn, parse_vnd, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
@@ -219,11 +219,11 @@ impl Vcb {
             } else {
                 ""
             };
-            bail!(
+            return Err(refused(format!(
                 "VCB login failed ({}): {}{hint}",
                 text(&data["code"], "UNKNOWN"),
                 text(&data["des"], "Unknown login error")
-            );
+            )));
         }
     }
 
@@ -268,7 +268,8 @@ impl Vcb {
                 .context("VCB transaction history response has no transactions")?;
             for row in rows {
                 if let Some(payment) = payment(row, &config.account) {
-                    if seen.insert(payment.transaction_id.clone()) {
+                    // Pages can overlap; VCB uses a reference again on another day.
+                    if seen.insert((payment.transaction_id.clone(), payment.date)) {
                         payments.push(payment);
                     }
                 }

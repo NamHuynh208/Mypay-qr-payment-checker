@@ -1,5 +1,5 @@
 use super::login::{Owner, LOGIN_REQUIRED};
-use super::{Bank, GateContext};
+use super::{refused, Bank, GateContext, LoginRefused};
 use crate::{
     browser::{wait, Tab},
     http,
@@ -106,7 +106,7 @@ fn login_session(data: &Value) -> Result<(String, String)> {
         let reason = filled(message)
             .or_else(|| filled(&message["message"]))
             .unwrap_or_else(|| "Unknown error".into());
-        bail!("MBBank login failed ({code}): {reason}");
+        return Err(refused(format!("MBBank login failed ({code}): {reason}")));
     }
     match (data["sessionId"].as_str(), data["cust"]["deviceId"].as_str()) {
         (Some(session), Some(device)) if !session.is_empty() && !device.is_empty() => {
@@ -166,7 +166,13 @@ impl Bank for MbBank {
                 sleep(Duration::from_secs(10)).await;
             } else if cx.captcha.available() {
                 // MB refreshes for the next scan, never retries the failed request.
-                let _ = self.sign_in(cx, None).await;
+                match self.sign_in(cx, None).await {
+                    Err(refusal) if refusal.is::<LoginRefused>() => {
+                        self.session = None;
+                        return Err(refusal);
+                    }
+                    _ => {}
+                }
             } else if network.is_none_or(|e| e.status().is_some_and(|s| [401, 403].contains(&s.as_u16()))) {
                 // Only the owner can log in again, so not for a bank that is briefly down.
                 self.session = None;
