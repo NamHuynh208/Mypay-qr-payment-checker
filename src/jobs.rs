@@ -197,12 +197,15 @@ fn cleanup(db: &Db, now: i64) -> rusqlite::Result<usize> {
     )
 }
 
-fn finish(db: &Db, kind: JobKind, id: &str, error: Option<String>, now: i64) -> rusqlite::Result<usize> {
+fn finish(db: &Db, kind: JobKind, id: &str, error: Option<&AppError>, now: i64) -> rusqlite::Result<usize> {
+    // The owner has deleted the webhook or bot, so trying again is pointless.
+    let gone = error.is_some_and(AppError::is_not_found);
+    let error = error.map(|error| &error.message);
     db.connection.lock().unwrap().execute(
         "UPDATE jobs SET attempts=attempts+1, error=?1, updated=?2,
-         state=CASE WHEN ?1 IS NULL THEN 'done' WHEN attempts>=json_array_length(?5) THEN 'failed' ELSE 'waiting' END,
+         state=CASE WHEN ?1 IS NULL THEN 'done' WHEN ?6 OR attempts>=json_array_length(?5) THEN 'failed' ELSE 'waiting' END,
          due=?2 + COALESCE(json_extract(?5, '$[' || attempts || ']'), 0)*60000 WHERE kind=?3 AND id=?4",
-        params![error, now, kind.name(), id, PAUSES],
+        params![error, now, kind.name(), id, PAUSES, gone],
     )
 }
 
@@ -213,10 +216,14 @@ struct Pending {
     due: i64,
 }
 
+/// At most 5 jobs of each receiver at once, so that one that hangs does not hold up the others.
 fn pending(db: &Db, kind: JobKind) -> rusqlite::Result<Vec<Pending>> {
     let conn = db.connection.lock().unwrap();
     let mut query = conn.prepare_cached(
-        "SELECT id,target,payment,due FROM jobs WHERE kind=? AND state='waiting' ORDER BY due,rowid LIMIT 5",
+        "SELECT id,target,payment,due FROM (
+            SELECT rowid AS row, ROW_NUMBER() OVER (PARTITION BY target ORDER BY due,rowid) AS place
+            FROM jobs WHERE kind=? AND state='waiting'
+         ) JOIN jobs ON jobs.rowid=row WHERE place<=5 ORDER BY due,row",
     )?;
     let rows = query.query_map([kind.name()], |row| {
         Ok(Pending {
@@ -255,36 +262,31 @@ async fn worker(
             cleanup_at = current + HOUR;
         }
         let mut delay = cleanup_at - current;
-        if running.len() < 5 {
-            match pending(&db, kind) {
-                Err(e) => {
-                    tracing::error!("Could not read the queue: {e}");
-                    delay = 1000;
-                }
-                Ok(jobs) => {
-                    for job in jobs {
-                        // Further away than any retry: the clock was set back, so send now.
-                        if (1..=LONGEST_PAUSE).contains(&(job.due - current)) {
-                            delay = delay.min(job.due - current);
-                            break;
-                        }
-                        if running.insert(job.id.clone()) {
-                            let (hooks, bots) = (webhooks.clone(), bots.clone());
-                            let delivery = async move {
-                                let result = match serde_json::from_str(&job.payment) {
-                                    Err(_) => Err(AppError::internal("Invalid transaction data")),
-                                    Ok(payment) => match kind {
-                                        JobKind::Webhook => hooks.deliver(&job.target, &payment).await,
-                                        JobKind::Bot => bots.deliver(&job.target, &payment).await,
-                                    },
-                                };
-                                (job.id, result.err().map(|e| e.message))
+        match pending(&db, kind) {
+            Err(e) => {
+                tracing::error!("Could not read the queue: {e}");
+                delay = 1000;
+            }
+            Ok(jobs) => {
+                for job in jobs {
+                    // Further away than any retry: the clock was set back, so send now.
+                    if (1..=LONGEST_PAUSE).contains(&(job.due - current)) {
+                        delay = delay.min(job.due - current);
+                        break;
+                    }
+                    if running.insert(job.id.clone()) {
+                        let (hooks, bots) = (webhooks.clone(), bots.clone());
+                        let delivery = async move {
+                            let result = match serde_json::from_str(&job.payment) {
+                                Err(_) => Err(AppError::internal("Invalid transaction data")),
+                                Ok(payment) => match kind {
+                                    JobKind::Webhook => hooks.deliver(&job.target, &payment).await,
+                                    JobKind::Bot => bots.deliver(&job.target, &payment).await,
+                                },
                             };
-                            deliveries.push(delivery.boxed());
-                        }
-                        if running.len() == 5 {
-                            break;
-                        }
+                            (job.id, result.err())
+                        };
+                        deliveries.push(delivery.boxed());
                     }
                 }
             }
@@ -293,7 +295,7 @@ async fn worker(
             changed = wake.changed() => if changed.is_err() { return; },
             () = sleep(Duration::from_millis(delay as u64)) => {},
             Some((id,error)) = deliveries.next(), if !deliveries.is_empty() => {
-                match finish(&db, kind, &id, error.clone(), now()) {
+                match finish(&db, kind, &id, error.as_ref(), now()) {
                     Ok(_) => drop(running.remove(&id)),
                     Err(e) => {
                         tracing::error!("Could not store the job result: {e}");
@@ -507,11 +509,69 @@ mod tests {
         assert_eq!(rows.len(), 2);
         for job in rows {
             assert_eq!(job.id, "FT1-gone");
+            // Nobody will read it any more.
+            assert_eq!(job.state, Failed);
             assert_eq!(
                 job.error.unwrap().to_lowercase(),
                 format!("{} not found", job.kind.name())
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_receiver_that_hangs_does_not_hold_up_the_others() {
+        let hanging = Arc::new(AtomicUsize::new(0));
+        let count = hanging.clone();
+        let base = serve(
+            Router::new()
+                .route("/good", post(|| async { StatusCode::OK }))
+                .route(
+                    "/hangs",
+                    post(move || async move {
+                        count.fetch_add(1, Ordering::Relaxed);
+                        std::future::pending::<StatusCode>().await
+                    }),
+                ),
+        )
+        .await;
+        let (hooks, bots) = config(&format!(
+            "webhooks:\n  bad: {{url: '{base}/hangs', token: a}}\n  shop: {{url: '{base}/good', token: b}}"
+        ));
+        let db = Arc::new(Db::in_memory().unwrap());
+        let jobs = Jobs::new(db.clone());
+        let payments: Vec<_> = (0..8)
+            .map(|id| Payment {
+                transaction_id: format!("FT{id}"),
+                ..payment()
+            })
+            .collect();
+        // All jobs of the one that hangs come first.
+        let store = Payments::open(db).unwrap();
+        for hook in ["bad", "shop"] {
+            for p in &payments {
+                let p = Payment {
+                    transaction_id: format!("{hook}-{}", p.transaction_id),
+                    ..p.clone()
+                };
+                let mine = |p: &Payment| {
+                    let mut all = hooks.jobs_for(p);
+                    all.retain(|job| job.target == hook);
+                    all
+                };
+                store.add(&[p], mine).unwrap();
+            }
+        }
+        jobs.start(hooks.clone(), bots);
+        for _ in 0..2000 {
+            tokio::task::yield_now().await;
+        }
+        let rows = jobs.list(20).unwrap();
+        let done = rows
+            .iter()
+            .filter(|job| job.target == "shop" && job.state == Done);
+        assert_eq!(done.count(), 8);
+        // Not too many at once either.
+        assert_eq!(hanging.load(Ordering::Relaxed), 5);
     }
 
     #[tokio::test(start_paused = true)]

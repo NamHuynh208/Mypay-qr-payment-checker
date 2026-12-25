@@ -51,6 +51,7 @@ type Verification = Shared<BoxFuture<'static, Result<CheckoutRequest>>>;
 /// Shops often let every visitor create requests, and all of them are kept in memory.
 const MAX_REQUESTS: usize = 20_000;
 const NOT_STORED: &str = "Could not store the transaction, please try again";
+const UNREADABLE: &str = "Could not read the bank history, try again later";
 
 /// Which code each transfer has paid for, so that one transfer never pays for two orders.
 /// Transfers are told apart by id and description, because banks use some ids again.
@@ -235,7 +236,8 @@ impl Checkout {
             let payments = match result {
                 Some(Err(error)) => {
                     tracing::error!("[{name}] Payment check failed: {error}");
-                    return self.fail(id, format!("Could not read the transaction history: {error}"));
+                    // Shops may show this to customers, so the reason stays in the log.
+                    return self.fail(id, UNREADABLE.into());
                 }
                 Some(Ok(payments)) => Some(payments),
                 None => None,
@@ -459,10 +461,7 @@ impl Checkout {
             }
         }
         if failures > 0 && failures == targets.len() {
-            return Err(AppError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Could not read the bank history, try again later",
-            ));
+            return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, UNREADABLE));
         }
         Ok(None)
     }
@@ -708,7 +707,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn failed_verification_waits_for_attempts_and_preserves_scan_errors() {
+    async fn failed_verification_waits_for_attempts_and_hides_scan_errors() {
         let (c, bank) = setup(0);
         let r = c.create(Some(50000), "gate_1").unwrap();
         let start = Instant::now();
@@ -724,7 +723,7 @@ mod tests {
         let failed = c.verify(&r.id).await.unwrap();
         assert_eq!(
             failed.failure_reason.as_deref(),
-            Some("Could not read the transaction history: VCB down")
+            Some("Could not read the bank history, try again later")
         );
         assert_eq!(bank.scans(), 3);
         *bank.delay.lock().unwrap() = Duration::from_secs(60);
@@ -732,6 +731,29 @@ mod tests {
         assert_eq!(c.verify(&r.id).await.unwrap().status, Failed);
         assert_eq!(start.elapsed(), Duration::from_secs(70));
         assert_eq!(bank.scans(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_check_does_not_undo_what_the_fast_loop_confirmed() {
+        let (c, bank) = setup(5);
+        let r = c.create(Some(50000), "gate_1").unwrap();
+        let check = tokio::spawn({
+            let (c, id) = (c.clone(), r.id.clone());
+            async move { c.verify(&id).await }
+        });
+        sleep(Duration::from_secs(1)).await;
+        let paid = transfer(&r.description);
+        bank.set(vec![paid.clone()]);
+        sleep(Duration::from_secs(10)).await;
+        assert_eq!(c.get(&r.id).unwrap().status, Success);
+        // The check still waits for its second attempt, which fails.
+        assert!(!check.is_finished());
+        let scans = bank.scans();
+        bank.failures.store(usize::MAX, Ordering::Relaxed);
+        let checked = check.await.unwrap().unwrap();
+        assert_eq!(bank.scans(), scans + 1);
+        assert_eq!((checked.status, checked.payment), (Success, Some(paid)));
+        assert_eq!(checked.failure_reason, None);
     }
 
     #[tokio::test(start_paused = true)]

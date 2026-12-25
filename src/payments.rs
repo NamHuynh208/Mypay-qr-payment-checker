@@ -21,6 +21,13 @@ pub struct Total {
     pub amount: i64,
 }
 
+/// One damaged row must not hide the others, or keep Mypay from starting.
+fn stored(row: &str) -> Option<Payment> {
+    serde_json::from_str(row)
+        .inspect_err(|error| tracing::error!("Skipped an unreadable transaction in mypay.db: {error}"))
+        .ok()
+}
+
 /// Every incoming transfer Mypay has seen.
 pub struct Payments {
     db: Arc<Db>,
@@ -37,7 +44,7 @@ impl Payments {
             let mut query =
                 conn.prepare("SELECT payment FROM payments ORDER BY date DESC, rowid DESC LIMIT 500")?;
             for row in query.query_map([], |row| row.get::<_, String>(0))? {
-                recent.push(serde_json::from_str(&row?)?);
+                recent.extend(stored(&row?));
             }
         }
         Ok(Self {
@@ -59,7 +66,9 @@ impl Payments {
         )?;
         let range = [range.start.timestamp_millis(), range.end.timestamp_millis()];
         let rows = query.query_map(range, |row| row.get::<_, String>(0))?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+        rows.filter_map(|row| row.map(|row| stored(&row)).transpose())
+            .map(|row| Ok(row?))
+            .collect()
     }
 
     /// Count and amount of every day in Vietnam, or of every hour of a single day, without the
@@ -111,8 +120,10 @@ impl Payments {
         let mut created = Vec::new();
         {
             // '$' follows '#', so this also finds the ids that got a day and an amount below.
+            // The last two columns tell whether the account and the description are the same.
             let mut same_id = tx.prepare_cached(
-                "SELECT date, json_extract(payment, '$.amount') FROM payments
+                "SELECT date, payment ->> '$.amount', payment ->> '$.account_receiver' IS ?2,
+                    payment ->> '$.content' IS ?3 FROM payments
                  WHERE transaction_id = ?1 OR (transaction_id > ?1 || '#' AND transaction_id < ?1 || '$')",
             )?;
             let mut insert =
@@ -122,15 +133,23 @@ impl Payments {
                     continue;
                 }
                 let known = same_id
-                    .query_map([&payment.transaction_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-                    .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+                    .query_map(
+                        [
+                            &payment.transaction_id,
+                            &payment.account_receiver,
+                            &payment.content,
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )?
+                    .collect::<rusqlite::Result<Vec<(i64, i64, bool, bool)>>>()?;
                 let close = |date: i64| {
                     (date - payment.date.timestamp_millis()).abs() < REUSED_AFTER.num_milliseconds()
                 };
-                if known
-                    .iter()
-                    .any(|&(date, amount)| amount == payment.amount && close(date))
-                {
+                // Two accounts at one bank can get the same id. With the same description it is
+                // one transfer, and the owner has only corrected the account number.
+                if known.iter().any(|&(date, amount, account, content)| {
+                    amount == payment.amount && close(date) && (account || content)
+                }) {
                     continue;
                 }
                 let mut payment = payment.clone();
@@ -139,6 +158,10 @@ impl Payments {
                     // Shops ignore an id they know, so this transfer needs one of its own.
                     let own = format!("#{}-{}", date.format("%Y%m%d"), payment.amount);
                     payment.transaction_id.push_str(&own);
+                    if known.iter().any(|&(_, _, account, _)| !account) {
+                        payment.transaction_id.push('-');
+                        payment.transaction_id.push_str(&payment.account_receiver);
+                    }
                 }
                 if date.date_naive() == now.date_naive() && date.num_seconds_from_midnight() == 0 {
                     payment.date = now.to_utc();
@@ -288,6 +311,48 @@ mod tests {
     }
 
     #[test]
+    fn two_accounts_can_get_the_same_id() {
+        let store = Payments::open(Arc::new(Db::in_memory().unwrap())).unwrap();
+        let to = |account: &str, content: &str| Payment {
+            account_receiver: account.into(),
+            content: content.into(),
+            ..payment(1)
+        };
+        let both = [to("123", "DH1"), to("456", "DH2")];
+        let added = store.add(&both, job).unwrap();
+        let day = both[1].date.with_timezone(vn_now().offset()).format("%Y%m%d");
+        let ids: Vec<_> = added.iter().map(|p| p.transaction_id.as_str()).collect();
+        assert_eq!(ids, ["1".to_owned(), format!("1#{day}-10000-456")]);
+        assert!(store.add(&both, job).unwrap().is_empty());
+        // Neither an account number that the owner corrects nor a description that the bank
+        // writes in another way makes a new transfer.
+        for same in [to("0123", "DH1"), to("123", "DH1 FT99")] {
+            assert!(store.add(&[same], job).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn one_unreadable_row_does_not_stop_the_start() {
+        let db = Arc::new(Db::in_memory().unwrap());
+        let store = Payments::open(db.clone()).unwrap();
+        store.add(&[payment(1), payment(2)], job).unwrap();
+        let broken =
+            "UPDATE payments SET payment = json_remove(payment, '$.gate') WHERE transaction_id = '1'";
+        db.connection.lock().unwrap().execute(broken, []).unwrap();
+        let store = Payments::open(db).unwrap();
+        let ids = |payments: &[Payment]| {
+            payments
+                .iter()
+                .map(|p| p.transaction_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&store.list()), ["2"]);
+        let day = Utc::now() - TimeDelta::days(1)..Utc::now();
+        assert_eq!(ids(&store.between(day).unwrap()), ["2"]);
+        assert!(store.add(&[payment(1)], job).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_reference_the_bank_uses_again_is_another_transfer() {
         let store = Payments::open(Arc::new(Db::in_memory().unwrap())).unwrap();
         let on = |days, amount| Payment {
@@ -316,5 +381,18 @@ mod tests {
         // The next scan shows them again.
         assert!(store.add(&scan, job).unwrap().is_empty());
         assert_eq!(Jobs::new(store.db.clone()).list(10).unwrap().len(), 3);
+
+        // Three days after the last one is far enough, a moment less is not.
+        let last = scan[2].date;
+        for (date, new) in [
+            (last - REUSED_AFTER + TimeDelta::milliseconds(1), 0),
+            (last - REUSED_AFTER, 1),
+        ] {
+            let again = Payment {
+                date,
+                ..scan[2].clone()
+            };
+            assert_eq!(store.add(&[again], job).unwrap().len(), new, "{date}");
+        }
     }
 }
