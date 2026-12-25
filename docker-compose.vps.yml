@@ -1,0 +1,30 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ${GATEWAY_ENV_FILE:-.env.vps}
+    environment:
+      PORT: "3001"
+      # Only MB Bank and ACB need a captcha resolver.
+      CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
+      # A container has no screen to show the browser on.
+      TECHCOMBANK_HEADLESS: "${TECHCOMBANK_HEADLESS:-true}"
+      GATEWAY_AUTO_CRON: "false"
+      GATEWAY_PRELOGIN: "false"
+      ACB_MANUAL_LOGIN: "false"
+      ACB_SAFEKEY_CONSOLE: "true"
+    volumes:
+      # Mount the directory because Mypay replaces config.yml by rename.
+      - ./config:/app/config
+      - ./.browser-data:/app/.browser-data
+    ports:
+      - "127.0.0.1:3001:3001"
+    # Lets a webhook reach a shop running on this computer: http://host.docker.internal:<port>
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    # ACB SafeKey is typed in the terminal: docker attach
+    stdin_open: true
+    tty: true
+    shm_size: "1gb"

@@ -1,0 +1,13 @@
+pay.example.com {
+	@scan {
+		method POST
+		path /gateways/scan
+	}
+
+	handle @scan {
+		reverse_proxy 127.0.0.1:3001
+	}
+	handle {
+		respond 404
+	}
+}

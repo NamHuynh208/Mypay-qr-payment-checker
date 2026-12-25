@@ -1,0 +1,30 @@
+# docker compose up -d --remove-orphans, then open http://localhost:3001
+# Password: docker compose exec app cat config/mypay.env
+services:
+  app:
+    image: ghcr.io/namhuynh208/mypay:latest
+    build: .
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    volumes:
+      # Mount the directory because Mypay replaces config.yml by rename.
+      - ./config:/app/config
+      - ./.browser-data:/app/.browser-data
+    # ACB SafeKey is typed in the terminal: docker attach
+    stdin_open: true
+    tty: true
+    ports:
+      - 127.0.0.1:${PORT:-3001}:3001
+    # Lets a webhook reach a shop running on this computer: http://host.docker.internal:<port>
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "3001"
+      # Only MB Bank and ACB need a captcha resolver.
+      CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
+      # A container has no screen to show the browser on.
+      TECHCOMBANK_HEADLESS: "${TECHCOMBANK_HEADLESS:-true}"
