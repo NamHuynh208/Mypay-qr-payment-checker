@@ -1,10 +1,12 @@
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use subtle::ConstantTimeEq;
 
 /// Everything read from the environment, checked once at startup.
 #[derive(Debug, Clone)]
@@ -273,6 +275,11 @@ fn parse_env(text: &str) -> impl Iterator<Item = (&str, &str)> {
         let bare = value.split('#').next().unwrap_or_default().trim_end();
         Some((key, quoted.map_or(bare, |(inside, _)| inside)))
     })
+}
+
+/// Compares in constant time, hashed first so that not even the length can be measured.
+pub fn same_secret(a: &str, b: &str) -> bool {
+    Sha256::digest(a).ct_eq(&Sha256::digest(b)).into()
 }
 
 pub fn random_hex(bytes: usize) -> String {

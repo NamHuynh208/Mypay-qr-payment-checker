@@ -2,13 +2,13 @@ use crate::error::{AppError, Result};
 use crate::http;
 use crate::jobs::{JobKind, NewJob};
 use crate::payment_config::PaymentConfig;
+use crate::settings::same_secret;
 use crate::types::{GateType, Payment};
 use chrono::Utc;
 use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use subtle::ConstantTimeEq;
 use tokio::time::Instant;
 
 /// `conditions` of a webhook or bot in config.yml.
@@ -73,7 +73,7 @@ fn multiline(pattern: &str) -> String {
 }
 
 impl Conditions {
-    fn new(content_regex: String, account_regex: String) -> Self {
+    pub(crate) fn new(content_regex: String, account_regex: String) -> Self {
         let compiled = [&content_regex, &account_regex].map(|pattern| {
             let regex = Regex::new(&multiline(pattern));
             if regex.is_err() {
@@ -112,18 +112,28 @@ impl Conditions {
 
     /// Same as JavaScript `new RegExp(pattern, 'gmi')` on content and account.
     pub fn matches(&self, payment: &Payment) -> bool {
-        self.compiled
-            .iter()
-            .zip([&payment.content, &payment.account_receiver])
-            .all(|(pattern, value)| {
-                pattern.as_ref().is_some_and(|regex| {
-                    regex.is_match(value).unwrap_or_else(|_| {
-                        tracing::warn!("Could not run the regex of a payment condition");
-                        false
-                    })
-                })
-            })
+        self.finds(0, &payment.content) && self.matches_account(&payment.account_receiver)
     }
+
+    pub fn matches_account(&self, account: &str) -> bool {
+        self.finds(1, account)
+    }
+
+    fn finds(&self, pattern: usize, value: &str) -> bool {
+        self.compiled[pattern].as_ref().is_some_and(|regex| {
+            regex.is_match(value).unwrap_or_else(|_| {
+                tracing::warn!("Could not run the regex of a payment condition");
+                false
+            })
+        })
+    }
+}
+
+/// Anyone can try tokens at `POST /api/public/check`, so a new one must be too long to guess.
+const MIN_TOKEN: usize = 16;
+
+fn host(address: &str) -> Option<String> {
+    Some(url::Url::parse(address).ok()?.host_str()?.to_owned())
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -220,6 +230,11 @@ impl Webhooks {
             if hook.name.is_empty() || hook.url.is_empty() || hook.token.is_empty() {
                 return Err(invalid());
             }
+            if hook.token.chars().count() < MIN_TOKEN {
+                tracing::warn!(
+                    "The token of webhook {name} is short enough to be guessed, enter a longer one"
+                );
+            }
             items.push(hook);
         }
         Ok(items)
@@ -239,17 +254,18 @@ impl Webhooks {
             .ok_or_else(|| AppError::not_found("Webhook not found"))
     }
 
-    /// The webhook owning this token, compared in constant time.
+    /// The webhook owning this token.
     pub fn find_by_token(&self, token: &str) -> Option<Webhook> {
         self.items
             .read()
             .unwrap()
             .iter()
-            .find(|h| bool::from(h.token.as_bytes().ct_eq(token.as_bytes())))
+            .find(|hook| same_secret(&hook.token, token))
             .cloned()
     }
 
-    /// Creates a webhook, or edits `editing`; a blank token on edit keeps the stored one.
+    /// Creates a webhook, or edits `editing`; a blank token on edit keeps the stored one, unless
+    /// the address moves to another server, which must not learn it.
     pub async fn save(&self, input: WebhookInput, editing: Option<&str>) -> Result<WebhookInfo> {
         let _guard = self.editing.lock().await;
         let editing = editing.filter(|s| !s.is_empty());
@@ -274,20 +290,27 @@ impl Webhooks {
         if !url.split_once("://").is_some_and(|(scheme, rest)| {
             (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
                 && !rest.is_empty()
-                && !rest.contains(char::is_whitespace)
+                // Programs do not agree on where "\" ends the name of the server.
+                && !rest.contains(|c: char| c.is_whitespace() || c == '\\')
         }) {
             return Err(AppError::bad_request(
                 "The URL must start with http:// or https://",
             ));
         }
-        let token = input
-            .token
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| existing.map(|h| h.token))
-            .ok_or_else(|| AppError::bad_request("A token is required"))?;
+        let token = input.token.as_deref().unwrap_or_default().trim();
+        let token = match existing {
+            _ if token.chars().count() >= MIN_TOKEN => token.to_owned(),
+            _ if !token.is_empty() => {
+                return Err(AppError::bad_request("The token needs at least 16 characters"))
+            }
+            None => return Err(AppError::bad_request("A token is required")),
+            Some(hook) if host(url).is_none() || host(url) != host(&hook.url) => {
+                return Err(AppError::bad_request(
+                    "The webhook moves to another server: enter a new token, so that the old one is not sent there",
+                ))
+            }
+            Some(hook) => hook.token,
+        };
         let conditions = Conditions::from_input(input.content_regex, input.account_regex)?;
         let hook = Webhook {
             name: name.into(),
@@ -391,6 +414,8 @@ mod tests {
     use axum::{routing::post, Json, Router};
     use serde_json::{json, Value};
 
+    const TOKEN: &str = "a-token-of-a-shop";
+
     fn setup() -> (tempfile::TempDir, Webhooks) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yml");
@@ -423,6 +448,11 @@ mod tests {
         let reloaded = Webhooks::load(hooks.config.clone()).unwrap();
         let hook = reloaded.find_by_token("old-token").unwrap();
         assert_eq!(hook.url, url);
+        // Another server must not get the stored token.
+        let moved = |token: &str| hooks.save(input("shop", "https://evil.example/new", token), Some("shop"));
+        let error = moved("").await.unwrap_err();
+        assert!(error.message.contains("enter a new token"), "{}", error.message);
+        assert!(hooks.find_by_token("old-token").unwrap().url == url);
         assert_eq!(hook.name, "shop");
         let conditions = hook.conditions.unwrap();
         assert_eq!(conditions.content_regex, ".*");
@@ -444,17 +474,22 @@ mod tests {
         let (_dir, hooks) = setup();
         let url = "https://x.example";
         for (input, reason) in [
-            (input("ab", url, "t"), "Webhook name"),
-            (input("new_hook", "ftp://x", "t"), "URL"),
+            (input("ab", url, TOKEN), "Webhook name"),
+            (input("new_hook", "ftp://x", TOKEN), "URL"),
+            (
+                input("new_hook", "https://shop.example\\@evil.example", TOKEN),
+                "URL",
+            ),
             (input("new_hook", url, ""), "token"),
+            (input("new_hook", url, "fifteen-letters"), "at least 16"),
             (
                 WebhookInput {
                     content_regex: Some("(".into()),
-                    ..input("new_hook", url, "t")
+                    ..input("new_hook", url, TOKEN)
                 },
                 "Invalid regex",
             ),
-            (input("shop", url, "t"), "already exists"),
+            (input("shop", url, TOKEN), "already exists"),
         ] {
             let e = hooks.save(input, None).await.unwrap_err();
             assert_eq!(e.status, 400);
@@ -562,14 +597,17 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         for route in ["ok", "bad"] {
             hooks
-                .save(input("shop", &format!("{base}/{route}"), "private"), Some("shop"))
+                .save(
+                    input("shop", &format!("{base}/{route}"), "private-of-a-shop"),
+                    Some("shop"),
+                )
                 .await
                 .unwrap();
             let test = hooks.test("shop").await.unwrap();
             if route == "ok" {
                 assert_eq!((test.ok, test.status, test.error), (true, Some(201), None));
                 let body = rx.recv().await.unwrap();
-                assert_eq!(body["token"], "private");
+                assert_eq!(body["token"], "private-of-a-shop");
                 assert_eq!(body["payment"]["gate"], "VCBBANK");
                 assert_eq!(body["payment"]["amount"], 10000);
                 assert_eq!(body["payment"]["content"], "MYPAY TEST WEBHOOK");
@@ -608,7 +646,7 @@ mod tests {
         let url = format!("http://{}/hook", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let (_dir, hooks) = setup();
-        hooks.save(input("moved", &url, "secret"), None).await.unwrap();
+        hooks.save(input("moved", &url, TOKEN), None).await.unwrap();
         let result = hooks.test("moved").await.unwrap();
         assert_eq!((result.ok, result.status), (false, Some(307)));
         assert!(result.error.unwrap().contains("Enter the final address"));

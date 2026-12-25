@@ -306,6 +306,8 @@
     const hasToken =
       Boolean(String(body.token || '').trim()) || existing?.tokenConfigured;
     if (!hasToken) bad('A token is required');
+    const token = String(body.token || '').trim();
+    if (token && token.length < 16) bad('The token needs at least 16 characters');
 
     const contentRegex = (body.contentRegex || '').trim() || '.*';
     const accountRegex = (body.accountRegex || '').trim() || '.*';

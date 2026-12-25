@@ -9,7 +9,7 @@ use crate::http;
 use crate::jobs::{JobKind, NewJob};
 use crate::payment_config::PaymentConfig;
 use crate::payments::Payments;
-use crate::settings::{random_hex, Settings};
+use crate::settings::{random_hex, same_secret, Settings};
 use crate::types::{vn_day_start, vn_now, vn_zone, GateType, Payment};
 use crate::webhooks::Conditions;
 use chrono::{TimeDelta, Timelike, Utc};
@@ -19,7 +19,6 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
-use subtle::ConstantTimeEq;
 use text::{gate_state, summary, Language, PaymentText};
 use tokio::time::sleep;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -631,12 +630,12 @@ impl Bots {
         let (Some(_), Some(secret)) = (&self.domain, secret) else {
             return;
         };
-        let known = self.listeners.lock().unwrap().iter().any(|(known, listener)| {
-            bool::from(
-                known.as_bytes().ct_eq(token.as_bytes())
-                    & listener.secret.as_bytes().ct_eq(secret.as_bytes()),
-            )
-        });
+        let known = self
+            .listeners
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(known, listener)| same_secret(known, token) & same_secret(&listener.secret, secret));
         if known {
             self.handle(token, update);
         }

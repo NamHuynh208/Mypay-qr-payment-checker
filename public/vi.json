@@ -231,6 +231,8 @@
   "Webhook name already exists": "Tên webhook đã tồn tại",
   "The URL must start with http:// or https://": "URL phải bắt đầu bằng http:// hoặc https://",
   "A token is required": "Cần nhập token",
+  "The token needs at least 16 characters": "Token cần ít nhất 16 ký tự",
+  "The webhook moves to another server: enter a new token, so that the old one is not sent there": "Webhook chuyển sang máy chủ khác: hãy nhập token mới để token cũ không bị gửi tới đó",
   "Invalid regex: {}": "Regex không hợp lệ: {}",
   "Could not reach the webhook": "Không kết nối được webhook",
   "Could not store the webhook": "Không ghi được webhook",

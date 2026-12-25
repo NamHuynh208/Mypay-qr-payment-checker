@@ -465,10 +465,10 @@ async fn a_payment_from_request_to_webhook() {
     tokio::spawn(async move { axum::serve(listener, shop).await });
 
     let server = start(&[]);
-    let hook = json!({ "name": "shop_1", "url": url, "token": "shop-token-123" });
+    let hook = json!({ "name": "shop_1", "url": url, "token": "shop-token-1234567" });
     let saved = server.call("POST", "/api/admin/webhooks", hook).await;
     assert_eq!(saved.status, 201);
-    assert!(!saved.text.contains("shop-token-123"));
+    assert!(!saved.text.contains("shop-token-1234567"));
 
     let order = json!({ "amount": 50000, "gatewayName": "test_bank" });
     let created = server.call("POST", "/api/payment-requests", order).await;
@@ -490,7 +490,7 @@ async fn a_payment_from_request_to_webhook() {
 
     let sent = tokio::time::timeout(Duration::from_secs(5), received.recv());
     let sent = sent.await.unwrap().unwrap();
-    assert_eq!(sent["token"], "shop-token-123");
+    assert_eq!(sent["token"], "shop-token-1234567");
     assert_eq!(server.get("/payments").await.json()[0], sent["payment"]);
 
     // The merchant asks with its webhook token.
@@ -507,10 +507,10 @@ async fn a_payment_from_request_to_webhook() {
         }
     };
     let code = order["description"].as_str().unwrap();
-    let paid = check("shop-token-123", code, 50000).await;
+    let paid = check("shop-token-1234567", code, 50000).await;
     assert_eq!((paid.status, &paid.json()["paid"]), (200, &json!(true)));
     assert_eq!(
-        check("shop-token-123", code, 50001).await.json(),
+        check("shop-token-1234567", code, 50001).await.json(),
         json!({ "paid": false, "payment": null })
     );
     assert_eq!(check("other", code, 50000).await.status, 401);
