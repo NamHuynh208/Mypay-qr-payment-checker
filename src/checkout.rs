@@ -2,6 +2,8 @@ use crate::error::{AppError, Result};
 use crate::gates::manager::{Events, GateManager};
 use crate::settings::Settings;
 use crate::types::{iso_date, now, vn_day_start, vn_zone, GateType, Payment, PaymentTarget};
+use crate::webhooks::Conditions;
+use axum::http::StatusCode;
 use chrono::TimeDelta;
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -46,6 +48,10 @@ pub struct CheckoutRequest {
 
 type Verification = Shared<BoxFuture<'static, Result<CheckoutRequest>>>;
 
+/// Shops often let every visitor create requests, and all of them are kept in memory.
+const MAX_REQUESTS: usize = 20_000;
+const NOT_STORED: &str = "Could not store the transaction, please try again";
+
 /// Which code each transfer has paid for, so that one transfer never pays for two orders.
 /// Transfers are told apart by id and description, because banks use some ids again.
 // shortcut: in memory like the requests, so a restart forgets it; store it in mypay.db if shops
@@ -74,6 +80,16 @@ struct State {
     watched: HashSet<String>,
     watch_until: HashMap<String, Instant>,
     last_scans: HashMap<String, (Instant, Arc<Vec<Payment>>)>,
+}
+
+impl State {
+    /// Claims a transfer for a shop's own code, unless it names a payment request of Mypay.
+    fn claim_for_shop(&mut self, payment: &Payment, code: &str) -> bool {
+        let requests = self.requests.values().filter(|request| request.matches(payment));
+        let named: Vec<&str> = requests.map(|request| request.description.as_str()).collect();
+        (named.is_empty() || named.iter().any(|description| code.contains(description)))
+            && self.claims.claim(payment, code)
+    }
 }
 
 /// VietQR payment requests, kept in memory for 24 hours.
@@ -138,6 +154,17 @@ impl Checkout {
             state
                 .requests
                 .retain(|_, r| r.created_at >= now - TimeDelta::days(1));
+            if state.requests.len() >= MAX_REQUESTS {
+                state
+                    .requests
+                    .retain(|_, r| r.status == CheckoutStatus::Success || r.expires_at > now);
+            }
+            if state.requests.len() >= MAX_REQUESTS {
+                return Err(AppError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Too many payment requests are waiting, try again later",
+                ));
+            }
             state.requests.insert(request.id.clone(), request.clone());
         }
         self.watch(gateway_name);
@@ -227,7 +254,7 @@ impl Checkout {
             );
             if let Some(payment) = matched {
                 if !self.events.transfers_seen(std::slice::from_ref(payment)) {
-                    return self.fail(id, "Could not store the transaction, please try again".into());
+                    return self.fail(id, NOT_STORED.into());
                 }
                 let mut state = self.state.lock().unwrap();
                 let stored = state.requests.get_mut(id).ok_or_else(not_found)?;
@@ -358,13 +385,16 @@ impl Checkout {
         });
     }
 
+    /// False when the transfers could not be stored: nobody was told about them, so they must
+    /// not pay for anything yet.
     fn publish(&self, name: &str, payments: &Arc<Vec<Payment>>) -> bool {
-        self.state
-            .lock()
-            .unwrap()
-            .last_scans
-            .insert(name.to_owned(), (Instant::now(), payments.clone()));
-        self.events.transfers_seen(payments)
+        let stored = self.events.transfers_seen(payments);
+        if stored {
+            let scan = (Instant::now(), payments.clone());
+            let mut state = self.state.lock().unwrap();
+            state.last_scans.insert(name.to_owned(), scan);
+        }
+        stored
     }
 
     async fn recent(&self, name: &str) -> Result<Arc<Vec<Payment>>> {
@@ -374,16 +404,19 @@ impl Checkout {
             }
         }
         let payments = self.gates.scan(name).await?;
-        self.publish(name, &payments);
+        if !self.publish(name, &payments) {
+            return Err(AppError::internal(NOT_STORED));
+        }
         Ok(payments)
     }
 
-    /// Finds a transfer of the last 24 hours by content and exact amount.
+    /// Finds a transfer of the last 24 hours by content and exact amount. Only accounts and
+    /// transfers that fit the conditions are looked at.
     pub async fn find_transfer(
         self: &Arc<Self>,
         content: &str,
         amount: Option<i64>,
-        allowed: impl Fn(&Payment) -> bool + Send + Sync,
+        conditions: Option<&Conditions>,
     ) -> Result<Option<Payment>> {
         let code = normalize(content);
         if code.len() < 6 {
@@ -395,7 +428,8 @@ impl Checkout {
             .filter(|n| (1..=(1 << 53) - 1).contains(n))
             .ok_or_else(|| AppError::bad_request("amount must be a positive whole number (VND)"))?;
         let since = now() - TimeDelta::days(1);
-        let targets = self.targets();
+        let mut targets = self.targets();
+        targets.retain(|target| conditions.is_none_or(|c| c.matches_account(&target.account_no)));
         for target in &targets {
             self.state.lock().unwrap().watch_until.insert(
                 target.gateway_name.clone(),
@@ -410,10 +444,10 @@ impl Checkout {
                 Ok(payments) => {
                     if let Some(payment) = payments.iter().find(|p| {
                         p.amount == amount
-                            && normalize(&p.content).contains(&code)
+                            && names(&p.content, &code)
                             && is_since(p, since)
-                            && allowed(p)
-                            && self.state.lock().unwrap().claims.claim(p, &code)
+                            && conditions.is_none_or(|c| c.matches(p))
+                            && self.state.lock().unwrap().claim_for_shop(p, &code)
                     }) {
                         return Ok(Some(payment.clone()));
                     }
@@ -426,7 +460,7 @@ impl Checkout {
         }
         if failures > 0 && failures == targets.len() {
             return Err(AppError::new(
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE,
                 "Could not read the bank history, try again later",
             ));
         }
@@ -443,6 +477,22 @@ fn normalize(s: &str) -> String {
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect()
+}
+
+/// Whether a transfer description holds this normalized code. A number that goes on is another
+/// one: "DH1234" is not in "DH12345", and "123456" not in a reference such as "9123456".
+fn names(content: &str, code: &str) -> bool {
+    let all: Vec<char> = content.to_uppercase().chars().collect();
+    let letters: Vec<usize> = (0..all.len())
+        .filter(|&at| all[at].is_ascii_alphanumeric())
+        .collect();
+    let digit = |at: Option<usize>| at.and_then(|at| all.get(at)).is_some_and(char::is_ascii_digit);
+    letters.windows(code.len()).any(|found| {
+        let (first, last) = (found[0], found[found.len() - 1]);
+        found.iter().map(|&at| all[at]).eq(code.chars())
+            && !(digit(Some(first)) && digit(first.checked_sub(1)))
+            && !(digit(Some(last)) && digit(Some(last + 1)))
+    })
 }
 
 /// Some banks give only the day, which reads as midnight: that transfer counts all day.
@@ -730,7 +780,7 @@ mod tests {
     async fn merchant_watch_extends_five_minutes_from_last_check() {
         let (c, bank) = setup(5);
         for _ in 0..2 {
-            c.find_transfer("DH12345", Some(1000), |_| true).await.unwrap();
+            c.find_transfer("DH12345", Some(1000), None).await.unwrap();
             sleep(Duration::from_secs(200)).await;
         }
         assert!(bank.scans() > 70);
@@ -756,32 +806,33 @@ mod tests {
             },
             p.clone(),
         ]);
-        let found = c.find_transfer("dh12345", Some(50000), |_| true).await.unwrap();
+        let found = c.find_transfer("dh12345", Some(50000), None).await.unwrap();
         assert_eq!(found, Some(p));
         sleep(Duration::from_secs(9)).await;
         assert!(c
-            .find_transfer("DH12345", Some(50000), |_| false)
+            .find_transfer(
+                "DH12345",
+                Some(50000),
+                Some(&Conditions::new("^x$".into(), ".*".into()))
+            )
             .await
             .unwrap()
             .is_none());
         assert_eq!(bank.scans(), 1);
         sleep(Duration::from_secs(1)).await;
         bank.failures.store(2, Ordering::Relaxed);
-        let e = c
-            .find_transfer("DH12345", Some(1000), |_| true)
-            .await
-            .unwrap_err();
+        let e = c.find_transfer("DH12345", Some(1000), None).await.unwrap_err();
         assert_eq!(e.status, 503);
         assert!(e.message.contains("Could not read"));
         assert!(c
-            .find_transfer("DH1", Some(1000), |_| true)
+            .find_transfer("DH1", Some(1000), None)
             .await
             .unwrap_err()
             .message
             .contains("6 letters or digits"));
         for amount in [None, Some(-1), Some(1 << 53)] {
             assert!(c
-                .find_transfer("DH12345", amount, |_| true)
+                .find_transfer("DH12345", amount, None)
                 .await
                 .unwrap_err()
                 .message
@@ -817,10 +868,86 @@ mod tests {
         let mut found = Vec::new();
         // Asking again for the paid order still finds it.
         for request in [&a, &b, &a] {
-            let transfer = c.find_transfer(&request.description, Some(50000), |_| true);
+            let transfer = c.find_transfer(&request.description, Some(50000), None);
             found.push(transfer.await.unwrap().is_some());
         }
         assert_eq!(found, [true, false, true]);
+    }
+
+    #[test]
+    fn a_longer_number_is_another_code() {
+        for (content, code, expected) in [
+            ("CK DH-1234", "DH1234", true),
+            ("CKDH1234 xong", "DH1234", true),
+            ("CK DH12345", "DH1234", false),
+            ("CK DH12345 DH1234", "DH1234", true),
+            ("ref 9123456", "123456", false),
+            ("ref 9 123456", "123456", true),
+            ("123456.789", "123456", true),
+            ("đơn dh 1234", "DH1234", true),
+            ("DH123", "DH1234", false),
+        ] {
+            assert_eq!(names(content, code), expected, "{content} {code}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shop_code_does_not_take_the_transfer_of_a_payment_request() {
+        let (c, bank) = setup(0);
+        let request = c.create(Some(50000), "gate_1").unwrap();
+        bank.set(vec![transfer(&format!("DONHANG {}", request.description))]);
+        let shop = c.find_transfer("DONHANG", Some(50000), None).await.unwrap();
+        assert_eq!(shop, None);
+        assert_eq!(c.verify(&request.id).await.unwrap().status, Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shop_only_reads_its_own_accounts() {
+        let (c, bank) = setup(5);
+        let conditions = Conditions::new(".*".into(), "^999$".into());
+        let found = c.find_transfer("DH12345", Some(1000), Some(&conditions)).await;
+        assert_eq!(found.unwrap(), None);
+        sleep(Duration::from_secs(60)).await;
+        assert_eq!(bank.scans(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unstored_transfer_pays_no_shop_code() {
+        let (c, bank) = setup(0);
+        bank.set(vec![transfer("DH12345")]);
+        bank.full_disk.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            let error = c.find_transfer("DH12345", Some(50000), None).await.unwrap_err();
+            assert_eq!(error.status, 503);
+        }
+        bank.full_disk.store(false, Ordering::Relaxed);
+        assert!(c
+            .find_transfer("DH12345", Some(50000), None)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_requests_are_limited() {
+        let (c, _) = setup(0);
+        let request = c.create(Some(50000), "gate_1").unwrap();
+        let mut state = c.state.lock().unwrap();
+        for id in 1..MAX_REQUESTS {
+            let copy = CheckoutRequest {
+                id: id.to_string(),
+                ..request.clone()
+            };
+            state.requests.insert(copy.id.clone(), copy);
+        }
+        drop(state);
+        assert_eq!(c.create(Some(50000), "gate_1").unwrap_err().status, 429);
+        // Expired ones make room, paid ones stay.
+        for request in c.state.lock().unwrap().requests.values_mut().take(100) {
+            request.expires_at = now() - TimeDelta::seconds(1);
+        }
+        c.create(Some(50000), "gate_1").unwrap();
+        assert_eq!(c.state.lock().unwrap().requests.len(), MAX_REQUESTS - 99);
     }
 
     #[tokio::test(start_paused = true)]

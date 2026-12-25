@@ -216,10 +216,7 @@ impl Web {
                     .find_transfer(
                         &js_string(&body["content"]),
                         integer(&body["amount"]),
-                        |payment| {
-                            let conditions = webhook.conditions.as_ref();
-                            conditions.is_none_or(|conditions| conditions.matches(payment))
-                        },
+                        webhook.conditions.as_ref(),
                     )
                     .await?;
                 ok(json!({ "paid": payment.is_some(), "payment": payment }))
