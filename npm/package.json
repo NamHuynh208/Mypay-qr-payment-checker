@@ -1,0 +1,22 @@
+{
+  "name": "mypay",
+  "version": "0.2.0",
+  "description": "Embed the Mypay VietQR payment gateway in a Node.js app.",
+  "keywords": ["vietqr", "payment", "gateway", "vietnam", "bank-transfer"],
+  "license": "Apache-2.0",
+  "repository": "github:NamHuynh208/mypay",
+  "private": true,
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "bin"
+  ],
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
