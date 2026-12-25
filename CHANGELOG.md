@@ -14,7 +14,7 @@ Will be released as 0.2.0.
 - The webhook page also explains the API, with commands ready to copy. The MCP page is only about AI tools.
 - The cash flow and the transactions can be shown for a day, a week, a month or any dates.
 - Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
-- `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
+- `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. An update that does not start gives way to the version before it. The Docker version is always on too.
 - The README and all guides are also in Vietnamese, with pictures of the dashboard, and can be built as a documentation site.
 - The installer adds a **Mypay** icon that opens the dashboard in its own window, and uses the next free port if another program already uses 3001. On Windows it can also be started with a double click on `Mypay-Setup.cmd`.
 - A **Get started** box for new installations, and a switch for the simulator in **Settings**. It no longer needs a change in `mypay.env` and a restart.
@@ -87,6 +87,7 @@ Will be released as 0.2.0.
 - `mypay.env` and `mypay.db` are closed to other accounts of the computer even if they existed before, and a failed change of `config.yml` leaves no copy behind.
 - On Linux, `sudo mypay install` refuses a folder of another account, which could otherwise replace the program that root runs.
 - `install.sh` does not install the app as root unless you ask for it with `MYPAY_MODE=app`, and keeps the transactions it moves from version 0.1 closed to other accounts.
+- On Windows, a new data folder outside your own (`MYPAY_DIR`) is closed to the other accounts of the computer, and `Mypay-Setup.cmd` never runs a program that lies beside it.
 - The dashboard sends a content security policy, and requests from other websites are also refused where the browser does not label them.
 - Mypay keeps at most 20,000 payment requests in memory.
 - MCP clients are told that strangers write the transfer descriptions, and which tools change something.

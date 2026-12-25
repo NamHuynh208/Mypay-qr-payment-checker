@@ -12,6 +12,16 @@
   $paymentsFile = Join-Path $dir '.payments.json.tmp'
   $icon = Join-Path $dir 'mypay.ico'
 
+  # Mypay keeps passwords here, and other accounts can read a new folder like D:\mypay.
+  function New-DataFolder {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    if (Get-ChildItem -Force $dir) { return }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    # SYSTEM and Administrators by number, because their names depend on the language.
+    icacls (Get-Item -Force $dir).FullName.TrimEnd('\') /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE) { Write-Host "Other accounts of this computer may be able to read $dir." }
+  }
+
   # First installation only: a shop that already uses an address must keep it.
   function Set-FreePort {
     if ((Test-Path (Join-Path $dir 'config')) -or (Test-Path (Join-Path $dir '.env'))) { return }
@@ -74,7 +84,7 @@
     if ($mode -notin 'app', 'docker') { throw 'MYPAY_MODE must be app or docker.' }
 
     if ($mode -eq 'app') {
-      New-Item -ItemType Directory -Force $dir | Out-Null
+      New-DataFolder
       Set-FreePort
       Write-Host 'Downloading Mypay...'
       Invoke-WebRequest "$release/mypay-win32-x64.exe" -OutFile $newProgram -UseBasicParsing
@@ -101,7 +111,7 @@
     cmd /c 'docker info >nul 2>&1'
     if ($LASTEXITCODE) { throw 'Docker is not running. Open Docker Desktop, wait until it is ready and run this command again.' }
 
-    New-Item -ItemType Directory -Force $dir | Out-Null
+    New-DataFolder
     Set-FreePort
     Invoke-WebRequest "$release/docker-compose.yml" -OutFile $newCompose -UseBasicParsing
 
@@ -125,6 +135,7 @@
       if ($LASTEXITCODE) { throw 'Could not move the transaction history to the new version. Your old data is untouched, run this command again.' }
     }
 
+    $isFirst = -not ((Test-Path $compose) -and (Test-Path (Join-Path $dir 'config\mypay.env')))
     Move-Item -Path $newCompose -Destination $compose -Force
     docker compose -f $compose up -d --no-build --remove-orphans
     if ($LASTEXITCODE) { throw "Could not start Mypay. If another program uses port 3001, add the line PORT=3002 to $dir\.env and run this command again." }
@@ -132,7 +143,7 @@
     $url = "http://$(docker compose -f $compose port app 3001)"
     $ready = $false
     for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
-      curl.exe -s -o NUL $url
+      curl.exe -s -o NUL -m 2 --noproxy '*' $url
       $ready = $LASTEXITCODE -eq 0
       if (-not $ready) { Start-Sleep 1 }
     }
@@ -144,12 +155,15 @@
     if ($password) { Write-Host "Dashboard password: $password" }
     Add-Shortcut $url
     # Docker starts Mypay again by itself, but only once Docker Desktop is running.
-    cmd /c 'docker desktop version >nul 2>&1'
-    if (-not $LASTEXITCODE) {
-      Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'Docker Desktop for Mypay' 'conhost.exe --headless docker.exe desktop start'
-      Write-Host 'Docker Desktop now starts when you log in. To undo: Task Manager > Startup apps > Docker Desktop for Mypay'
-    } else {
-      Write-Host 'To keep Mypay always on, set Docker to start when you log in.'
+    # An update does not bring back what the user turned off.
+    if ($isFirst) {
+      cmd /c 'docker desktop version >nul 2>&1'
+      if (-not $LASTEXITCODE) {
+        Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'Docker Desktop for Mypay' 'conhost.exe --headless docker.exe desktop start'
+        Write-Host 'Docker Desktop now starts when you log in. To undo: Task Manager > Startup apps > Docker Desktop for Mypay'
+      } else {
+        Write-Host 'To keep Mypay always on, set Docker to start when you log in.'
+      }
     }
     Write-Host "Your data is in $dir. Keep this folder private."
     Write-Host 'To update, run the same command again.'

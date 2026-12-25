@@ -220,6 +220,8 @@ install_docker() {
       fail 'Could not move the transaction history to the new version. Your old data is untouched, run this command again.'
   fi
 
+  first=
+  if [ ! -e "$dir/docker-compose.yml" ] || [ ! -e "$dir/config/mypay.env" ]; then first=1; fi
   mv -f "$new_compose" "$dir/docker-compose.yml"
   compose up -d --no-build --remove-orphans ||
     fail "Could not start Mypay. If another program uses port 3001, add the line PORT=3002 to $dir/.env and run this command again."
@@ -237,7 +239,8 @@ install_docker() {
   printf '\nMypay is running: %s\n' "$url"
   [ -z "$password" ] || echo "Dashboard password: $password"
   add_icon "$url"
-  start_docker_at_login
+  # An update does not bring back what the user turned off.
+  [ -z "$first" ] || start_docker_at_login
 }
 
 main
