@@ -14,11 +14,12 @@ When both `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set, the password is t
 
 ## What the dashboard does
 
-- Shows 30 days of cash flow, the status of each gateway and the latest transactions.
+- Shows the cash flow of today, 7, 30 or 90 days, a month or any dates you choose, the status of each bank and the latest transactions.
 - Adds, edits, turns on and turns off bank gateways, including `device_id` for TPBank and Vietcombank and `user_agent` for Vietcombank.
 - Guides you through captcha, OTP and app approval for VietinBank, BIDV, OCB and Timo.
-- Searches and filters the 500 latest transactions.
-- Adds, edits, deletes and tests webhooks. A stored webhook token is never sent back to the browser; leave the field empty while editing to keep it.
+- Searches and filters transactions by bank and period, with their total. Transactions are kept for 180 days, and a list shows at most 500.
+- Sends payments, bank errors and a daily report to [Telegram, Discord or email](bots.md).
+- **Webhooks & API** (**Webhook & API**) shows how to call the [API](api.md) with ready-made commands, and adds, edits, deletes and tests webhooks. A stored webhook token is never sent back to the browser; leave the field empty while editing to keep it.
 
 Gateway states are `idle`, `connecting`, `ready`, `scanning`, `error` and `disabled`. Open `/demo` to look around with sample data.
 
@@ -30,10 +31,10 @@ The gear icon opens **Settings** (**Cài đặt**). The dashboard starts in Viet
 | ------- | -------- | ------- |
 | Language | This browser | Vietnamese (default) or English. |
 | Theme | This browser | Light, dark, or the same as the device (default). |
-| Refresh the dashboard | This browser | How often the page loads new data from Mypay. It does not scan the banks. |
+| Refresh the dashboard | This browser | How often the page loads new data from Mypay, every 5 seconds by default. It does not scan the banks. |
 | While an order waits for payment | `config.yml` | How often the bank is scanned while a payment request is unpaid, 3 to 60 seconds. |
-| Scan all the time | `config.yml` | Scan every bank even when no payment is expected, to also find transfers without a payment request. |
-| Interval of continuous scans | `config.yml` | The same interval for every bank, or the `repeat_interval_in_sec` of each one. |
+| Scan all the time | `config.yml` | Scan every bank even when no payment is expected, to also find transfers without a payment request. On by default. |
+| Interval of continuous scans | `config.yml` | The same interval for every bank. **Default** uses the `repeat_interval_in_sec` of each bank in `config.yml`, which is 10 seconds for banks added on the dashboard. |
 
 Scan settings take effect at once, without a restart, and then win over `PAYMENT_FAST_SCAN_INTERVAL_SEC` and `GATEWAY_AUTO_CRON`. Scanning very often can make a bank lock your session. The page also shows the version and links to the delivery queue.
 

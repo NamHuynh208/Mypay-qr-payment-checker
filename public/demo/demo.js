@@ -208,7 +208,32 @@
       }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
 
-    return { banks, webhooks, transactions };
+    const bot = {
+      enabled: true,
+      chatId: '',
+      chatName: null,
+      mail: null,
+      language: 'vi',
+      payments: true,
+      alerts: true,
+      minAmount: null,
+      reportHour: null,
+      contentRegex: '.*',
+      accountRegex: '.*',
+    };
+    const bots = [
+      { ...bot, name: 'telegram_1', type: 'TELEGRAM', chatId: '-100200300', chatName: 'Shop team', reportHour: 21 },
+      { ...bot, name: 'discord_1', type: 'DISCORD', chatId: '400500600', alerts: false, minAmount: 500000 },
+      {
+        ...bot,
+        name: 'email_1',
+        type: 'EMAIL',
+        enabled: false,
+        mail: { address: 'shop@example.com', host: 'smtp.example.com', port: 465, to: ['owner@example.com'] },
+      },
+    ];
+
+    return { banks, webhooks, transactions, bots };
   }
 
   function overview(state) {
@@ -298,6 +323,80 @@
     return next;
   }
 
+  const inRange = (query) => (payment) => {
+    const day = new Date(payment.date);
+    const text = [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+      .map((part) => String(part).padStart(2, '0'))
+      .join('-');
+    return (
+      (!query.get('from') || text >= query.get('from')) &&
+      (!query.get('to') || text <= query.get('to'))
+    );
+  };
+
+  function stats(state, query) {
+    const [from, to] = [query.get('from'), query.get('to')];
+    const start = new Date(`${from}T00:00:00`);
+    const end = new Date(`${to}T23:59:59`);
+    const points = [];
+    for (const at = start; at <= end; ) {
+      const next = new Date(at);
+      if (from === to) next.setHours(at.getHours() + 1);
+      else next.setDate(at.getDate() + 1);
+      const found = state.transactions.filter((payment) => {
+        const date = new Date(payment.date);
+        return date >= at && date < next;
+      });
+      points.push({
+        at: at.toISOString(),
+        count: found.length,
+        amount: found.reduce((sum, payment) => sum + payment.amount, 0),
+      });
+      at.setTime(next.getTime());
+    }
+    return points;
+  }
+
+  function saveBot(state, body, editingName) {
+    const existing = state.bots.find((bot) => bot.name === editingName);
+    if (editingName && !existing) bad('Bot not found', 404);
+    const type = existing?.type || body.type;
+    let name = existing?.name || (body.name || '').trim();
+    for (let n = 1; !name; n += 1) {
+      const next = `${type.toLowerCase()}_${n}`;
+      if (!state.bots.some((bot) => bot.name === next)) name = next;
+    }
+    const bot = existing || { name, type, chatId: '', chatName: null, mail: null };
+    if (!existing && state.bots.some((item) => item.name === name)) {
+      bad('This name is already used');
+    }
+    if (type === 'TELEGRAM' && !(body.chatId || bot.chatId)) {
+      bad('Connect a chat first, or enter its chat id');
+    }
+    for (const key of ['enabled', 'language', 'payments', 'alerts', 'contentRegex', 'accountRegex']) {
+      if (body[key] !== undefined) bot[key] = body[key];
+    }
+    bot.enabled ??= true;
+    if (body.chatId) bot.chatId = body.chatId;
+    if (body.chatName) bot.chatName = body.chatName;
+    if (body.address) {
+      const to = (body.to || '').split(',').map((item) => item.trim());
+      bot.mail = {
+        address: body.address,
+        host: body.host || `smtp.${body.address.split('@')[1]}`,
+        port: body.port || 465,
+        to: to.some(Boolean) ? to.filter(Boolean) : [body.address],
+      };
+    }
+    if (body.minAmount !== undefined) bot.minAmount = body.minAmount || null;
+    if (body.reportHour !== undefined) {
+      bot.reportHour = body.reportHour < 0 ? null : body.reportHour;
+    }
+    if (!existing) state.bots.push(bot);
+    return bot;
+  }
+  let linkChecks = 0;
+
   // These pages need a real login, so the demo does not open them.
   document.addEventListener(
     'click',
@@ -318,7 +417,7 @@
 
   const scan = {
     order_interval_in_sec: 5,
-    continuous: false,
+    continuous: true,
     continuous_interval_in_sec: null,
   };
 
@@ -330,7 +429,7 @@
     note: 'It never connects to a bank or sends a webhook.',
     errorBody: (e) => ({ message: e.body?.error || e.message }),
     routes: [
-      ['GET', /^\/api\/admin\/me$/, () => ({ user: 'demo@example.com' })],
+      ['GET', /^\/api\/admin\/me$/, () => ({ user: 'demo@example.com', passwordLogin: true })],
       ['GET', /^\/api\/admin\/settings$/, () => ({ version: 'demo', scan })],
       [
         'PUT',
@@ -338,6 +437,51 @@
         ({ body }) => ({ version: 'demo', scan: Object.assign(scan, body) }),
       ],
       ['GET', /^\/api\/admin\/overview$/, ({ state }) => overview(state)],
+      ['GET', /^\/api\/admin\/stats$/, ({ state, query }) => stats(state, query)],
+      ['GET', /^\/api\/admin\/bots$/, ({ state }) => state.bots],
+      ['POST', /^\/api\/admin\/bots$/, ({ state, body }) => saveBot(state, body)],
+      [
+        'PATCH',
+        /^\/api\/admin\/bots\/([^/]+)$/,
+        ({ state, params, body }) =>
+          saveBot(state, body, decodeURIComponent(params[0])),
+      ],
+      [
+        'DELETE',
+        /^\/api\/admin\/bots\/([^/]+)$/,
+        ({ state, params }) => {
+          const name = decodeURIComponent(params[0]);
+          state.bots = state.bots.filter((bot) => bot.name !== name);
+          return { deleted: true };
+        },
+      ],
+      [
+        'POST',
+        /^\/api\/admin\/bots\/([^/]+)\/test$/,
+        async () => {
+          await Demo.wait(450);
+          return { ok: true };
+        },
+      ],
+      [
+        'POST',
+        /^\/api\/admin\/telegram-link$/,
+        () => {
+          linkChecks = 0;
+          return { username: 'shop_demo_bot', url: '#', groupUrl: '#', code: 'demo1234' };
+        },
+      ],
+      [
+        'GET',
+        /^\/api\/admin\/telegram-link\/([^/]+)$/,
+        () => {
+          linkChecks += 1;
+          return {
+            chat: linkChecks > 2 ? { id: '-100900', name: 'Demo shop', adminId: '1' } : null,
+            error: null,
+          };
+        },
+      ],
       ['GET', /^\/api\/admin\/banks$/, ({ state }) => state.banks],
       [
         'POST',
@@ -437,6 +581,7 @@
           );
           return state.transactions
             .filter((p) => !gate || p.gate === gate)
+            .filter(inRange(query))
             .filter((p) => {
               if (!search) return true;
               return [p.transaction_id, p.content, p.account_receiver].some(

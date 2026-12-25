@@ -153,7 +153,7 @@ impl Web {
             "list_banks" => pretty(self.banks()?),
             "list_transactions" => {
                 let limit = arguments.get("limit").and_then(Value::as_f64).unwrap_or(50.0);
-                pretty(self.transactions(maybe("query"), maybe("gate"), Some(limit)))
+                pretty(self.transactions(maybe("query"), maybe("gate"), Some(limit), None)?)
             }
             "create_payment_request" => {
                 let first = app.checkout.targets().into_iter().next();

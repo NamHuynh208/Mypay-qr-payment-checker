@@ -123,7 +123,7 @@ impl Settings {
             captcha_api_base_url: text("CAPTCHA_API_BASE_URL")
                 .map(|url| url.trim_end_matches('/').to_string()),
             service_domain: text("SERVICE_DOMAIN"),
-            gateway_auto_cron: flag("GATEWAY_AUTO_CRON", false)?,
+            gateway_auto_cron: flag("GATEWAY_AUTO_CRON", true)?,
             gateway_prelogin: flag("GATEWAY_PRELOGIN", true)?,
             simulator: flag("SIMULATOR", false)?,
             techcombank_headless: flag("TECHCOMBANK_HEADLESS", false)?,
@@ -153,6 +153,7 @@ impl Settings {
         vars.insert("GATEWAY_API_TOKEN".to_string(), "-".repeat(32));
         let mut settings = Self::from_vars(&vars).expect("built-in defaults are valid");
         settings.config_path = config_path;
+        settings.gateway_auto_cron = false;
         settings
     }
 

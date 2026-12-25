@@ -1,10 +1,20 @@
 use crate::db::Db;
 use crate::jobs::NewJob;
-use crate::types::{vn_now, Payment};
+use crate::types::{iso_date, vn_day_start, vn_now, Payment};
 use anyhow::Result;
-use chrono::{TimeDelta, Timelike, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use rusqlite::params;
+use serde::Serialize;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Serialize)]
+pub struct Total {
+    #[serde(with = "iso_date")]
+    pub at: DateTime<Utc>,
+    pub count: i64,
+    pub amount: i64,
+}
 
 /// Every incoming transfer Mypay has seen.
 pub struct Payments {
@@ -34,6 +44,53 @@ impl Payments {
     /// The newest 500, newest first.
     pub fn list(&self) -> Vec<Payment> {
         self.recent.lock().unwrap().clone()
+    }
+
+    /// Everything stored from that time, newest first.
+    pub fn between(&self, range: Range<DateTime<Utc>>) -> Result<Vec<Payment>> {
+        let conn = self.db.connection.lock().unwrap();
+        let mut query = conn.prepare_cached(
+            "SELECT payment FROM payments WHERE date >= ? AND date < ? ORDER BY date DESC, rowid DESC",
+        )?;
+        let range = [range.start.timestamp_millis(), range.end.timestamp_millis()];
+        let rows = query.query_map(range, |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    /// Count and amount of every day in Vietnam, or of every hour of a single day.
+    pub fn totals(&self, first: NaiveDate, last: NaiveDate) -> Result<Vec<Total>> {
+        let step = if first == last {
+            TimeDelta::hours(1)
+        } else {
+            TimeDelta::days(1)
+        };
+        let start = vn_day_start(first);
+        let end = vn_day_start(last) + TimeDelta::days(1);
+        let mut totals: Vec<Total> = (0..)
+            .map(|index| start + step * index)
+            .take_while(|at| *at < end)
+            .map(|at| Total {
+                at,
+                count: 0,
+                amount: 0,
+            })
+            .collect();
+        let conn = self.db.connection.lock().unwrap();
+        let mut query = conn.prepare_cached(
+            "SELECT (date - ?1) / ?3, COUNT(*), SUM(json_extract(payment, '$.amount'))
+             FROM payments WHERE date >= ?1 AND date < ?2 GROUP BY 1",
+        )?;
+        let limits = [
+            start.timestamp_millis(),
+            end.timestamp_millis(),
+            step.num_milliseconds(),
+        ];
+        let mut rows = query.query(limits)?;
+        while let Some(row) = rows.next()? {
+            let total = &mut totals[row.get::<_, u32>(0)? as usize];
+            (total.count, total.amount) = (row.get(1)?, row.get(2)?);
+        }
+        Ok(totals)
     }
 
     /// Stores transfers not seen before, in one transaction with the jobs that
@@ -133,6 +190,37 @@ mod tests {
         let jobs = Jobs::new(db).list(10).unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].id, "700-shop");
+    }
+
+    #[test]
+    fn totals_and_ranges_follow_days_in_vietnam() {
+        let store = Payments::open(Arc::new(Db::in_memory().unwrap())).unwrap();
+        let today = vn_now().date_naive();
+        let yesterday = today - TimeDelta::days(1);
+        let at = |id: &str, date: DateTime<Utc>| Payment {
+            transaction_id: id.into(),
+            date,
+            ..payment(1)
+        };
+        let midnight = vn_day_start(yesterday);
+        let found = [
+            at("before", midnight - TimeDelta::seconds(1)),
+            at("first", midnight),
+            at("last", midnight + TimeDelta::seconds(24 * 3600 - 1)),
+        ];
+        store.add(&found, |_| vec![]).unwrap();
+
+        let days = store.totals(yesterday - TimeDelta::days(1), today).unwrap();
+        let days: Vec<_> = days.iter().map(|day| (day.count, day.amount)).collect();
+        assert_eq!(days, [(1, 10000), (2, 20000), (0, 0)]);
+        let hours = store.totals(yesterday, yesterday).unwrap();
+        assert_eq!(hours.len(), 24);
+        assert_eq!((hours[0].count, hours[1].count, hours[23].count), (1, 0, 1));
+        assert_eq!(hours[0].at, midnight);
+
+        let list = store.between(midnight..vn_day_start(today)).unwrap();
+        let ids: Vec<_> = list.iter().map(|p| &p.transaction_id[..]).collect();
+        assert_eq!(ids, ["last", "first"]);
     }
 
     #[test]

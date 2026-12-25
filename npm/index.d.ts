@@ -9,8 +9,6 @@ export declare const GateType: {
   readonly BIDV: 'BIDV';
   readonly OCB: 'OCB';
   readonly TIMO: 'TIMO';
-  readonly TRON_USDT_BLOCKCHAIN: 'TRON_USDT_BLOCKCHAIN';
-  readonly BEP20_USDT_BLOCKCHAIN: 'BEP20_USDT_BLOCKCHAIN';
 };
 export type GateType = keyof typeof GateType;
 

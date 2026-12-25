@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -14,16 +14,14 @@ pub enum GateType {
     Bidv,
     Ocb,
     Timo,
-    TronUsdtBlockchain,
-    Bep20UsdtBlockchain,
     /// Simulated bank, only created when SIMULATOR=true.
     Test,
 }
 
 impl GateType {
-    /// (BIN, display name); None for gateways that cannot receive VietQR.
-    pub fn bank(self) -> Option<(&'static str, &'static str)> {
-        Some(match self {
+    /// (BIN, display name)
+    pub fn bank(self) -> (&'static str, &'static str) {
+        match self {
             Self::Mbbank => ("970422", "MB Bank"),
             Self::Acbbank => ("970416", "ACB"),
             Self::Tpbank => ("970423", "TPBank"),
@@ -35,8 +33,7 @@ impl GateType {
             Self::Ocb => ("970448", "OCB"),
             Self::Timo => ("963388", "Timo"),
             Self::Test => ("TEST", "Simulated bank"),
-            Self::TronUsdtBlockchain | Self::Bep20UsdtBlockchain => return None,
-        })
+        }
     }
 
     /// Banks that only log in when their owner presses "Connect".
@@ -46,7 +43,7 @@ impl GateType {
 
     /// Banks the dashboard can add and edit.
     pub fn is_admin_managed(self) -> bool {
-        self != Self::Test && self.bank().is_some()
+        self != Self::Test
     }
 }
 
@@ -107,6 +104,12 @@ pub fn now() -> DateTime<Utc> {
     #[cfg(not(test))]
     Utc::now()
 }
+
+/// Midnight in Vietnam at the start of that day.
+pub fn vn_day_start(day: NaiveDate) -> DateTime<Utc> {
+    day.and_time(NaiveTime::MIN).and_utc() - TimeDelta::hours(7)
+}
+
 pub fn vn_now() -> DateTime<FixedOffset> {
     Utc::now().with_timezone(&vn_zone())
 }

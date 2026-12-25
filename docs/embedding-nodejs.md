@@ -64,7 +64,7 @@ Show `request.qrUrl` to the customer and read the status with `await mypay.getPa
 
 - **`onPayment`** receives every newly seen transfer, including older ones found by the first scan. If it throws, Mypay logs the error and does not call it again, so handle errors yourself and ignore a `transaction_id` you have already processed.
 - **`store`** remembers reported transactions across restarts. Pass an object with async `get(key)` and `set(key, value)`; Mypay reads and writes a JSON string under the key `payments`. Payment requests still live in memory only.
-- **`autoScan: true`** scans all the time, which USDT gateways need. By default Mypay only scans while a request is waiting.
+- **`autoScan: true`** scans all the time. By default Mypay only scans while a request is waiting.
 - **`solveCaptcha(base64)`** is only needed for MB Bank and ACB. It must return the text in the image. Vietcombank captchas are read locally.
 - **Browser:** MB Bank, ACB and Techcombank need Chrome or Chromium. Set `CHROME_PATH` if it is not found. Techcombank opens a window; without a display, set `TECHCOMBANK_HEADLESS=true`. To verify a new ACB device, set `ACB_MANUAL_LOGIN=true` and use the browser window, because the embedded version cannot read a SafeKey from the terminal. Keep `.browser-data/` private and add it to `.gitignore`.
 - **VietinBank, BIDV, OCB and Timo:** call `await mypay.startLogin(name)`, then `await mypay.getLoginState(name)`. For a captcha or OTP, call `await mypay.answerLogin(name, challenge.id, value)`. For `approve`, approve in the bank app.

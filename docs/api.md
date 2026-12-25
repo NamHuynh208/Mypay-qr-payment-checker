@@ -2,9 +2,7 @@
 
 ## How a payment is confirmed
 
-### On demand (default)
-
-With `GATEWAY_AUTO_CRON=false`, Mypay only reads the bank while a payment is expected:
+### While a payment is expected
 
 1. Connect a bank on the dashboard. For VietinBank, BIDV, OCB and Timo, press **Connect** to verify the login.
 2. Your backend calls `GET /api/payment-requests/targets` and picks a `gatewayName`.
@@ -24,7 +22,7 @@ A request expires after 15 minutes (its status becomes `expired`). Requests live
 
 ### Continuous polling
 
-Set `GATEWAY_AUTO_CRON=true` to make each gateway read its history every `repeat_interval_in_sec`, even when no payment is expected.
+By default each gateway also reads its history every `repeat_interval_in_sec` (10 seconds for banks added on the dashboard), so transfers without a payment request are found too. Choose another interval or turn it off in **Settings** on the dashboard, or with `GATEWAY_AUTO_CRON=false`. Banks that need you to log in are left alone until you do.
 
 ## VietQR
 

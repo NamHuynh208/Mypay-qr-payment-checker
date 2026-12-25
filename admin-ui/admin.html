@@ -11,104 +11,24 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/admin.css?v=8" />
-    <script src="/prefs.js?v=1"></script>
+    <link rel="stylesheet" href="/admin.css?v=11" />
+    <script src="/prefs.js?v=2"></script>
   </head>
   <body>
     <div class="app">
       <header class="topbar">
         <div class="brand">
           <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
-            <g fill="currentColor">
-              <rect x="22" y="2" width="4" height="13" rx="2" />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(30 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(60 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(90 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(120 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(150 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(180 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(210 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(240 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(270 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(300 24 24)"
-              />
-              <rect
-                x="22"
-                y="2"
-                width="4"
-                height="13"
-                rx="2"
-                transform="rotate(330 24 24)"
-              />
+            <rect width="48" height="48" rx="12" fill="#2563c4" />
+            <g
+              fill="none"
+              stroke="#fff"
+              stroke-width="5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 35V21l8 8 17-17" />
+              <path d="M36 24v11" opacity="0.55" />
             </g>
           </svg>
           <div>
@@ -155,7 +75,6 @@
             <button
               class="rail-item active"
               data-page="overview"
-              title="Overview"
               aria-label="Overview"
             >
               <svg viewBox="0 0 24 24">
@@ -164,33 +83,33 @@
                 <rect x="4" y="13" width="7" height="7" rx="2" />
                 <rect x="13" y="13" width="7" height="7" rx="2" />
               </svg>
+              <span>Overview</span>
             </button>
             <button
               class="rail-item"
               data-page="banks"
-              title="Banks"
               aria-label="Banks"
             >
               <svg viewBox="0 0 24 24">
                 <rect x="3" y="5" width="18" height="14" rx="3" />
                 <path d="M3 10h18M7 15h4" />
               </svg>
+              <span>Banks</span>
             </button>
             <button
               class="rail-item"
               data-page="transactions"
-              title="Transactions"
               aria-label="Transactions"
             >
               <svg viewBox="0 0 24 24">
                 <path d="M6 20V10M12 20V4M18 20v-7" />
               </svg>
+              <span>Transactions</span>
             </button>
             <button
               class="rail-item"
               data-page="webhooks"
-              title="Webhooks"
-              aria-label="Webhooks"
+              aria-label="Webhooks and API"
             >
               <svg viewBox="0 0 24 24">
                 <path
@@ -200,23 +119,34 @@
                   d="M14 10a4 4 0 0 1 0 5.7l-2.6 2.6a4 4 0 0 1-5.7-5.7l1.3-1.3"
                 />
               </svg>
+              <span>Webhooks &amp; API</span>
+            </button>
+            <button
+              class="rail-item"
+              data-page="bots"
+              aria-label="Notifications"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" />
+                <path d="M10 21h4" />
+              </svg>
+              <span>Notifications</span>
             </button>
             <button
               class="rail-item"
               data-page="connect"
-              title="MCP & API"
-              aria-label="MCP and API"
+              aria-label="MCP"
             >
               <svg viewBox="0 0 24 24">
                 <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" />
               </svg>
+              <span>MCP</span>
             </button>
           </div>
           <div class="rail-group">
             <button
               class="rail-item"
               data-page="settings"
-              title="Settings"
               aria-label="Settings"
             >
               <svg viewBox="0 0 24 24">
@@ -225,17 +155,18 @@
                   d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-2.8 1.2v.1a2 2 0 1 1-4 0V21a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.9l.1-.1A1.7 1.7 0 0 0 3 14h-.1a2 2 0 1 1 0-4H3a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.9-2.8l.1.1A1.7 1.7 0 0 0 10 3v-.1a2 2 0 1 1 4 0V3a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.9l-.1.1A1.7 1.7 0 0 0 21 10h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"
                 />
               </svg>
+              <span>Settings</span>
             </button>
             <a
               class="rail-item"
               href="/logout"
-              title="Log out"
               aria-label="Log out"
             >
               <svg viewBox="0 0 24 24">
                 <path d="M14 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" />
                 <path d="M10 16l-4-4 4-4M6 12h9" />
               </svg>
+              <span>Log out</span>
             </a>
           </div>
         </nav>
@@ -273,21 +204,21 @@
                 ></svg>
               </article>
               <article class="card stat">
-                <span class="icon-bubble warm">
+                <span class="icon-bubble">
                   <svg viewBox="0 0 24 24">
                     <rect x="3" y="5" width="18" height="14" rx="3" />
                     <path d="M3 10h18" />
                   </svg>
                 </span>
                 <div>
-                  <p class="label">Gateways ready</p>
+                  <p class="label">Banks ready</p>
                   <strong id="stat-ready">0/0</strong>
                 </div>
               </article>
               <article class="card stat accent">
                 <div>
-                  <p class="label">Last 30 days</p>
-                  <strong id="stat-month">0 ₫</strong>
+                  <p class="label" id="stat-period-label">Last 30 days</p>
+                  <strong id="stat-period">0 ₫</strong>
                 </div>
                 <svg class="squiggle" viewBox="0 0 80 40" aria-hidden="true">
                   <path
@@ -302,7 +233,13 @@
                     Cash flow
                     <span class="chip-ok" id="flow-status">Watching</span>
                   </h2>
-                  <span class="muted small">Last 30 days</span>
+                  <div class="period" id="overview-period">
+                    <select aria-label="Period"></select>
+                    <span class="period-dates hidden">
+                      <input type="date" aria-label="From" />
+                      <input type="date" aria-label="To" />
+                    </span>
+                  </div>
                 </div>
                 <div class="floating-pills">
                   <div class="pill-card">
@@ -319,15 +256,18 @@
                   id="flow-chart"
                   viewBox="0 0 600 150"
                   preserveAspectRatio="none"
-                  aria-label="Cash flow chart, 30 days"
+                  aria-label="Cash flow chart"
                 ></svg>
+                <p class="flow-range muted small">
+                  <span id="flow-from"></span><span id="flow-to"></span>
+                </p>
               </article>
 
               <article class="card gauge-card">
                 <h2>Status</h2>
-                <p class="label">Gateways on</p>
-                <strong class="big-green" id="gauge-enabled">0</strong>
-                <p class="muted small" id="gauge-caption">No gateways yet</p>
+                <p class="label">Banks on</p>
+                <strong class="big-accent" id="gauge-enabled">0</strong>
+                <p class="muted small" id="gauge-caption">No banks yet</p>
                 <div class="gauge">
                   <svg viewBox="0 0 200 110" aria-hidden="true">
                     <path class="gauge-track" d="M20 100a80 80 0 0 1 160 0" />
@@ -453,6 +393,13 @@
                   <option value="OCB">OCB</option>
                   <option value="TIMO">Timo</option>
                 </select>
+                <div class="period" id="transaction-period">
+                <select aria-label="Period"><option value="">All time</option></select>
+                <span class="period-dates hidden">
+                  <input type="date" aria-label="From" />
+                  <input type="date" aria-label="To" />
+                </span>
+              </div>
               </div>
             </div>
             <form class="card sim-form hidden" id="simulator-form">
@@ -468,6 +415,7 @@
                 Create fake transaction
               </button>
             </form>
+            <p class="muted small table-summary" id="transactions-summary" role="status"></p>
             <div class="card table-card">
               <table>
                 <thead>
@@ -492,10 +440,10 @@
           <section class="page" id="page-webhooks">
             <div class="page-head">
               <div>
-                <h2>Webhooks</h2>
+                <h2>Webhooks &amp; API</h2>
                 <p class="muted">
-                  Mypay sends a POST to your URL for every new transaction that matches
-                  the conditions.
+                  Connect your website: Mypay calls a webhook for every new transaction, and
+                  your website calls the API to create QR codes and check orders.
                 </p>
               </div>
               <button class="btn primary" id="add-webhook-button" type="button">
@@ -504,25 +452,7 @@
             </div>
             <div class="list-grid" id="webhooks-grid"></div>
             <article class="card doc-card">
-              <h2>“I have paid” button</h2>
-              <p class="muted">
-                When a customer presses the button on your website, its <b>backend</b> asks Mypay whether the order has been paid.
-                Do not call it from the browser, that would expose the token. Mypay scans the bank (results are reused for 10 seconds, then it keeps scanning for 5 minutes so the webhook fires as soon as the money arrives)
-                and only looks at transactions from the last 24 hours that match the conditions of the webhook, have the right amount and contain the order code
-                (at least 6 characters).
-              </p>
-<pre><code>curl -X POST https://pay.example.com/api/public/check \
-  -H "CF-Access-Client-Id: &lt;service token id&gt;" \
-  -H "CF-Access-Client-Secret: &lt;service token secret&gt;" \
-  -H "Authorization: Bearer &lt;webhook token&gt;" \
-  -H "Content-Type: application/json" \
-  -d '{"content":"ORD123456","amount":50000}'
-
-# 200 {"paid":true,"payment":{...}}  |  {"paid":false,"payment":null}
-# 401 wrong token · 400 invalid data · 503 bank error, try again later</code></pre>
-            </article>
-            <article class="card doc-card">
-              <h2>Payload</h2>
+              <h2>What a webhook receives</h2>
               <p class="muted">
                 A JSON <code>POST</code> request, tried up to 3 times (with growing
                 pauses) if the URL returns an error. Check the <code>token</code> to be
@@ -540,15 +470,78 @@
   }
 }</code></pre>
             </article>
+            <article class="card doc-card">
+              <h2>API</h2>
+              <p class="muted">
+                Your website calls these addresses to create payment QR codes and check
+                orders. Send the token <code>GATEWAY_API_TOKEN</code> with every call; it is
+                in <code>.env</code> or <code>config/mypay.env</code> in the Mypay folder.
+                Only call the API from the backend, never from the browser.
+              </p>
+              <ul class="tool-list">
+                <li>
+                  <code>POST /api/payment-requests</code> Create a VietQR for an order
+                </li>
+                <li>
+                  <code>GET /api/payment-requests/:id</code> Status of the order:
+                  <code>pending</code> <code>success</code> <code>expired</code>
+                </li>
+                <li>
+                  <code>POST /api/payment-requests/:id/verify</code> Read the bank now and
+                  check the order
+                </li>
+                <li>
+                  <code>GET /api/payment-requests/targets</code> Accounts that can receive
+                  money, with their <code>gatewayName</code>
+                </li>
+                <li><code>GET /payments</code> Stored transactions, 500 at most</li>
+                <li><code>POST /gateways/scan</code> Scan the bank history now</li>
+              </ul>
+              <pre><code id="api-command"></code></pre>
+            </article>
+            <article class="card doc-card">
+              <h2>“I have paid” button</h2>
+              <p class="muted">
+                When a customer presses the button on your website, its <b>backend</b> asks Mypay whether the order has been paid.
+                Do not call it from the browser, that would expose the token. Mypay scans the bank (results are reused for 10 seconds, then it keeps scanning for 5 minutes so the webhook fires as soon as the money arrives)
+                and only looks at transactions from the last 24 hours that match the conditions of the webhook, have the right amount and contain the order code
+                (at least 6 characters).
+              </p>
+              <pre><code id="paid-command"></code></pre>
+            </article>
           </section>
 
-          <!-- MCP & API -->
+          <!-- Notifications -->
+          <section class="page" id="page-bots">
+            <div class="page-head">
+              <div>
+                <h2>Notifications</h2>
+                <p class="muted">
+                  Be told about new payments and bank errors. Add as many as you like.
+                </p>
+              </div>
+              <div class="add-buttons">
+                <button class="btn primary" data-bot-add="TELEGRAM" type="button">
+                  Telegram +
+                </button>
+                <button class="btn primary" data-bot-add="DISCORD" type="button">
+                  Discord +
+                </button>
+                <button class="btn primary" data-bot-add="EMAIL" type="button">
+                  Email +
+                </button>
+              </div>
+            </div>
+            <div class="list-grid" id="bots-grid"></div>
+          </section>
+
+          <!-- MCP -->
           <section class="page" id="page-connect">
             <div class="page-head">
               <div>
-                <h2>MCP &amp; API</h2>
+                <h2>MCP</h2>
                 <p class="muted">
-                  Let Claude and other apps read transactions and create payment QR
+                  Let Claude and other AI tools read transactions and create payment QR
                   codes.
                 </p>
               </div>
@@ -813,6 +806,174 @@
       </section>
     </div>
 
+    <!-- Notification modal -->
+    <div class="modal-backdrop hidden" id="bot-modal">
+      <section
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bot-modal-title"
+      >
+        <div class="modal-head">
+          <h2 id="bot-modal-title">Notifications</h2>
+          <button
+            class="round-button small"
+            data-close-modal
+            type="button"
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+        <form id="bot-form">
+          <fieldset class="form-part" data-for="TELEGRAM">
+            <p class="muted small">
+              Open <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>
+              in Telegram, send <code>/newbot</code>, choose a name, then paste the token it
+              gives you.
+            </p>
+            <label
+              >Bot token
+              <input name="telegramToken" autocomplete="off" spellcheck="false" />
+            </label>
+            <input name="chatName" type="hidden" />
+            <input name="adminId" type="hidden" />
+            <button class="btn ghost small hidden" id="bot-relink" type="button">
+              Connect another chat
+            </button>
+            <div class="bot-link hidden" id="bot-link">
+              <p id="bot-link-message" role="status"></p>
+              <div id="bot-link-actions">
+                <a class="btn primary small" id="bot-link-chat" target="_blank" rel="noopener"
+                  >Open the bot</a
+                >
+                <a class="btn ghost small" id="bot-link-group" target="_blank" rel="noopener"
+                  >Add it to a group</a
+                >
+                <p class="muted small">
+                  For a channel: make the bot an administrator, then post this code there:
+                  <code id="bot-link-code"></code>
+                </p>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset class="form-part" data-for="DISCORD">
+            <p class="muted small">
+              In Discord, open Edit channel → Integrations → Webhooks → New webhook, then press
+              Copy webhook URL.
+            </p>
+            <label
+              >Webhook URL
+              <input name="discordUrl" type="url" autocomplete="off" />
+            </label>
+          </fieldset>
+          <fieldset class="form-part" data-for="EMAIL">
+            <label
+              >Email address that sends
+              <input name="address" type="email" placeholder="you@gmail.com" required />
+            </label>
+            <label
+              ><span id="mail-password-label">Password of the mailbox</span>
+              <input name="password" type="password" autocomplete="new-password" />
+            </label>
+            <p class="muted small" id="mail-gmail-help">
+              Your normal Gmail password does not work here. Turn on 2-Step Verification, then
+              <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener"
+                >create an app password</a
+              >
+              and paste it.
+            </p>
+            <p class="muted small" id="mail-other-help">
+              Works with Gmail and with mail on your own domain. Mypay looks for the mail
+              server by itself.
+            </p>
+            <label
+              >Send to
+              <input name="to" placeholder="Empty: the same address. Separate several with commas" />
+            </label>
+          </fieldset>
+
+          <div class="bot-events">
+            <label class="check">
+              <input name="payments" type="checkbox" checked />
+              <span>New payments</span>
+            </label>
+            <label class="check">
+              <input name="alerts" type="checkbox" checked />
+              <span>A bank stops working or works again</span>
+            </label>
+          </div>
+          <div class="form-grid">
+            <label
+              >Report of the day
+              <select name="reportHour">
+                <option value="-1">Off</option>
+              </select>
+            </label>
+            <label
+              >Language of the messages
+              <select name="language">
+                <option value="vi" lang="vi">Tiếng Việt</option>
+                <option value="en" lang="en">English</option>
+              </select>
+            </label>
+          </div>
+          <details class="device-help" id="bot-more">
+            <summary>More options</summary>
+            <div class="form-grid">
+              <label
+                >Name
+                <input name="name" pattern="[a-zA-Z0-9_-]{3,50}" placeholder="shop_main" />
+              </label>
+              <label
+                >Only from this amount (VND)
+                <input name="minAmount" type="number" min="0" step="1" />
+              </label>
+              <label
+                >Description regex
+                <input name="contentRegex" placeholder=".*" />
+              </label>
+              <label
+                >Account regex
+                <input name="accountRegex" placeholder=".*" />
+              </label>
+            </div>
+            <fieldset class="form-part" data-for="TELEGRAM">
+              <label
+                >Chat ID
+                <input name="chatId" autocomplete="off" />
+              </label>
+            </fieldset>
+            <fieldset class="form-part" data-for="EMAIL">
+              <div class="form-grid">
+                <label
+                  >Mail server
+                  <input name="host" list="mail-servers" autocomplete="off" />
+                  <datalist id="mail-servers">
+                    <option value="smtp.gmail.com" label="Gmail, Google Workspace"></option>
+                    <option value="smtp.zoho.com" label="Zoho Mail"></option>
+                  </datalist>
+                </label>
+                <label
+                  >Port
+                  <input name="port" type="number" min="1" max="65535" placeholder="465" />
+                </label>
+                <label class="wide"
+                  >Username, if it is not the address
+                  <input name="username" autocomplete="off" />
+                </label>
+              </div>
+            </fieldset>
+          </details>
+          <p class="form-error hidden" id="bot-form-error" role="alert"></p>
+          <div class="modal-actions">
+            <button class="btn ghost" data-close-modal type="button">Cancel</button>
+            <button class="btn primary" type="submit">Save</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
     <!-- Bank login modal -->
     <div class="modal-backdrop hidden" id="login-modal">
       <section
@@ -938,6 +1099,6 @@
     </div>
 
     <div class="toast hidden" id="toast" role="status"></div>
-    <script src="/admin.js?v=8" defer></script>
+    <script src="/admin.js?v=10" defer></script>
   </body>
 </html>

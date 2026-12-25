@@ -7,9 +7,9 @@
 **Accept Vietnamese bank transfers on your website, with no payment intermediary.**
 
 [![CI](https://github.com/NamHuynh208/mypay/actions/workflows/ci.yml/badge.svg)](https://github.com/NamHuynh208/mypay/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-4f6f5a)](LICENSE)
-[![Built with Rust](https://img.shields.io/badge/built_with-Rust-4f6f5a?logo=rust)](https://www.rust-lang.org)
-[![Docker: amd64 and arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-4f6f5a?logo=docker&logoColor=white)](docs/installation.md)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-2563c4)](LICENSE)
+[![Built with Rust](https://img.shields.io/badge/built_with-Rust-2563c4?logo=rust)](https://www.rust-lang.org)
+[![Docker: amd64 and arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-2563c4?logo=docker&logoColor=white)](docs/installation.md)
 
 [Install](#install) · [Connect your website](#connect-your-website) · [Banks](#supported-banks) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
@@ -30,12 +30,12 @@ Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers
 
 ## Features
 
-- **Ten Vietnamese banks and USDT**, each with its own [status](#supported-banks).
+- **Ten Vietnamese banks**, each with its own [status](#supported-banks).
 - **One small program.** Written in Rust with a built-in SQLite database. No Redis, no message queue, no extra services.
 - **Webhooks with retries.** Deliveries are stored, tried up to three times, and can be sent again from the dashboard.
 - **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access. In Vietnamese by default, with English and dark mode in **Settings**.
 - **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
-- **Telegram and Discord** notifications.
+- **Telegram, Discord and email** notifications for payments and bank errors, with a daily report, set up on the dashboard.
 - **MCP server**, so Claude and other AI tools can read transactions and create payment requests.
 - **Embeddable** in a Node.js app, without running a server.
 
@@ -114,7 +114,6 @@ No bank has been tested from a real transfer all the way to a webhook yet. Send 
 | VPBank                | Sample data only                              | Balance-change share code, no bank password            |
 | VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |
 | Timo                  | Sample data only                              | OTP the first time; blocks some foreign server IPs     |
-| USDT (TRC20, BEP20)   | Sample data only                              | A wallet address; does not work with VietQR codes      |
 
 Did a bank work for you, or fail? Please send a [bank report](https://github.com/NamHuynh208/mypay/issues/new?template=bank_report.yml) so this table stays accurate. Details for each bank are in [Banks](docs/banks.md).
 
@@ -125,10 +124,10 @@ Did a bank work for you, or fail? Please send a [bank report](https://github.com
 | [Installation](docs/installation.md)             | Install, build from source, everyday commands        |
 | [Upgrading](docs/upgrading.md)                   | Move to a new version, including 0.1 to 0.2          |
 | [Configuration](docs/configuration.md)           | Environment variables                                |
-| [Banks](docs/banks.md)                           | Settings for each bank, USDT and proxies             |
+| [Banks](docs/banks.md)                           | Settings for each bank and proxies                   |
 | [API and webhooks](docs/api.md)                  | Payment requests, webhooks, "I have paid" button     |
 | [Dashboard and MCP](docs/dashboard.md)           | Login, Cloudflare Access, simulator, delivery queue  |
-| [Bots](docs/bots.md)                             | Telegram and Discord                                 |
+| [Notifications](docs/bots.md)                    | Telegram, Discord, Gmail or your own mail server     |
 | [Embedding in Node.js](docs/embedding-nodejs.md) | `createMypay()`                                      |
 | [AI integration](docs/ai-integration.md)         | Prompts for AI coding tools                          |
 | [Troubleshooting](docs/troubleshooting.md)       | Common problems                                      |

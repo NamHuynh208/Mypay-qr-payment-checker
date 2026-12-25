@@ -94,7 +94,7 @@ impl GateConfig {
             Some(text) if text.is_empty() => Err(format!("\"{key}\" must not be empty")),
             _ => Ok(()),
         };
-        let needs_login = !matches!(t, Techcombank | TronUsdtBlockchain | Bep20UsdtBlockchain);
+        let needs_login = t != Techcombank;
         filled("name", &Some(self.name.clone()), true)?;
         filled("account", &Some(self.account.clone()), true)?;
         filled("login_id", &self.login_id, needs_login)?;
@@ -234,10 +234,7 @@ mod tests {
         ] {
             assert!(parse(&VCB.replace(from, to)).is_err(), "{to}");
         }
-        assert!(
-            parse("{name: t, type: TRON_USDT_BLOCKCHAIN, account: x, repeat_interval_in_sec: '10'}").is_ok()
-        );
-        assert!(parse("{name: t, type: TECHCOMBANK, account: x, repeat_interval_in_sec: 10}").is_ok());
+        assert!(parse("{name: t, type: TECHCOMBANK, account: x, repeat_interval_in_sec: '10'}").is_ok());
     }
 
     #[test]

@@ -4,7 +4,8 @@ use crate::gates::config::{GateConfig, DEFAULT_VCB_USER_AGENT};
 use crate::gates::login::LoginState;
 use crate::gates::manager::{GateState, GateStatus};
 use crate::settings::ScanSettings;
-use crate::types::{js_string, vn_now, vn_zone, GateType, Payment};
+use crate::types::{js_string, vn_day_start, vn_now, vn_zone, GateType, Payment};
+use chrono::{NaiveDate, TimeDelta};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use serde_norway::{Mapping, Value as Yaml};
@@ -233,12 +234,25 @@ impl Web {
         self.app.gates.login_state(name)
     }
 
-    pub fn transactions(&self, query: Option<&str>, gate: Option<&str>, limit: Option<f64>) -> Vec<Payment> {
+    /// Without `days`, only the newest 500 are searched.
+    pub fn transactions(
+        &self,
+        query: Option<&str>,
+        gate: Option<&str>,
+        limit: Option<f64>,
+        days: Option<(NaiveDate, NaiveDate)>,
+    ) -> Result<Vec<Payment>> {
         let query = query.unwrap_or_default().trim().to_lowercase();
         let limit = limit.filter(|limit| *limit != 0.0 && !limit.is_nan());
         let limit = limit.unwrap_or(200.0).clamp(1.0, 500.0) as usize;
         let gate = gate.filter(|gate| !gate.is_empty());
-        let mut payments = self.app.payments.list();
+        let mut payments = match days {
+            Some((first, last)) => {
+                let end = vn_day_start(last) + TimeDelta::days(1);
+                self.app.payments.between(vn_day_start(first)..end)?
+            }
+            None => self.app.payments.list(),
+        };
         payments.retain(|payment| {
             gate.is_none_or(|gate| json!(payment.gate) == gate)
                 && [
@@ -250,7 +264,7 @@ impl Web {
                 .any(|text| text.to_lowercase().contains(&query))
         });
         payments.truncate(limit);
-        payments
+        Ok(payments)
     }
 }
 
@@ -260,7 +274,7 @@ fn admin_type(text: &str) -> Option<GateType> {
 }
 
 fn default_bank_id(gate_type: GateType) -> String {
-    gate_type.bank().map_or("", |(id, _)| id).to_owned()
+    gate_type.bank().0.to_owned()
 }
 
 fn mask(login_id: &str) -> String {

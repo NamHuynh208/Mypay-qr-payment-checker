@@ -21,8 +21,6 @@ const GateType = Object.freeze(
       'BIDV',
       'OCB',
       'TIMO',
-      'TRON_USDT_BLOCKCHAIN',
-      'BEP20_USDT_BLOCKCHAIN',
     ].map((type) => [type, type]),
   ),
 );

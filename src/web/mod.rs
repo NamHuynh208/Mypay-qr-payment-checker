@@ -13,6 +13,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use chrono::{NaiveDate, TimeDelta};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -229,7 +230,7 @@ impl Web {
                     .get("x-telegram-bot-api-secret-token")
                     .and_then(|secret| secret.to_str().ok());
                 let (token, update) = (param(1)?, read(headers, body).await?);
-                app.bots.telegram_update(&token, secret, update);
+                app.bots.telegram_update(&token, secret, &update);
                 created(json!({ "status": "ok" }))
             }
 
@@ -244,6 +245,12 @@ impl Web {
                 ok(self.save_scan_settings(read(headers, body).await?).await?)
             }
             ("GET", ["api", "admin", "overview"]) => ok(self.overview()?),
+            ("GET", ["api", "admin", "stats"]) => {
+                let today = vn_now().date_naive();
+                let (first, last) =
+                    days(query("from"), query("to"))?.unwrap_or((today - TimeDelta::days(29), today));
+                ok(app.payments.totals(first, last)?)
+            }
             ("GET", ["api", "admin", "banks"]) => ok(self.banks()?),
             ("POST", ["api", "admin", "banks"]) => {
                 created(self.create_bank(read(headers, body).await?).await?)
@@ -263,7 +270,8 @@ impl Web {
             }
             ("GET", ["api", "admin", "transactions"]) => {
                 let limit = query("limit").and_then(|text| text.trim().parse().ok());
-                ok(self.transactions(query("query").as_deref(), query("gate").as_deref(), limit))
+                let days = days(query("from"), query("to"))?;
+                ok(self.transactions(query("query").as_deref(), query("gate").as_deref(), limit, days)?)
             }
             ("POST", ["api", "admin", "simulate"]) => {
                 let body: Value = read(headers, body).await?;
@@ -285,6 +293,23 @@ impl Web {
             ("POST", ["api", "admin", "webhooks", _, "test"]) => {
                 created(app.webhooks.test(&param(3)?).await?)
             }
+            ("GET", ["api", "admin", "bots"]) => ok(app.bots.list()),
+            ("POST", ["api", "admin", "bots"]) => {
+                created(app.bots.save(read(headers, body).await?, None).await?)
+            }
+            ("PATCH", ["api", "admin", "bots", _]) => ok(app
+                .bots
+                .save(read(headers, body).await?, Some(&param(3)?))
+                .await?),
+            ("DELETE", ["api", "admin", "bots", _]) => {
+                app.bots.remove(&param(3)?).await?;
+                ok(json!({ "deleted": true }))
+            }
+            ("POST", ["api", "admin", "bots", _, "test"]) => created(app.bots.test(&param(3)?).await?),
+            ("POST", ["api", "admin", "telegram-link"]) => {
+                created(app.bots.start_link(read(headers, body).await?).await?)
+            }
+            ("GET", ["api", "admin", "telegram-link", _]) => ok(app.bots.link_state(&param(3)?)?),
             ("GET", ["api", "admin", "jobs"]) => ok(app.jobs.list(200)?),
             ("POST", ["api", "admin", "jobs", kind @ ("webhook" | "bot"), _, "retry"]) => {
                 let kind = match *kind {
@@ -330,6 +355,21 @@ impl Web {
             self.manual_scans.lock().unwrap().remove(name);
         }
         Ok(ok(json!({ "payments": *result? })))
+    }
+}
+
+/// Both days are included; None when neither is given.
+fn days(from: Option<String>, to: Option<String>) -> Result<Option<(NaiveDate, NaiveDate)>> {
+    let given = |day: &Option<String>| day.as_ref().is_some_and(|day| !day.is_empty());
+    if !given(&from) && !given(&to) {
+        return Ok(None);
+    }
+    let day = |text: Option<String>| text.unwrap_or_default().parse::<NaiveDate>().ok();
+    match (day(from), day(to)) {
+        (Some(from), Some(to)) if from <= to && to - from <= TimeDelta::days(366) => Ok(Some((from, to))),
+        _ => Err(AppError::bad_request(
+            "Choose a start date and an end date, at most a year apart",
+        )),
     }
 }
 

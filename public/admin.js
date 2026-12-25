@@ -7,6 +7,8 @@ const loginModal = $('#login-modal');
 const loginForm = $('#login-form');
 const webhookModal = $('#webhook-modal');
 const webhookForm = $('#webhook-form');
+const botModal = $('#bot-modal');
+const botForm = $('#bot-form');
 const defaultVcbUserAgent =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.56 Safari/537.36';
 const bankNames = {
@@ -69,14 +71,16 @@ const subtitles = {
   overview: t('Follow your cash flow and the activity of your accounts'),
   banks: t('Manage the bank accounts that receive money'),
   transactions: t('History of recorded incoming transactions'),
-  webhooks: t('Send transaction notifications to your own system'),
-  connect: t('Connect Claude and other apps to Mypay'),
+  bots: t('Get payments and bank errors on Telegram, Discord or by email'),
+  webhooks: t('Connect your website to Mypay'),
+  connect: t('Connect Claude and other AI tools to Mypay'),
   settings: t('Language, appearance and how often banks are scanned'),
 };
 
 let banks = [];
 let webhooks = [];
-let allTransactions = [];
+let bots = [];
+let editingBot = null;
 let editingBankName = null;
 let editingWebhookName = null;
 let searchTimer;
@@ -105,15 +109,20 @@ async function refreshAll() {
   button.classList.add('spinning');
   try {
     let overview;
-    [overview, banks, webhooks, allTransactions] = await Promise.all([
+    let flow;
+    let recentDays;
+    [overview, banks, webhooks, bots, flow, recentDays] = await Promise.all([
       api('/overview'),
       api('/banks'),
       api('/webhooks'),
-      api('/transactions?limit=500'),
+      api('/bots'),
+      api(`/stats?${new URLSearchParams(overviewPeriod.range())}`),
+      api(`/stats?${new URLSearchParams(lastDays(14))}`),
     ]);
-    renderOverview(overview);
+    renderOverview(overview, flow, recentDays);
     renderBanks();
     renderWebhooks();
+    renderBots();
     if (currentPage() === 'transactions') await loadTransactions();
   } catch (error) {
     showToast(error.message);
@@ -122,46 +131,117 @@ async function refreshAll() {
   }
 }
 
-// ---------- Overview ----------
-function dailyTotals(days) {
-  const totals = Array.from({ length: days }, () => ({ amount: 0, count: 0 }));
-  const start = startOfDay(new Date());
-  start.setDate(start.getDate() - (days - 1));
-  for (const payment of allTransactions) {
-    const index = Math.floor(
-      (startOfDay(new Date(payment.date)) - start) / 86400000,
-    );
-    if (index >= 0 && index < days) {
-      totals[index].amount += Number(payment.amount) || 0;
-      totals[index].count += 1;
-    }
-  }
-  return totals;
+// ---------- Period ----------
+const isoDay = (date) =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, '0'))
+    .join('-');
+
+function daysAgo(days) {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return isoDay(date);
 }
 
-function renderOverview(overview) {
-  const month = dailyTotals(30);
-  const monthAmount = month.reduce((sum, day) => sum + day.amount, 0);
-  const monthCount = month.reduce((sum, day) => sum + day.count, 0);
+const lastDays = (days) => ({ from: daysAgo(days - 1), to: daysAgo(0) });
 
-  $('#stat-today-amount').textContent = formatMoney(
-    overview.transactions.todayAmount,
+function monthRange(monthsAgo) {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() - monthsAgo, 1);
+  const last = new Date(now.getFullYear(), now.getMonth() - monthsAgo + 1, 0);
+  return { from: isoDay(first), to: isoDay(last > now ? now : last) };
+}
+
+const periods = {
+  today: [t('Today'), () => lastDays(1)],
+  yesterday: [t('Yesterday'), () => ({ from: daysAgo(1), to: daysAgo(1) })],
+  week: [t('Last {} days', 7), () => lastDays(7)],
+  days30: [t('Last {} days', 30), () => lastDays(30)],
+  days90: [t('Last {} days', 90), () => lastDays(90)],
+  thisMonth: [t('This month'), () => monthRange(0)],
+  lastMonth: [t('Last month'), () => monthRange(1)],
+};
+
+/** A list of periods, with two dates for any other one. */
+function periodPicker(root, value, onChange) {
+  const select = root.querySelector('select');
+  const [from, to] = root.querySelectorAll('input');
+  select.append(
+    ...Object.entries(periods).map(([key, [label]]) => new Option(label, key)),
+    new Option(t('Choose dates…'), 'custom'),
   );
-  $('#stat-today-count').textContent = overview.transactions.today;
+  select.value = value;
+  // What was shown last: the dates while they are being changed may not be valid.
+  let range = periods[value]?.[1]() ?? {};
+  const update = () => {
+    const custom = select.value === 'custom';
+    root.querySelector('.period-dates').classList.toggle('hidden', !custom);
+    if (custom) {
+      const today = daysAgo(0);
+      from.max = today;
+      to.max = today;
+      from.value ||= range.from || daysAgo(29);
+      to.value ||= range.to || today;
+      if (from.value > to.value) {
+        showToast(t('The start date must not be after the end date'));
+        return;
+      }
+      range = { from: from.value, to: to.value };
+    }
+    onChange();
+  };
+  root.addEventListener('change', update);
+  return {
+    range: () =>
+      select.value === 'custom' ? range : periods[select.value]?.[1]() ?? {},
+    label: () =>
+      select.value === 'custom'
+        ? [range.from, range.to]
+            .map((day) => day.split('-').reverse().join('/'))
+            .join(' – ')
+        : select.selectedOptions[0].text,
+  };
+}
+
+const overviewPeriod = periodPicker($('#overview-period'), 'days30', () => refreshAll());
+const transactionPeriod = periodPicker($('#transaction-period'), '', () =>
+  loadTransactions(),
+);
+
+// ---------- Overview ----------
+function renderOverview(overview, flow, recentDays) {
+  const amount = flow.reduce((sum, point) => sum + point.amount, 0);
+  const count = flow.reduce((sum, point) => sum + point.count, 0);
+  const { from, to } = overviewPeriod.range();
+  // A single day comes hour by hour.
+  const days = from === to ? 1 : flow.length;
+
+  const today = recentDays.at(-1);
+  $('#stat-today-amount').textContent = formatMoney(today.amount);
+  $('#stat-today-count').textContent = today.count;
   $(
     '#stat-ready',
   ).textContent = `${overview.banks.ready}/${overview.banks.enabled}`;
-  $('#stat-month').textContent = formatMoney(monthAmount);
-  $('#flow-count').textContent = monthCount;
-  $('#flow-avg').textContent = formatMoney(Math.round(monthAmount / 30));
+  $('#stat-period').textContent = formatMoney(amount);
+  $('#stat-period-label').textContent = overviewPeriod.label();
+  $('#flow-count').textContent = count;
+  $('#flow-avg').textContent = formatMoney(Math.round(amount / days));
   $('#flow-status').textContent = overview.banks.errors
     ? t('{} failed', overview.banks.errors)
     : t('Watching');
   $('#flow-status').classList.toggle('is-error', overview.banks.errors > 0);
 
-  renderMiniBars(month.slice(-7).map((day) => day.amount));
-  renderSpark(month.slice(-14).map((day) => day.count));
-  renderFlowChart(month.map((day) => day.amount));
+  renderMiniBars(recentDays.slice(-7).map((day) => day.amount));
+  renderSpark(recentDays.map((day) => day.count));
+  renderFlowChart(flow.map((point) => point.amount));
+  const at = new Intl.DateTimeFormat(dateLocale, {
+    ...(from === to
+      ? { hour: '2-digit', minute: '2-digit' }
+      : { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  $('#flow-from').textContent = at.format(new Date(flow[0].at));
+  $('#flow-to').textContent = at.format(new Date(flow.at(-1).at));
   renderGauge(overview.banks);
 
   $('#count-banks').textContent = overview.banks.total;
@@ -194,8 +274,8 @@ function renderFlowChart(values) {
   $('#flow-chart').innerHTML = `
     <defs>
       <linearGradient id="flow-gradient" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#8aa595" stop-opacity="0.25" />
-        <stop offset="1" stop-color="#8aa595" stop-opacity="0" />
+        <stop offset="0" stop-opacity="0.25" />
+        <stop offset="1" stop-opacity="0" />
       </linearGradient>
     </defs>
     <path class="area" d="${line} L600 150 L0 150 Z" />
@@ -206,8 +286,8 @@ function renderGauge({ enabled, ready, total }) {
   const percent = enabled ? Math.round((ready / enabled) * 100) : 0;
   $('#gauge-enabled').textContent = `${enabled}/${total}`;
   $('#gauge-caption').textContent = enabled
-    ? t('{} gateways logged in', ready)
-    : t('No gateway is turned on');
+    ? t('{} banks logged in', ready)
+    : t('No bank is turned on');
   $('#gauge-value').textContent = `${percent}%`;
   $('#gauge-fill').style.strokeDasharray = `${percent} 100`;
 }
@@ -534,8 +614,18 @@ async function loadTransactions() {
   const params = new URLSearchParams({ limit: '500' });
   if (query) params.set('query', query);
   if (gate) params.set('gate', gate);
+  for (const [key, day] of Object.entries(transactionPeriod.range())) {
+    params.set(key, day);
+  }
   try {
     const transactions = await api(`/transactions?${params}`);
+    const amount = formatMoney(
+      transactions.reduce((sum, payment) => sum + payment.amount, 0),
+    );
+    $('#transactions-summary').textContent =
+      transactions.length < 500
+        ? t('{} transactions, {} in total', transactions.length, amount)
+        : t('The newest 500 transactions, {} in total', amount);
     $('#transactions-body').innerHTML = transactions
       .map(
         (payment) => `
@@ -709,6 +799,276 @@ async function deleteWebhook(name) {
   }
 }
 
+// ---------- Notifications ----------
+const botTypes = {
+  TELEGRAM: ['Telegram', '<path d="M21 4 3 11l6 2.5L17 8l-6 7 6 4.5z" /><path d="M9 13.5V19l3-3" />'],
+  DISCORD: ['Discord', '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M9 11h.01M15 11h.01" />'],
+  EMAIL: ['Email', '<rect x="3" y="5" width="18" height="14" rx="2" /><path d="m4 7 8 6 8-6" />'],
+};
+
+botForm.elements.reportHour.append(
+  ...Array.from({ length: 24 }, (_, hour) => new Option(`${hour}:00`, hour)),
+);
+
+function botTarget(bot) {
+  if (bot.type === 'EMAIL') return bot.mail.to.join(', ');
+  if (bot.type === 'DISCORD') return t('Channel of the webhook');
+  return bot.chatName || bot.chatId;
+}
+
+function botEvents(bot) {
+  const events = [];
+  if (bot.payments) {
+    events.push(
+      bot.minAmount
+        ? t('Payments from {}', formatMoney(bot.minAmount))
+        : t('Payments'),
+    );
+  }
+  if (bot.alerts) events.push(t('Bank errors'));
+  if (bot.reportHour !== null) {
+    events.push(t('Report at {}', `${bot.reportHour}:00`));
+  }
+  return events.join(', ') || t('Nothing');
+}
+
+function renderBots() {
+  $('#bots-grid').innerHTML = bots.length
+    ? bots
+        .map((bot) => {
+          const name = escapeHtml(bot.name);
+          const [label, icon] = botTypes[bot.type];
+          return `
+          <article class="card">
+            <div class="item-head">
+              <div class="item-title">
+                <span class="bank-badge">
+                  <svg viewBox="0 0 24 24" width="20" height="20">${icon}</svg>
+                </span>
+                <div>
+                  <h3>${label}</h3>
+                  <p>${name}</p>
+                </div>
+              </div>
+              <label class="switch" title="${t('Turn on or off')}">
+                <input type="checkbox" data-bot-toggle="${name}" ${
+                  bot.enabled ? 'checked' : ''
+                } aria-label="${t('Turn on {}', name)}" />
+                <span></span>
+              </label>
+            </div>
+            <div class="meta">
+              <div class="wide"><span>${t('Sent to')}</span><strong>${escapeHtml(
+                botTarget(bot),
+              )}</strong></div>
+              <div class="wide"><span>${t('Tells about')}</span><strong>${escapeHtml(
+                botEvents(bot),
+              )}</strong></div>
+            </div>
+            <div class="item-foot">
+              <button class="btn primary small" data-bot-test="${name}" type="button">${t('Send test')}</button>
+              <div class="actions">
+                <button class="btn ghost small" data-bot-edit="${name}" type="button">${t('Edit')}</button>
+                <button class="btn danger small" data-bot-delete="${name}" type="button">${t('Delete')}</button>
+              </div>
+            </div>
+          </article>`;
+        })
+        .join('')
+    : `<article class="card empty-card"><p class="empty">${t('Nobody is notified yet. Choose Telegram, Discord or email above.')}</p></article>`;
+}
+
+function openBotModal(name, type) {
+  editingBot = name ? bots.find((bot) => bot.name === name) : null;
+  const kind = editingBot?.type || type;
+  const fields = botForm.elements;
+  botForm.reset();
+  botForm.dataset.type = kind;
+  $('#bot-form-error').classList.add('hidden');
+  $('#bot-more').open = false;
+  $('#bot-modal-title').textContent = editingBot
+    ? t('Edit {}', editingBot.name)
+    : t('Connect {}', botTypes[kind][0]);
+  // Fields of the other kinds must not stop the form from being sent.
+  botForm.querySelectorAll('[data-for]').forEach((part) => {
+    part.disabled = !part.dataset.for.split(' ').includes(kind);
+  });
+  const keep = editingBot ? t('Leave empty to keep the current one') : '';
+  fields.telegramToken.placeholder = keep || '123456789:AAF…';
+  fields.discordUrl.placeholder = keep || 'https://discord.com/api/webhooks/…';
+  fields.password.placeholder = keep;
+  for (const input of [fields.telegramToken, fields.discordUrl, fields.password]) {
+    input.required = !editingBot;
+  }
+  fields.name.readOnly = Boolean(editingBot);
+  fields.language.value = prefs.get('lang');
+  if (editingBot) {
+    const { mail } = editingBot;
+    for (const key of ['name', 'chatId', 'language', 'contentRegex', 'accountRegex']) {
+      fields[key].value = editingBot[key];
+    }
+    fields.minAmount.value = editingBot.minAmount || '';
+    fields.reportHour.value = editingBot.reportHour ?? -1;
+    fields.payments.checked = editingBot.payments;
+    fields.alerts.checked = editingBot.alerts;
+    if (mail) {
+      for (const key of ['address', 'username', 'host', 'port']) {
+        fields[key].value = mail[key] ?? '';
+      }
+      fields.to.value = mail.to.join(', ');
+    }
+  }
+  botLink = null;
+  $('#bot-link').classList.add('hidden');
+  $('#bot-relink').classList.toggle('hidden', !editingBot);
+  updateMailHelp();
+  botModal.classList.remove('hidden');
+  ({ TELEGRAM: fields.telegramToken, DISCORD: fields.discordUrl, EMAIL: fields.address })[kind].focus();
+}
+
+const isGmail = () =>
+  /@(gmail|googlemail)\.com$/i.test(botForm.elements.address.value.trim()) ||
+  botForm.elements.host.value.trim() === 'smtp.gmail.com';
+
+function updateMailHelp() {
+  $('#mail-password-label').textContent = isGmail()
+    ? t('Gmail app password (16 letters)')
+    : t('Password of the mailbox');
+  $('#mail-gmail-help').classList.toggle('hidden', !isGmail());
+  $('#mail-other-help').classList.toggle('hidden', isGmail());
+}
+
+// The bot tells Mypay which chat its owner opened, so nobody looks up a chat id.
+let botLink = null;
+
+async function startBotLink() {
+  const token = botForm.elements.telegramToken.value.trim();
+  const link = {};
+  botLink = link;
+  const message = $('#bot-link-message');
+  $('#bot-link').classList.remove('hidden');
+  $('#bot-link-actions').classList.add('hidden');
+  message.textContent = t('Checking the token…');
+  try {
+    const { username, url, groupUrl, code } = await api('/telegram-link', {
+      method: 'POST',
+      body: JSON.stringify({
+        token,
+        name: editingBot?.name,
+        language: botForm.elements.language.value,
+      }),
+    });
+    if (botLink !== link) return;
+    $('#bot-link-chat').href = url;
+    $('#bot-link-group').href = groupUrl;
+    $('#bot-link-code').textContent = code;
+    $('#bot-link-actions').classList.remove('hidden');
+    message.textContent = t('Found @{}. Open it and press Start, then come back here.', username);
+    while (botLink === link) {
+      const { chat, error } = await api(`/telegram-link/${code}`);
+      if (botLink !== link) return;
+      if (chat) {
+        for (const key of ['chatId', 'chatName', 'adminId']) {
+          botForm.elements[key].value =
+            { chatId: chat.id, chatName: chat.name, adminId: chat.adminId }[key] ?? '';
+        }
+        $('#bot-link-actions').classList.add('hidden');
+        message.textContent = t('Connected to {}. Press “Save”.', chat.name);
+        return;
+      }
+      if (error) message.textContent = translateMessage(error);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  } catch (error) {
+    if (botLink === link) message.textContent = error.message;
+  }
+}
+
+botForm.elements.telegramToken.addEventListener('input', (event) => {
+  if (/^\d+:[\w-]{30,}$/.test(event.target.value.trim())) startBotLink();
+});
+$('#bot-relink').addEventListener('click', startBotLink);
+for (const name of ['address', 'host']) {
+  botForm.elements[name].addEventListener('input', updateMailHelp);
+}
+
+botForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const fields = botForm.elements;
+  const { type } = botForm.dataset;
+  const payload = Object.fromEntries(new FormData(botForm));
+  payload.type = type;
+  payload.token =
+    { TELEGRAM: payload.telegramToken, EMAIL: payload.password }[type];
+  payload.payments = fields.payments.checked;
+  payload.alerts = fields.alerts.checked;
+  payload.minAmount = Number(payload.minAmount) || 0;
+  payload.reportHour = Number(payload.reportHour);
+  payload.port = Number(payload.port) || undefined;
+  const editing = editingBot;
+  let saved;
+  await submitForm(botForm, '#bot-form-error', async () => {
+    saved = await api(
+      editing ? `/bots/${encodeURIComponent(editing.name)}` : '/bots',
+      {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  });
+  if (!saved) return;
+  if (editing) showToast(t('Changes saved'));
+  else await testBot(saved.name);
+});
+
+async function testBot(name, button) {
+  if (button) button.disabled = true;
+  showToast(t('Sending a test message…'));
+  try {
+    const { ok, error } = await api(`/bots/${encodeURIComponent(name)}/test`, {
+      method: 'POST',
+    });
+    showToast(
+      ok
+        ? t('Test message sent, check that it arrived')
+        : t('Failed: {}', translateMessage(error)),
+      6000,
+    );
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function toggleBot(input) {
+  input.disabled = true;
+  try {
+    await api(`/bots/${encodeURIComponent(input.dataset.botToggle)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled: input.checked }),
+    });
+    showToast(input.checked ? t('Turned on') : t('Turned off'));
+    await refreshAll();
+  } catch (error) {
+    input.checked = !input.checked;
+    showToast(error.message);
+  } finally {
+    input.disabled = false;
+  }
+}
+
+async function deleteBot(name) {
+  if (!window.confirm(t('Delete "{}"? This cannot be undone.', name))) return;
+  try {
+    await api(`/bots/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    showToast(t('Deleted'));
+    await refreshAll();
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
 // ---------- Settings ----------
 const settingsForm = $('#settings-form');
 const intervalText = (seconds) => {
@@ -743,7 +1103,7 @@ function renderSettings({ version, scan }) {
     settingsForm.elements.continuousInterval,
     [10, 30, 60, 120, 300, 600, 1800],
     continuous_interval_in_sec,
-    [new Option(t('As set for each bank'), '')],
+    [new Option(t('Default (10 seconds)'), '')],
   );
   updateSettingsFields();
   // Only now does the form hold what the server has.
@@ -792,7 +1152,7 @@ document.querySelectorAll('[data-pref]').forEach((input) => {
   const key = input.dataset.pref;
   if (input.type === 'radio') input.checked = input.value === prefs.get(key);
   else {
-    setIntervals(input, [15, 30, 60, 300], undefined, [new Option(t('Off'), 0)]);
+    setIntervals(input, [5, 15, 30, 60, 300], undefined, [new Option(t('Off'), 0)]);
     input.value = prefs.get(key);
   }
   input.addEventListener('change', () => {
@@ -842,6 +1202,9 @@ async function submitForm(form, errorSelector, request) {
 function closeModals() {
   bankModal.classList.add('hidden');
   webhookModal.classList.add('hidden');
+  botModal.classList.add('hidden');
+  botLink = null;
+  editingBot = null;
   loginModal.classList.add('hidden');
   loginBankName = null;
   editingBankName = null;
@@ -903,6 +1266,39 @@ function renderConnectInfo(passwordLogin) {
     `claude mcp add --transport http mypay ${url} \\`,
     ...headers,
   ].join('\n');
+
+  const curl = (path, token, body, answer) =>
+    [
+      `curl -X POST ${location.origin}${path} \\`,
+      ...(passwordLogin
+        ? []
+        : [
+            '  -H "CF-Access-Client-Id: <client-id>" \\',
+            '  -H "CF-Access-Client-Secret: <client-secret>" \\',
+          ]),
+      `  -H "Authorization: Bearer <${token}>" \\`,
+      '  -H "Content-Type: application/json" \\',
+      `  -d '${JSON.stringify(body)}'`,
+      '',
+      ...answer,
+    ].join('\n');
+  $('#api-command').textContent = curl(
+    '/api/payment-requests',
+    'GATEWAY_API_TOKEN',
+    { amount: 50000, gatewayName: '<bank name>' },
+    [
+      '# 201 {"id":"...","qrUrl":"https://img.vietqr.io/...","description":"...","status":"pending",...}',
+    ],
+  );
+  $('#paid-command').textContent = curl(
+    '/api/public/check',
+    'webhook token',
+    { content: 'ORD123456', amount: 50000 },
+    [
+      '# 200 {"paid":true,"payment":{...}}  |  {"paid":false,"payment":null}',
+      `# ${t('401 wrong token · 400 invalid data · 503 bank error, try again later')}`,
+    ],
+  );
 }
 
 document.addEventListener('click', (event) => {
@@ -917,14 +1313,19 @@ document.addEventListener('click', (event) => {
   else if (dataset.webhookEdit) openWebhookModal(dataset.webhookEdit);
   else if (dataset.webhookTest) testWebhook(target);
   else if (dataset.webhookDelete) deleteWebhook(dataset.webhookDelete);
+  else if (dataset.botAdd) openBotModal(null, dataset.botAdd);
+  else if (dataset.botEdit) openBotModal(dataset.botEdit);
+  else if (dataset.botTest) testBot(dataset.botTest, target);
+  else if (dataset.botDelete) deleteBot(dataset.botDelete);
   else if ('closeModal' in dataset) closeModals();
 });
 
 document.addEventListener('change', (event) => {
   if (event.target.dataset.bankToggle) toggleBank(event.target);
+  if (event.target.dataset.botToggle) toggleBot(event.target);
 });
 
-[bankModal, webhookModal, loginModal].forEach((modal) =>
+[bankModal, webhookModal, botModal, loginModal].forEach((modal) =>
   modal.addEventListener('click', (event) => {
     if (event.target === modal) closeModals();
   }),

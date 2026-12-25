@@ -61,7 +61,7 @@ impl App {
         let checkout = Checkout::new(settings.clone(), gates.clone(), hub);
 
         jobs.start(webhooks.clone(), bots.clone());
-        bots.start(gates.clone());
+        bots.start(&gates, payments.clone());
         gates.start(gate_configs);
 
         Ok(Arc::new(Self {
@@ -101,11 +101,10 @@ impl Events for Hub {
     }
 
     fn gate_failing(&self, name: &str, error: &str) {
-        self.bots
-            .announce(format!("Gateway {name} has error streak, error: {error}"));
+        self.bots.alert("⚠️ Gateway {} has a problem: {}", &[name, error]);
     }
 
     fn gate_recovered(&self, name: &str) {
-        self.bots.announce(format!("Gateway {name} has recovered"));
+        self.bots.alert("✅ Gateway {} works again", &[name]);
     }
 }

@@ -302,7 +302,7 @@ async fn scan_settings() {
     let server = start(&[("PAYMENT_FAST_SCAN_INTERVAL_SEC", "7")]);
     let first = json!({
         "order_interval_in_sec": 7.0,
-        "continuous": false,
+        "continuous": true,
         "continuous_interval_in_sec": null,
     });
     assert_eq!(server.get("/api/admin/settings").await.json()["scan"], first);
@@ -404,6 +404,8 @@ fn nothing_is_left_untranslated() {
         "NGUYEN VAN A",
         "shop_main",
         "vcb_1",
+        "@BotFather",
+        "you@gmail.com",
         "https://shop.example.com/api/mypay",
         "Vietcombank",
         "MB Bank",
@@ -502,9 +504,30 @@ async fn a_payment_from_request_to_webhook() {
         ("?gate=VCBBANK", 0),
         ("?limit=abc", 1),
         ("?limit=-3", 1),
+        ("?from=2020-01-01&to=2020-12-31", 0),
     ] {
         let path = format!("/api/admin/transactions{query}");
         assert_eq!(count(server.get(&path).await), expected, "{query}");
+    }
+    let stats = server.get("/api/admin/stats").await.json();
+    let days = stats.as_array().unwrap();
+    assert_eq!(
+        (days.len(), &days[29]["count"], &days[29]["amount"]),
+        (30, &json!(1), &json!(50000))
+    );
+    for query in [
+        "from=2026-01-02&to=2026-01-01",
+        "from=2026-01-01",
+        "from=x&to=y",
+        "from=1000-01-01&to=2026-01-01",
+    ] {
+        for path in ["stats", "transactions"] {
+            assert_eq!(
+                server.get(&format!("/api/admin/{path}?{query}")).await.status,
+                400,
+                "{query}"
+            );
+        }
     }
     let jobs = server.get("/api/admin/jobs").await.json();
     assert_eq!(
@@ -518,6 +541,42 @@ async fn a_payment_from_request_to_webhook() {
         server.call("POST", &retry("a%2Fb"), Value::Null).await.status,
         404
     );
+}
+
+#[tokio::test]
+async fn bots_keep_their_secrets() {
+    let server = start(&[]);
+    let url = "https://discord.com/api/webhooks/123/private-token";
+    let bot = json!({ "type": "DISCORD", "discordUrl": url, "enabled": false });
+    let created = server.call("POST", "/api/admin/bots", bot).await;
+    assert_eq!(
+        (created.status, &created.json()["name"]),
+        (201, &json!("discord_1"))
+    );
+    let edited = json!({ "discordUrl": "", "reportHour": 21 });
+    let edited = server.call("PATCH", "/api/admin/bots/discord_1", edited).await;
+    assert_eq!((edited.status, &edited.json()["reportHour"]), (200, &json!(21)));
+    let list = server.get("/api/admin/bots").await;
+    for answer in [&created, &edited, &list] {
+        assert!(!answer.text.contains("private-token"));
+    }
+    assert!(server.config().contains("private-token"));
+
+    let link = json!({ "token": "not a token" });
+    assert_eq!(
+        server.call("POST", "/api/admin/telegram-link", link).await.status,
+        400
+    );
+    assert_eq!(server.get("/api/admin/telegram-link/abc").await.status, 404);
+    let deleted = server
+        .call("DELETE", "/api/admin/bots/discord_1", Value::Null)
+        .await;
+    assert_eq!(deleted.status, 200);
+    assert_eq!(server.get("/api/admin/bots").await.json(), json!([]));
+    let missing = server
+        .call("POST", "/api/admin/bots/discord_1/test", Value::Null)
+        .await;
+    assert_eq!(missing.status, 404);
 }
 
 #[tokio::test]
@@ -574,7 +633,6 @@ async fn banks_keep_their_secrets() {
         ("name", json!(5)),
         ("name", json!(null)),
         ("type", json!("TEST")),
-        ("type", json!("TRON_USDT_BLOCKCHAIN")),
         ("password", json!("")),
         ("account", json!("")),
         ("account", json!(null)),

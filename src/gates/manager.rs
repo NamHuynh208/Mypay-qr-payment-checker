@@ -13,13 +13,15 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 // BIDV drops a session after 5 idle minutes; each drop costs the owner a login.
 const KEEP_ALIVE: Duration = Duration::from_secs(2 * 60);
+/// Errors in a row before the owner is told; one lost connection is not an outage.
+const OUTAGE: u32 = 6;
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// What the gateways report to the rest of the app.
@@ -27,6 +29,7 @@ pub trait Events: Send + Sync {
     /// Transfers seen in a scan; most of them are already known. False when they
     /// could not be stored, so nobody was told about them.
     fn transfers_seen(&self, payments: &[Payment]) -> bool;
+    /// Once per outage: several errors in a row, or a login only the owner can do.
     fn gate_failing(&self, _name: &str, _error: &str) {}
     fn gate_recovered(&self, _name: &str) {}
 }
@@ -79,6 +82,8 @@ struct Gate {
     running_scan: Mutex<Option<Scan>>,
     cron_on: tokio::sync::watch::Sender<bool>,
     cron_started: AtomicBool,
+    /// Errors since the bank last answered.
+    errors: AtomicU32,
     keep_alive_started: AtomicBool,
     closed: CancellationToken,
 }
@@ -100,6 +105,7 @@ impl Gate {
             running_scan: Mutex::default(),
             cron_on: tokio::sync::watch::channel(false).0,
             cron_started: AtomicBool::new(false),
+            errors: AtomicU32::new(0),
             keep_alive_started: AtomicBool::new(false),
             closed,
         }
@@ -241,17 +247,17 @@ impl GateManager {
     pub fn targets(&self) -> Vec<PaymentTarget> {
         self.all()
             .iter()
-            .filter_map(|gate| {
-                let (bank_id, bank_name) = gate.config.gate_type.bank()?;
+            .map(|gate| {
+                let (bank_id, bank_name) = gate.config.gate_type.bank();
                 let own_bank_id = gate.config.bank_id.clone().filter(|id| !id.is_empty());
-                Some(PaymentTarget {
+                PaymentTarget {
                     gateway_name: gate.config.name.clone(),
                     gate_type: gate.config.gate_type,
                     bank_id: own_bank_id.unwrap_or_else(|| bank_id.to_string()),
                     bank_name: bank_name.to_string(),
                     account_no: gate.config.account.clone(),
                     account_name: gate.config.account_name.clone().unwrap_or_default(),
-                })
+                }
             })
             .collect()
     }
@@ -458,18 +464,21 @@ impl GateManager {
         let mut cron_on = gate.cron_on.subscribe();
         let mut scan = self.scan.subscribe();
         let mut error_streak = 0;
-        let mut failing = false;
         loop {
             tokio::select! {
                 () = gate.closed.cancelled() => return,
                 _ = cron_on.wait_for(|on| *on) => {}
             }
+            if !gate.connected.load(Ordering::SeqCst) {
+                // Asking the bank is pointless until the owner logs in.
+                if !gate.sleep(Duration::from_secs(5)).await {
+                    return;
+                }
+                continue;
+            }
             let pause = match self.scan_gate(&gate).await {
                 Ok(payments) => {
                     self.events.transfers_seen(&payments);
-                    if std::mem::take(&mut failing) {
-                        self.events.gate_recovered(name);
-                    }
                     error_streak = 0;
                     let interval = scan.borrow_and_update().continuous_interval_in_sec;
                     Duration::from_secs_f64(interval.unwrap_or(gate.config.repeat_interval_in_sec))
@@ -479,8 +488,6 @@ impl GateManager {
                     tracing::error!("[{name}] Scheduled scan failed ({error_streak}): {error}");
                     if error_streak > 5 {
                         error_streak = 0;
-                        failing = true;
-                        self.events.gate_failing(name, &error.message);
                         Duration::from_secs(5 * 60)
                     } else {
                         Duration::from_secs(10)
@@ -565,10 +572,29 @@ impl GateManager {
     }
 
     fn set_status(&self, gate: &Gate, state: GateState, message: Option<String>) {
-        let mut statuses = self.statuses.lock().unwrap();
-        // A replaced gateway may still finish work under the same name.
-        if !gate.closed.is_cancelled() {
-            statuses.insert(gate.config.name.clone(), GateStatus::new(state, message));
+        let name = &gate.config.name;
+        {
+            let mut statuses = self.statuses.lock().unwrap();
+            // A replaced gateway may still finish work under the same name.
+            if gate.closed.is_cancelled() {
+                return;
+            }
+            statuses.insert(name.clone(), GateStatus::new(state, message.clone()));
+        }
+        if state == GateState::Ready && gate.errors.swap(0, Ordering::SeqCst) >= OUTAGE {
+            self.events.gate_recovered(name);
+        }
+        if state == GateState::Error {
+            let more = if gate.connected.load(Ordering::SeqCst) {
+                1
+            } else {
+                OUTAGE
+            };
+            let before = gate.errors.fetch_add(more, Ordering::SeqCst);
+            if before < OUTAGE && before + more >= OUTAGE {
+                self.events
+                    .gate_failing(name, message.as_deref().unwrap_or_default());
+            }
         }
     }
 }
@@ -778,7 +804,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn interactive_login_waits_for_the_owner() {
-        let (manager, _) = manager(false);
+        let (manager, log) = manager(false);
         let bank = OtpBank::default();
         let (scans, logins) = (bank.scans.clone(), bank.logins.clone());
         manager.add_for_test(GateConfig::for_test(GateType::Bidv), Box::new(bank));
@@ -814,6 +840,15 @@ mod tests {
         assert_eq!(scans.load(Ordering::SeqCst), 3);
         assert_eq!(logins.load(Ordering::SeqCst), 2);
         assert!(!manager.login_state("gate_1").unwrap().connected);
+        // Told when the login was missing and again when the bank dropped it.
+        assert_eq!(log.failing.load(Ordering::SeqCst), 2);
+        assert_eq!(log.recovered.load(Ordering::SeqCst), 1);
+
+        // Continuous scans wait for the owner too.
+        manager.start_all_cron();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(scans.load(Ordering::SeqCst), 3);
+        assert_eq!(log.failing.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test(start_paused = true)]

@@ -7,6 +7,7 @@ form.addEventListener('submit', async (event) => {
   const submit = form.querySelector('button');
   submit.disabled = true;
   errorElement.classList.add('hidden');
+  form.elements.password.removeAttribute('aria-invalid');
   try {
     const response = await fetch('/api/login', {
       method: 'POST',
@@ -22,9 +23,15 @@ form.addEventListener('submit', async (event) => {
   } catch (error) {
     errorElement.textContent = error.message;
     errorElement.classList.remove('hidden');
+    form.elements.password.setAttribute('aria-invalid', 'true');
+    form.elements.password.select();
   } finally {
     submit.disabled = false;
   }
+});
+
+document.querySelector('#show-password').addEventListener('change', (event) => {
+  form.elements.password.type = event.target.checked ? 'text' : 'password';
 });
 
 document.querySelector('#language').addEventListener('click', () => {

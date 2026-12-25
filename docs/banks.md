@@ -16,10 +16,8 @@ The easiest way is to press **Add bank** on the dashboard. This page is for peop
 | BIDV        | API + captcha          | Encrypted API | First login approved in the BIDV app |
 | OCB         | API + OTP or approval  | API           | Press **Connect** on the dashboard |
 | Timo        | API + OTP once         | API           | Press **Connect** on the dashboard |
-| USDT TRC20  | None                   | TronGrid      | A TRON wallet address |
-| USDT BEP20  | API key                | Etherscan V2  | A wallet address and an Etherscan API key |
 
-The dashboard manages the bank gateways. USDT gateways are set in `config/config.yml` only, do not appear among the VietQR accounts, and need `GATEWAY_AUTO_CRON=true` to detect transfers on their own.
+You can manage all of them on the dashboard.
 
 ## Settings file
 
@@ -38,9 +36,9 @@ gateways: {}
 | ----------------------------- | --------------------------- | ------- |
 | `type`                        | Yes                         | Gateway type. |
 | `enabled`                     | No                          | `false` keeps the gateway off. Default `true`. |
-| `login_id`                    | Except Techcombank and USDT | Internet Banking username, or the KeyShare for VPBank. Recommended for Techcombank on a server. |
-| `password`                    | Except Techcombank and TRON | Bank password, sharing PIN (VPBank) or Etherscan API key (BEP20). Recommended for Techcombank on a server. |
-| `account`                     | Yes                         | Receiving account number or wallet address. |
+| `login_id`                    | Except Techcombank          | Internet Banking username, or the KeyShare for VPBank. Recommended for Techcombank on a server. |
+| `password`                    | Except Techcombank          | Bank password, or the sharing PIN for VPBank. Recommended for Techcombank on a server. |
+| `account`                     | Yes                         | Receiving account number. |
 | `account_name`                | No                          | Account holder shown on the dashboard and in the VietQR. |
 | `bank_id`                     | No                          | Bank BIN used for the VietQR. |
 | `device_id`                   | TPBank, Vietcombank         | ID of the verified browser or device. |
@@ -240,26 +238,6 @@ These gateways follow the banks' web APIs and have not been tried with a real ac
 - After connecting, Mypay scans every 2 minutes to keep the session alive. Sessions live in memory: press **Connect** again after a restart or after editing the gateway.
 - **BIDV:** `login_id` is your phone number. Opening the BIDV app ends the web session. The approved browser is remembered in `.browser-data/bidv-<name>.json`.
 - **Timo:** blocks the IP addresses of some cloud providers (Oracle Cloud gets HTTP 403), so Mypay must run on a network that is not blocked.
-
-## USDT
-
-```yml
-gateways:
-  tron_usdt_1:
-    type: 'TRON_USDT_BLOCKCHAIN'
-    account: 'TRC20_WALLET_ADDRESS'
-    repeat_interval_in_sec: 30
-    get_transaction_day_limit: 14
-  bep20_usdt_1:
-    type: 'BEP20_USDT_BLOCKCHAIN'
-    account: 'BEP20_WALLET_ADDRESS'
-    password: 'ETHERSCAN_API_KEY'
-    repeat_interval_in_sec: 30
-    get_transaction_day_limit: 14
-    get_transaction_count_limit: 100
-```
-
-Amounts are converted to VND with Binance P2P rates. That outside source can change or be unavailable.
 
 ## Proxies
 

@@ -1,5 +1,5 @@
-//! The HTTP client for banks, webhooks and bots. It speaks TLS and HTTP/2 like
-//! Chrome, because some banks reject anything else, and adds no headers of its own.
+//! The HTTP client for banks and webhooks. It speaks TLS and HTTP/2 like Chrome,
+//! because some banks reject anything else, and adds no headers of its own.
 use crate::proxy::ProxyConfig;
 use anyhow::Result;
 use std::time::Duration;
@@ -34,6 +34,15 @@ pub fn builder(proxy: Option<&ProxyConfig>) -> Result<ClientBuilder> {
 
 pub fn client(proxy: Option<&ProxyConfig>) -> Result<Client> {
     Ok(builder(proxy)?.build()?)
+}
+
+/// Without imitating Chrome: Discord answers 403 (code 40333) to programs that do.
+pub fn plain_client() -> Result<Client> {
+    Ok(Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(60))
+        .no_proxy()
+        .build()?)
 }
 
 /// Fails on anything but 2xx, with the message axios used.

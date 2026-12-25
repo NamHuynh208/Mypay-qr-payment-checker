@@ -6,7 +6,8 @@ The structure of Mypay and the technical rules to know before changing it.
 
 - Language: Rust stable, edition 2021 (`Cargo.toml`).
 - HTTP server: Axum (`src/web/`).
-- HTTP client with Chrome's TLS fingerprint: `wreq` (`src/http.rs`).
+- HTTP client with Chrome's TLS fingerprint: `wreq` (`src/http.rs`). Bots use
+  `plain_client()` without it, because Discord rejects it.
 - Browser automation (MB Bank, ACB, Techcombank): `chromiumoxide` (`src/browser.rs`)
   with an installed Chrome, Chromium or Edge (or `CHROME_PATH`).
 - VCB captcha: `tract-onnx` with the model `assets/vcb_captcha.onnx`, embedded in the binary.
@@ -67,7 +68,7 @@ With `cargo run`:
 
 ```dotenv
 PORT=3001
-GATEWAY_AUTO_CRON=false
+GATEWAY_AUTO_CRON=true
 GATEWAY_PRELOGIN=true
 PAYMENT_CHECK_TIMEOUT_SEC=30
 PAYMENT_CHECK_INTERVAL_SEC=15
@@ -105,8 +106,7 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 - `src/gates/manager.rs`: `GateManager`, cron, pre-login (`warm_up`), `keep_alive`,
   protection against duplicate scans (`running_scan`), `GateState` and `simulate_payment`.
 - `src/gates/simulator.rs`: the in-memory `test_bank` when `SIMULATOR=true`.
-- `src/gates/*`: one implementation per bank, `exchange.rs` (Binance P2P rate),
-  `vcb_crypto.rs`, `vcb_captcha.rs`.
+- `src/gates/*`: one implementation per bank, `vcb_crypto.rs`, `vcb_captcha.rs`.
 
 `Bank::history(&mut self, cx: &GateContext)` returns `Result<Vec<Payment>>` with
 `Payment` (`src/types.rs`):
@@ -162,7 +162,7 @@ GateManager / Checkout
   -> Events::transfers_seen() (Hub)
   -> Payments::add() (one SQLite transaction: store new payments + create a NewJob per webhook and bot)
   -> Jobs::wake()
-  -> background workers send HTTP to webhooks, Telegram and Discord
+  -> background workers deliver to webhooks, Telegram, Discord and email
 ```
 
 `Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite,
@@ -199,8 +199,15 @@ is not a credential.
   deleted after 72 hours and `failed` jobs after 720 hours.
 - `src/webhooks.rs`: load, save, remove and test webhooks, filter by `Conditions`
   (`fancy_regex` imitates JavaScript's `RegExp(..., 'gmi')`), constant-time token comparison.
-- `src/bots.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise) and
-  Discord webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token).
+- `src/bots/mod.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise), Discord
+  webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token) and email, edited
+  through `/api/admin/bots`. One `Listener` per Telegram token, however many entries use it.
+  `start_link()` finds the chat of a new bot from a one-time code (`/api/admin/telegram-link`).
+- `src/bots/text.rs`: message texts, translated through `public/vi.json` like the dashboard.
+- `src/bots/mail.rs`: SMTP through `lettre`, always encrypted. A stored password is never sent
+  to another server or login than the one it was entered for.
+- `Events::gate_failing` fires once per outage from `GateManager::set_status()`: 6 errors in a
+  row, or a login only the owner can do. `gate_recovered` follows when the bank answers again.
 
 ### Simulator and integration guide
 
@@ -280,13 +287,6 @@ is not a credential.
 - Timo (`src/gates/timo.rs`): `APP_VERSION` must match the Timo web app, otherwise it
   answers code 6777.
 
-### USDT (`src/gates/usdt_tron.rs`, `src/gates/usdt_bep20.rs`, `src/gates/exchange.rs`)
-
-- TRON uses TronGrid. BEP20 uses Etherscan V2 (`password` is the API key).
-- Both convert USDT to VND through Binance P2P (cached for 5 minutes).
-- They are not in `GateType::bank()`, so they do not appear in the VietQR targets.
-  Watching them continuously needs `GATEWAY_AUTO_CRON=true`.
-
 ## Configuration invariants
 
 The schema is checked in `GateConfig::parse` (`src/gates/config.rs`) and
@@ -297,8 +297,7 @@ The schema is checked in `GateConfig::parse` (`src/gates/config.rs`) and
 - `repeat_interval_in_sec`: 1-120.
 - `get_transaction_day_limit`: 1-100, default 14.
 - `get_transaction_count_limit`: 1-100, default 100.
-- Every bank except `TECHCOMBANK`, `TRON_USDT_BLOCKCHAIN` and `BEP20_USDT_BLOCKCHAIN`
-  needs `login_id` and `password`.
+- Every bank except `TECHCOMBANK` needs `login_id` and `password`.
 - `TPBANK` and `VCBBANK` need `device_id`.
 - `user_agent` is at most 500 characters, `account_name` 50 and `bank_id` 20.
 
@@ -312,8 +311,7 @@ When adding a field:
 
 ## Adding a gateway
 
-1. Add a variant to `GateType` (`src/types.rs`), and update `GateType::bank()` if it is
-   used for VietQR.
+1. Add a variant to `GateType` (`src/types.rs`), with its BIN in `GateType::bank()`.
 2. Create a module in `src/gates/` that implements the `Bank` trait.
 3. Register it in `create_bank()` (`src/gates/mod.rs`) and add validation to `GateConfig`
    (`src/gates/config.rs`).

@@ -1,57 +1,90 @@
-# Telegram and Discord bots
+# Notifications: Telegram, Discord and email
 
-After changing `bots` in `config/config.yml`, run `docker compose restart app` (Docker) or `./mypay install` (app).
+Open **Notifications** (**Thông báo**) on the dashboard and choose Telegram, Discord or Email. Changes apply at once, and Mypay sends a test message after you add one. Add as many as you like, for example one Telegram group for the staff and one mailbox for yourself.
+
+Each of them can tell you about:
+
+- **New payments**, all of them or only from an amount, or only those matching a description or account regex.
+- **Bank errors**: once when a bank fails 6 times in a row or needs you to log in again, and once when it works again.
+- **The report of the day**: how much each account received, at the hour you choose (Vietnam time).
+
+Messages are in Vietnamese or English.
 
 ## Telegram
 
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name.
+2. Paste the token it gives you into Mypay.
+3. Press **Open the bot** and then **Start**, or press **Add it to a group**. Mypay finds the chat by itself.
+4. Press **Save**.
+
+For a channel, make the bot an administrator and post the code shown by Mypay in the channel.
+
+Commands, for the connected chat:
+
+| Command | Answer |
+| ------- | ------ |
+| `/today` | Money received today, per account |
+| `/week` | Money received in the last 7 days |
+| `/latest` | The 5 latest transactions |
+| `/banks` | Status of each bank |
+| `/pause 10` | Pause continuous scans for 10 minutes (5 by default, 60 at most) |
+| `/resume` | Resume the scans |
+| `/chatid`, `/userid` | The IDs for `config.yml`, for anyone |
+
+Everybody in a connected group can read the payments with these commands. `/pause` and `/resume` (also `/stopCron` and `/startCron`) only work for the person who connected the bot and for users in `admin_ids`. When the pause ends, scanning starts even if it was turned off in **Settings**.
+
+Only one program can read a Telegram bot, so do not use the same bot for something else. Without `SERVICE_DOMAIN`, Mypay asks Telegram for messages. With it, Mypay registers `https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>`; the domain needs valid HTTPS and must point to Mypay.
+
+## Discord
+
+In Discord, open **Edit channel → Integrations → Webhooks → New webhook**, press **Copy webhook URL** and paste it into Mypay. A Discord webhook only sends messages, it has no commands.
+
+## Email
+
+**Gmail** does not accept your normal password here. Turn on 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords) and paste it. Gmail limits how many emails an account may send in a day (about 500), so use Telegram for a busy shop.
+
+**Mail on your own domain**: enter the address and the password of the mailbox. Mypay tries `smtp.` and `mail.` of the domain on ports 465 and 587. If it finds nothing, open **More options** and enter the mail server your provider gives you:
+
+| Provider | Mail server | Port |
+| -------- | ----------- | ---- |
+| Google Workspace | `smtp.gmail.com`, with an app password | 465 |
+| Zoho Mail | `smtp.zoho.com` | 465 |
+| cPanel and most hosting companies | `mail.your-domain.com` | 465 |
+
+The connection is always encrypted. Microsoft 365 and Outlook.com no longer accept passwords for this, so they do not work.
+
+## In config.yml
+
+The dashboard writes the `bots` section of `config/config.yml`. You can also edit it by hand and restart Mypay (`docker compose restart app`, or `./mypay install` for the app):
+
 ```yml
 bots:
-  telegram_payment:
+  telegram_1:
     type: 'TELEGRAM'
     token: 'BOT_TOKEN'
     chat_chanel_id: 'CHAT_ID'
-    conditions:
+    language: vi # or en, the default
+    payments: true
+    alerts: true
+    min_amount: 100000 # optional
+    report_hour: 21 # optional, 0-23
+    conditions: # optional
       content_regex: '.*'
       account_regex: '.*'
     admin_ids:
       - 'TELEGRAM_USER_ID'
-```
-
-The field really is spelled `chat_chanel_id`; it is kept for existing settings files.
-
-Commands:
-
-- `/chatid`: show the chat ID.
-- `/userid`: show the user ID.
-- `/stopCron`: pause polling of every gateway for 5 minutes.
-- `/stopCron 10`: pause polling for 10 minutes, 60 at most.
-- `/startCron`: resume polling.
-
-`/stopCron` and `/startCron` only work for users listed in `admin_ids`. When the pause ends, polling starts even if `GATEWAY_AUTO_CRON=false`.
-
-Without `SERVICE_DOMAIN`, the bot uses Telegram polling. With it, Mypay registers this webhook:
-
-```text
-https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>
-```
-
-The domain needs valid HTTPS and must point to Mypay.
-
-## Discord
-
-Create a Discord webhook and split its URL:
-
-```text
-https://discord.com/api/webhooks/<WEBHOOK_ID>/<WEBHOOK_TOKEN>
-```
-
-```yml
-bots:
-  discord_payment:
+  discord_1:
     type: 'DISCORD'
     chat_chanel_id: 'WEBHOOK_ID'
     token: 'WEBHOOK_TOKEN'
-    conditions:
-      content_regex: '.*'
-      account_regex: '.*'
+  email_1:
+    type: 'EMAIL'
+    password: 'APP_PASSWORD'
+    mail:
+      address: 'you@gmail.com'
+      host: 'smtp.gmail.com'
+      port: 465 # any other port uses STARTTLS
+      to: ['you@gmail.com', 'staff@example.com']
 ```
+
+The field really is spelled `chat_chanel_id`; it is kept for existing settings files.

@@ -1,7 +1,7 @@
 // Theme and language, applied before the page is drawn. The server puts `const VI`
 // (public/vi.json: English text -> Vietnamese) in front of this file.
 (() => {
-  const defaults = { lang: 'vi', theme: 'system', refresh: '30' };
+  const defaults = { lang: 'vi', theme: 'system', refresh: '5' };
   // Taken now: the demo later swaps window.localStorage for one in memory.
   let storage;
   try {

@@ -1,8 +1,16 @@
+# Easier on the dashboard, page Notifications.
 bots:
   test_telegram_bot:
     type: 'TELEGRAM'
     token: '--'
     chat_chanel_id: '222'
+    # Optional, for every type:
+    # enabled: true
+    # language: vi # or en, the default
+    # payments: true
+    # alerts: true # when a bank stops working or works again
+    # min_amount: 100000
+    # report_hour: 21 # summary of the day, 0-23 in Vietnam
     conditions:
       content_regex: '.*?'
       account_regex: '.*?'
@@ -17,6 +25,14 @@ bots:
     conditions:
       content_regex: '.*?'
       account_regex: '.*?'
+  test_email:
+    type: 'EMAIL'
+    token: '--' # password of the mailbox; Gmail needs an app password
+    mail:
+      address: 'you@gmail.com'
+      host: 'smtp.gmail.com'
+      port: 465
+      to: ['you@gmail.com']
 webhooks:
   test_webhook:
     url: 'http://localhost:4000/api/payment/callback'
@@ -109,15 +125,11 @@ gateways:
     repeat_interval_in_sec: 10
     get_transaction_day_limit: 14
     get_transaction_count_limit: 100
-  tron_usdt_1:
-    type: 'TRON_USDT_BLOCKCHAIN'
-    account: 'WALLET_ADDRESS'
-    repeat_interval_in_sec: 10
 
 # Written by Settings on the dashboard. Without this section, GATEWAY_AUTO_CRON
 # and PAYMENT_FAST_SCAN_INTERVAL_SEC are used.
 # settings:
 #   scan:
 #     order_interval_in_sec: 5 # while a payment is expected: 3-60, 0 turns it off
-#     continuous: false # scan all the time
+#     continuous: true # scan all the time
 #     continuous_interval_in_sec: null # 5-3600, null uses repeat_interval_in_sec

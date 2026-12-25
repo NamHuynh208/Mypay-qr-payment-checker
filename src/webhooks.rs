@@ -88,6 +88,28 @@ impl Conditions {
         }
     }
 
+    /// From the dashboard: blank matches everything, a broken regex is refused.
+    pub fn from_input(content: Option<String>, account: Option<String>) -> Result<Self> {
+        let pattern = |text: Option<String>| {
+            text.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(".*")
+                .to_owned()
+        };
+        let conditions = Conditions::new(pattern(content), pattern(account));
+        for (regex, pattern) in conditions
+            .compiled
+            .iter()
+            .zip([&conditions.content_regex, &conditions.account_regex])
+        {
+            if regex.is_none() {
+                return Err(AppError::bad_request(format!("Invalid regex: {pattern}")));
+            }
+        }
+        Ok(conditions)
+    }
+
     /// Same as JavaScript `new RegExp(pattern, 'gmi')` on content and account.
     pub fn matches(&self, payment: &Payment) -> bool {
         self.compiled
@@ -262,23 +284,7 @@ impl Webhooks {
             .map(str::to_owned)
             .or_else(|| existing.map(|h| h.token))
             .ok_or_else(|| AppError::bad_request("A token is required"))?;
-        let pattern = |text: Option<String>| {
-            text.as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(".*")
-                .to_owned()
-        };
-        let conditions = Conditions::new(pattern(input.content_regex), pattern(input.account_regex));
-        for (regex, pattern) in conditions
-            .compiled
-            .iter()
-            .zip([&conditions.content_regex, &conditions.account_regex])
-        {
-            if regex.is_none() {
-                return Err(AppError::bad_request(format!("Invalid regex: {pattern}")));
-            }
-        }
+        let conditions = Conditions::from_input(input.content_regex, input.account_regex)?;
         let hook = Webhook {
             name: name.into(),
             url: url.into(),

@@ -25,7 +25,6 @@ body:
         - BIDV
         - OCB
         - Timo
-        - USDT
     validations:
       required: true
   - type: input

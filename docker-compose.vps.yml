@@ -11,7 +11,7 @@ services:
       CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
       # A container has no screen to show the browser on.
       TECHCOMBANK_HEADLESS: "${TECHCOMBANK_HEADLESS:-true}"
-      GATEWAY_AUTO_CRON: "false"
+      GATEWAY_AUTO_CRON: "true"
       GATEWAY_PRELOGIN: "false"
       ACB_MANUAL_LOGIN: "false"
       ACB_SAFEKEY_CONSOLE: "true"

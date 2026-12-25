@@ -10,6 +10,9 @@ Will be released as 0.2.0.
 
 - `/admin/queues`, a built-in page for webhook and bot deliveries with a **Send again** button.
 - A **Settings** page on the dashboard: Vietnamese or English, light or dark mode, automatic refresh, and how often the banks are scanned. Scan settings apply without a restart.
+- A **Notifications** page that sends payments, bank errors and a daily report to Telegram, Discord or email (Gmail or your own domain). Telegram finds the chat by itself and answers `/today`, `/week`, `/latest` and `/banks`.
+- The webhook page also explains the API, with commands ready to copy. The MCP page is only about AI tools.
+- The cash flow and the transactions can be shown for a day, a week, a month or any dates.
 - Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
 - `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
 
@@ -22,10 +25,16 @@ Will be released as 0.2.0.
 - MB Bank, ACB and Techcombank use the Chrome, Chromium or Edge already on the machine (or `CHROME_PATH`) instead of Playwright.
 - Invalid bank settings on the dashboard answer `400` with a reason instead of `500`.
 - Every method of the embedded `createMypay()` returns a `Promise`, including `stop()`. Vietcombank no longer needs `solveCaptcha`.
+- The dashboard is blue instead of green, with less rounded corners and a new logo. The layout
+  follows the browser zoom from 50% to 300%, and the side bar stays in place while scrolling and shows the name of each button when you point at it.
+- Banks are scanned all the time by default, not only while a payment is expected. Turn it off in **Settings** or with `GATEWAY_AUTO_CRON=false`.
+- Bank errors are reported once per outage, also when continuous scans are off or a bank needs you to log in again.
+- The login page has a new layout for computers, tablets and phones, and can show the password.
 - API messages, logs and documentation are in English. The dashboard stays in Vietnamese by default and can be switched to English.
 
 ### Removed
 
+- The USDT gateways (`TRON_USDT_BLOCKCHAIN`, `BEP20_USDT_BLOCKCHAIN`). A USDT transfer carries no order code, so it could never confirm an order. Delete them from `config.yml`, or Mypay will not start.
 - Redis, BullMQ, Bull Board, `vcb-sidecar`, Playwright and `docker-compose.dev.yml`.
 - The variables `DISABLE_SYNC_REDIS`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` and `VCB_SIDECAR_URL` are ignored.
 
