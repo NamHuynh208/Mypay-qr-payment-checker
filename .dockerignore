@@ -6,3 +6,4 @@
 !public/
 !assets/
 !LICENSE
+!scripts/docker-entrypoint.sh

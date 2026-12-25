@@ -299,10 +299,12 @@ impl Tab {
         if headless {
             config = config.arg("headless=new");
         }
+        // Chromium refuses to start as root with its sandbox, and in most containers.
         #[cfg(target_os = "linux")]
-        if fs::read_to_string("/proc/self/status")?
-            .lines()
-            .any(|line| line.starts_with("Uid:") && line.split_whitespace().nth(2) == Some("0"))
+        if std::env::var("CHROME_SANDBOX").is_ok_and(|value| value == "false")
+            || fs::read_to_string("/proc/self/status")?
+                .lines()
+                .any(|line| line.starts_with("Uid:") && line.split_whitespace().nth(2) == Some("0"))
         {
             config = config.no_sandbox();
         }

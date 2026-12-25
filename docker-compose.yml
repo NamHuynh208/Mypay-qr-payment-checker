@@ -7,6 +7,9 @@ services:
     restart: unless-stopped
     init: true
     shm_size: 1gb
+    # Lets Chromium use its own, stricter sandbox. Without this line it runs without one.
+    security_opt:
+      - seccomp=unconfined
     volumes:
       # Mount the directory because Mypay replaces config.yml by rename.
       - ./config:/app/config

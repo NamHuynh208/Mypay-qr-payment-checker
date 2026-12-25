@@ -3,6 +3,9 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    # Lets Chromium use its own, stricter sandbox. Without this line it runs without one.
+    security_opt:
+      - seccomp=unconfined
     env_file:
       - ${GATEWAY_ENV_FILE:-.env.vps}
     environment:

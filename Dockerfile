@@ -25,5 +25,7 @@ ENV CHROME_PATH=/usr/bin/chromium MYPAY_HOST=0.0.0.0
 WORKDIR /app
 COPY --from=build /mypay /usr/local/bin/mypay
 COPY LICENSE ./
+COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/
 HEALTHCHECK CMD ["mypay", "healthcheck"]
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["mypay"]
