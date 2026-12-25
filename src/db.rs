@@ -1,0 +1,90 @@
+use anyhow::{ensure, Result};
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// The SQLite file next to config.yml: received payments and the job queue.
+pub struct Db {
+    pub(crate) connection: Mutex<Connection>,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(path)?;
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(connection: Connection) -> Result<Self> {
+        connection.busy_timeout(Duration::from_secs(5))?;
+        // WAL is unsafe on some Docker bind mounts.
+        connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        ensure!(version <= 1, "Unsupported mypay.db version: {version}");
+        if version == 0 {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE payments (
+                    transaction_id TEXT PRIMARY KEY NOT NULL,
+                    date INTEGER NOT NULL,
+                    payment TEXT NOT NULL
+                 );
+                 CREATE INDEX payments_date ON payments(date);
+                 CREATE TABLE jobs (
+                    kind TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    payment TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'waiting',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    error TEXT,
+                    updated INTEGER NOT NULL,
+                    due INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(kind, id)
+                 );
+                 CREATE INDEX jobs_due ON jobs(kind, state, due);
+                 CREATE INDEX jobs_updated ON jobs(updated);
+                 PRAGMA user_version=1;
+                 COMMIT;",
+            )?;
+        }
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_file_with_durable_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mypay.db");
+        let db = Db::open(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let conn = db.connection.lock().unwrap();
+        let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "delete");
+        for (key, value) in [("synchronous", 2), ("busy_timeout", 5000), ("user_version", 1)] {
+            assert_eq!(
+                conn.query_row(&format!("PRAGMA {key}"), [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                value
+            );
+        }
+    }
+}

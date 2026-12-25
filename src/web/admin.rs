@@ -1,0 +1,265 @@
+use super::Web;
+use crate::error::{AppError, Result};
+use crate::gates::config::{GateConfig, DEFAULT_VCB_USER_AGENT};
+use crate::gates::login::LoginState;
+use crate::gates::manager::{GateState, GateStatus};
+use crate::types::{js_string, vn_now, vn_zone, GateType, Payment};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use serde_norway::{Mapping, Value as Yaml};
+
+/// A bank as the dashboard shows it: no password, no full login id.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bank {
+    name: String,
+    #[serde(rename = "type")]
+    gate_type: GateType,
+    enabled: bool,
+    account: String,
+    account_name: String,
+    bank_id: String,
+    masked_login_id: String,
+    device_id_configured: bool,
+    /// Shown in full: it is not a credential.
+    user_agent: String,
+    password_configured: bool,
+    status: GateStatus,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BankInput {
+    name: Option<String>,
+    #[serde(rename = "type")]
+    gate_type: Option<String>,
+    enabled: Option<bool>,
+    login_id: Option<String>,
+    password: Option<String>,
+    account: Option<String>,
+    account_name: Option<String>,
+    bank_id: Option<String>,
+    device_id: Option<String>,
+    user_agent: Option<String>,
+}
+
+impl Web {
+    pub fn overview(&self) -> Result<Value> {
+        let banks = self.banks()?;
+        let payments = self.app.payments.list();
+        let today = vn_now().date_naive();
+        let today: Vec<_> = payments
+            .iter()
+            .filter(|payment| payment.date.with_timezone(&vn_zone()).date_naive() == today)
+            .collect();
+        let in_state = |state| banks.iter().filter(|bank| bank.status.state == state).count();
+        Ok(json!({
+            "banks": {
+                "total": banks.len(),
+                "enabled": banks.iter().filter(|bank| bank.enabled).count(),
+                "ready": in_state(GateState::Ready),
+                "errors": in_state(GateState::Error),
+            },
+            "transactions": {
+                "total": payments.len(),
+                "today": today.len(),
+                "todayAmount": today.iter().map(|payment| payment.amount).sum::<i64>(),
+            },
+            "recentTransactions": &payments[..payments.len().min(5)],
+        }))
+    }
+
+    /// Read leniently, so a mistake in config.yml does not empty the dashboard.
+    pub fn banks(&self) -> Result<Vec<Bank>> {
+        let gateways = self.app.config.section("gateways")?;
+        Ok(gateways
+            .iter()
+            .filter_map(|entry| {
+                let entry = serde_json::to_value(entry).ok()?;
+                let gate_type = admin_type(entry["type"].as_str()?)?;
+                let text = |key: &str| js_string(&entry[key]);
+                let filled = |key: &str| Some(text(key)).filter(|text| !text.is_empty());
+                let name = text("name");
+                Some(Bank {
+                    enabled: text("enabled") != "false",
+                    account: text("account"),
+                    account_name: text("account_name"),
+                    bank_id: filled("bank_id").unwrap_or_else(|| default_bank_id(gate_type)),
+                    masked_login_id: mask(&text("login_id")),
+                    device_id_configured: filled("device_id").is_some(),
+                    user_agent: text("user_agent"),
+                    password_configured: filled("password").is_some(),
+                    status: self.app.gates.status(&name),
+                    gate_type,
+                    name,
+                })
+            })
+            .collect())
+    }
+
+    fn bank(&self, name: &str) -> Result<Bank> {
+        let bank = self.banks()?.into_iter().find(|bank| bank.name == name);
+        bank.ok_or_else(not_found)
+    }
+
+    pub async fn create_bank(&self, input: BankInput) -> Result<Bank> {
+        let _guard = self.editing_banks.lock().await;
+        let gate_type = input.gate_type.as_deref().and_then(admin_type);
+        let gate_type = gate_type.ok_or_else(unsupported)?;
+        let name = input.name.clone().unwrap_or_default();
+        let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        if !(3..=50).contains(&name.len()) || !name.chars().all(allowed) {
+            return Err(AppError::bad_request(
+                "Gateway name must be 3-50 letters, digits, hyphens or underscores",
+            ));
+        }
+        if self.app.config.gateway(&name)?.is_some() {
+            return Err(AppError::conflict("Gateway name already exists"));
+        }
+        let entry = serde_norway::from_str(
+            "repeat_interval_in_sec: 10\nget_transaction_day_limit: 14\nget_transaction_count_limit: 100",
+        );
+        self.save_bank(&name, gate_type, input, entry.expect("valid YAML"))
+            .await
+    }
+
+    /// Fields that are missing or blank keep their old value.
+    pub async fn update_bank(&self, name: &str, input: BankInput) -> Result<Bank> {
+        let _guard = self.editing_banks.lock().await;
+        let existing = self.existing_bank(name)?;
+        let gate_type = match input.gate_type.as_deref().filter(|text| !text.is_empty()) {
+            Some(gate_type) => admin_type(gate_type),
+            None => existing.get("type").and_then(Yaml::as_str).and_then(admin_type),
+        };
+        let gate_type = gate_type.ok_or_else(unsupported)?;
+        self.save_bank(name, gate_type, input, existing).await
+    }
+
+    pub async fn toggle_bank(&self, name: &str, enabled: bool) -> Result<Bank> {
+        let _guard = self.editing_banks.lock().await;
+        let mut entry = self.existing_bank(name)?;
+        entry.insert("enabled".into(), enabled.into());
+        self.store_bank(name, entry).await
+    }
+
+    fn existing_bank(&self, name: &str) -> Result<Mapping> {
+        match self.app.config.gateway(name)? {
+            Some(Yaml::Mapping(entry)) => Ok(entry),
+            _ => Err(not_found()),
+        }
+    }
+
+    async fn save_bank(
+        &self,
+        name: &str,
+        gate_type: GateType,
+        input: BankInput,
+        mut entry: Mapping,
+    ) -> Result<Bank> {
+        let mut set = |key: &str, value: Option<String>| {
+            if let Some(value) = value {
+                entry.insert(key.into(), value.into());
+            }
+        };
+        let filled = |value: Option<String>| {
+            let value = value.map(|text| text.trim().to_owned());
+            value.filter(|text| !text.is_empty())
+        };
+        set("type", Some(js_string(&json!(gate_type))));
+        set("login_id", filled(input.login_id));
+        set("password", input.password.filter(|text| !text.is_empty()));
+        set("account", filled(input.account));
+        // The only field that can be emptied.
+        set(
+            "account_name",
+            input.account_name.map(|text| text.trim().to_owned()),
+        );
+        set("bank_id", filled(input.bank_id));
+        set("device_id", filled(input.device_id));
+        set("user_agent", filled(input.user_agent));
+
+        let is_blank = |key: &str, entry: &Mapping| {
+            let value = entry.get(key);
+            value.is_none_or(|value| value.is_null() || value.as_str() == Some(""))
+        };
+        if is_blank("bank_id", &entry) {
+            entry.insert("bank_id".into(), default_bank_id(gate_type).into());
+        }
+        if gate_type == GateType::Vcbbank && is_blank("user_agent", &entry) {
+            entry.insert("user_agent".into(), DEFAULT_VCB_USER_AGENT.into());
+        }
+        if let Some(enabled) = input.enabled {
+            entry.insert("enabled".into(), enabled.into());
+        }
+        self.store_bank(name, entry).await
+    }
+
+    async fn store_bank(&self, name: &str, mut entry: Mapping) -> Result<Bank> {
+        entry.insert("name".into(), name.into());
+        let config = GateConfig::parse(Yaml::Mapping(entry.clone()))
+            .map_err(|error| AppError::bad_request(error.message))?;
+        self.app.config.set("gateways", name, Some(entry)).await?;
+        self.app.gates.apply(config);
+        self.bank(name)
+    }
+
+    pub fn answer_login(&self, name: &str, body: &Value) -> Result<LoginState> {
+        let answer = body["value"].as_str().unwrap_or_default().trim();
+        let valid = (1..=20).contains(&answer.len()) && answer.chars().all(|c| c.is_ascii_alphanumeric());
+        let id = body["id"].as_str().filter(|_| valid);
+        let id = id.ok_or_else(|| AppError::bad_request("The code may only contain letters and digits"))?;
+        if !self.app.gates.answer_login(name, id, answer)? {
+            return Err(AppError::conflict("The code has expired, enter the new one"));
+        }
+        self.app.gates.login_state(name)
+    }
+
+    pub fn transactions(&self, query: Option<&str>, gate: Option<&str>, limit: Option<f64>) -> Vec<Payment> {
+        let query = query.unwrap_or_default().trim().to_lowercase();
+        let limit = limit.filter(|limit| *limit != 0.0 && !limit.is_nan());
+        let limit = limit.unwrap_or(200.0).clamp(1.0, 500.0) as usize;
+        let gate = gate.filter(|gate| !gate.is_empty());
+        let mut payments = self.app.payments.list();
+        payments.retain(|payment| {
+            gate.is_none_or(|gate| json!(payment.gate) == gate)
+                && [
+                    &payment.transaction_id,
+                    &payment.content,
+                    &payment.account_receiver,
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&query))
+        });
+        payments.truncate(limit);
+        payments
+    }
+}
+
+fn admin_type(text: &str) -> Option<GateType> {
+    let gate_type: GateType = serde_json::from_value(json!(text)).ok()?;
+    gate_type.is_admin_managed().then_some(gate_type)
+}
+
+fn default_bank_id(gate_type: GateType) -> String {
+    gate_type.bank().map_or("", |(id, _)| id).to_owned()
+}
+
+fn mask(login_id: &str) -> String {
+    let chars: Vec<char> = login_id.chars().collect();
+    match chars.len() {
+        0 => String::new(),
+        1..=4 => "***".into(),
+        length => {
+            let text = |part: &[char]| part.iter().collect::<String>();
+            format!("{}***{}", text(&chars[..2]), text(&chars[length - 2..]))
+        }
+    }
+}
+
+fn not_found() -> AppError {
+    AppError::not_found("Gateway not found")
+}
+
+fn unsupported() -> AppError {
+    AppError::bad_request("Unsupported bank")
+}

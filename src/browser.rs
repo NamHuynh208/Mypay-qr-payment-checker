@@ -1,0 +1,592 @@
+//! Drives a real Chromium for the banks whose login page needs one.
+use crate::{gates::GateContext, proxy::ProxyConfig, types::GateType};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use chromiumoxide::{
+    auth::Credentials,
+    cdp::browser_protocol::{emulation, fetch, input, network},
+    handler::viewport::Viewport,
+    Browser, BrowserConfig, Page,
+};
+use futures::StreamExt;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet, env, fs, future::Future, path::PathBuf, sync::Mutex, thread, time::Duration,
+};
+use tokio::{
+    sync::oneshot,
+    time::{sleep, timeout},
+};
+
+pub(crate) const ACB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+const WAIT: Duration = Duration::from_secs(30);
+
+fn executable() -> Result<PathBuf> {
+    let mut paths: Vec<_> = env::var_os("CHROME_PATH")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    for root in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(env::var_os)
+    {
+        for name in [
+            "Google/Chrome/Application/chrome.exe",
+            "Microsoft/Edge/Application/msedge.exe",
+            "Chromium/Application/chrome.exe",
+        ] {
+            paths.push(PathBuf::from(&root).join(name));
+        }
+    }
+    paths.extend(
+        [
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/microsoft-edge",
+            "/usr/bin/microsoft-edge-stable",
+            "/snap/bin/chromium",
+            "/usr/local/bin/chromium",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+        .map(PathBuf::from),
+    );
+    paths.into_iter().find(|p| p.is_file()).context(
+        "Chromium, Chrome or Edge was not found. Install a browser or set CHROME_PATH to its executable.",
+    )
+}
+
+/// Profiles in use: Chrome cannot share one, and a replaced gateway needs a moment to close its own.
+static IN_USE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+struct Profile {
+    path: PathBuf,
+    temporary: bool,
+}
+impl Profile {
+    /// None while another browser uses the profile.
+    fn new(cx: &GateContext) -> Result<Option<Self>> {
+        let name = &cx.config.name;
+        ensure!(
+            !name.contains(['/', '\\', '\0', ':']),
+            "Gateway name is not valid for a browser folder"
+        );
+        let (path, temporary) = match cx.config.gate_type {
+            GateType::Acbbank => (cx.settings.browser_data_dir.join(format!("acb-{name}")), false),
+            GateType::Techcombank => (
+                cx.settings.browser_data_dir.join(format!("techcombank-{name}")),
+                false,
+            ),
+            _ => (
+                env::temp_dir().join(format!("mypay-{}", uuid::Uuid::new_v4())),
+                true,
+            ),
+        };
+        if !IN_USE.lock().unwrap().insert(path.clone()) {
+            return Ok(None);
+        }
+        let profile = Self { path, temporary };
+        let path = &profile.path;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.recursive(!temporary).create(path)?;
+        ensure!(!path.is_symlink(), "Invalid browser folder");
+        #[cfg(target_os = "linux")]
+        {
+            let lock = path.join("SingletonLock");
+            if let (Ok(target), Ok(host)) = (
+                fs::read_link(&lock),
+                fs::read_to_string("/proc/sys/kernel/hostname"),
+            ) {
+                if let Some((owner, pid)) = target.to_str().and_then(|s| s.rsplit_once('-')) {
+                    if owner != host.trim()
+                        && pid.parse::<u32>().is_ok()
+                        && !path.join("SingletonSocket").exists()
+                    {
+                        fs::remove_file(lock)?;
+                    }
+                }
+            }
+        }
+        Ok(Some(profile))
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        if self.temporary {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+        IN_USE.lock().unwrap().remove(&self.path);
+    }
+}
+
+// A separate driver can close and reap Chrome even when the caller's runtime is shutting down.
+struct Driver {
+    #[cfg(test)]
+    profile: PathBuf,
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            if let Err(panic) = thread.join() {
+                if !thread::panicking() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) struct Tab {
+    pub page: Page,
+    _driver: Driver,
+}
+
+pub(crate) async fn wait<T>(
+    duration: Duration,
+    what: &str,
+    task: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    timeout(duration, task)
+        .await
+        .with_context(|| format!("Timed out waiting for {what}"))?
+}
+
+fn platform(ua: &str) -> emulation::UserAgentMetadata {
+    let (platform, version) = if ua.contains("Mac OS X") {
+        ("macOS", "10.15.7")
+    } else if ua.contains("Linux") {
+        ("Linux", "")
+    } else {
+        ("Windows", "10.0")
+    };
+    emulation::UserAgentMetadata {
+        brands: None,
+        full_version_list: None,
+        platform: platform.into(),
+        platform_version: version.into(),
+        architecture: "x64".into(),
+        model: String::new(),
+        mobile: false,
+        bitness: None,
+        wow64: None,
+        form_factors: None,
+    }
+}
+
+/// The first line of a page with one of these words: the bank's own reason for a refusal.
+pub(crate) fn line_with(text: &str, words: &[&str]) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| {
+            let line = line.to_lowercase();
+            words.iter().any(|word| line.contains(word))
+        })
+        .map(|line| line.chars().take(200).collect())
+}
+
+impl Tab {
+    pub async fn open(cx: &GateContext) -> Result<Self> {
+        let chrome = executable()?;
+        let profile = wait(WAIT, "the previous browser to close", async {
+            loop {
+                match Profile::new(cx)? {
+                    Some(profile) => return Ok(profile),
+                    None => sleep(Duration::from_millis(100)).await,
+                }
+            }
+        })
+        .await?;
+        let (headless, width, height) = match cx.config.gate_type {
+            GateType::Acbbank => (
+                !cx.settings.acb_manual_login || cx.settings.acb_safekey_console,
+                1365,
+                768,
+            ),
+            GateType::Techcombank => (cx.settings.techcombank_headless, 1365, 768),
+            _ => (true, 1280, 720),
+        };
+        let mut config = BrowserConfig::builder()
+            .chrome_executable(chrome)
+            .disable_default_args()
+            .respect_https_errors()
+            .with_head()
+            .user_data_dir(&profile.path)
+            // The default of 30 s would cut the longer waits given to goto() short.
+            .request_timeout(Duration::from_secs(60))
+            .window_size(width, height)
+            .viewport(Viewport {
+                width,
+                height,
+                ..Default::default()
+            })
+            .args([
+                "disable-blink-features=AutomationControlled",
+                "lang=vi-VN",
+                "no-first-run",
+                "no-default-browser-check",
+                "disable-background-networking",
+                "disable-sync",
+                "disable-dev-shm-usage",
+            ]);
+        if headless {
+            config = config.arg("headless=new");
+        }
+        #[cfg(target_os = "linux")]
+        if fs::read_to_string("/proc/self/status")?
+            .lines()
+            .any(|line| line.starts_with("Uid:") && line.split_whitespace().nth(2) == Some("0"))
+        {
+            config = config.no_sandbox();
+        }
+        if let Some(proxy) = &cx.proxy {
+            // "https" in config.yml has always meant a plain HTTP proxy for the browser.
+            let server = proxy.server().replacen("https://", "http://", 1);
+            config = config
+                .arg(format!("proxy-server={server}"))
+                .enable_request_intercept();
+        }
+        let config = config
+            .build()
+            .map_err(|_| anyhow!("Invalid Chromium configuration"))?;
+        let (ready, started) = oneshot::channel();
+        let (stop, done) = oneshot::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        #[cfg(test)]
+        let path = profile.path.clone();
+        let thread = thread::Builder::new().spawn(move || {
+            runtime.block_on(async move {
+                let Ok((mut browser,mut handler)) = Browser::launch(config).await else {
+                    let _ = ready.send(Err(anyhow!("Chromium did not start within 20 seconds. Check CHROME_PATH, the display and the browser folder.")));
+                    return;
+                };
+                #[cfg(all(test,target_os="linux"))]
+                let pid = browser.get_mut_child().unwrap().inner.id().unwrap();
+                tokio::spawn(async move { while let Some(Ok(_)) = handler.next().await {} });
+                let start = async {
+                    let version = browser.version().await?.product;
+                    let page = browser.new_page("about:blank").await?;
+                    Ok::<_,chromiumoxide::error::CdpError>((page,version))
+                };
+                let mut done = done;
+                tokio::select! {
+                    _ = &mut done => (),
+                    result = timeout(WAIT,start) => {
+                        let result = result.ok().and_then(Result::ok).context("Could not open a Chromium page within 30 seconds");
+                        if ready.send(result).is_ok() { let _ = done.await; }
+                    }
+                }
+                if !matches!(timeout(Duration::from_secs(3),async { browser.close().await?; browser.wait().await?; Ok::<_,anyhow::Error>(()) }).await,Ok(Ok(()))) {
+                    let _ = browser.kill().await;
+                    let _ = browser.wait().await;
+                }
+                #[cfg(all(test,target_os="linux"))]
+                assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+            });
+            drop(profile);
+        })?;
+        let driver = Driver {
+            #[cfg(test)]
+            profile: path,
+            stop: Some(stop),
+            thread: Some(thread),
+        };
+        let (page, version) = started.await.context("Chromium has closed")??;
+        let tab = Self {
+            page,
+            _driver: driver,
+        };
+        let ua = match cx.config.gate_type {
+            GateType::Acbbank => ACB_UA.to_string(),
+            GateType::Mbbank => format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",version.rsplit('/').next().unwrap_or_default()),
+            // Empty keeps the browser's own.
+            _ => cx.config.user_agent.as_deref().unwrap_or_default().trim().to_owned(),
+        };
+        tab.page
+            .execute(emulation::SetUserAgentOverrideParams {
+                // Without it Chrome stops sending sec-ch-ua, which gives the override away.
+                user_agent_metadata: (!ua.is_empty()).then(|| platform(&ua)),
+                user_agent: ua,
+                accept_language: Some("vi-VN,vi".into()),
+                platform: None,
+            })
+            .await
+            .map_err(|_| anyhow!("Could not set the User-Agent"))?;
+        tab.page
+            .execute(emulation::SetLocaleOverrideParams {
+                locale: Some("vi_VN".into()),
+            })
+            .await?;
+        tab.page
+            .execute(emulation::SetTimezoneOverrideParams::new("Asia/Ho_Chi_Minh"))
+            .await?;
+        if let Some(proxy) = &cx.proxy {
+            tab.proxy(proxy.clone()).await?;
+        }
+        Ok(tab)
+    }
+
+    async fn proxy(&self, proxy: ProxyConfig) -> Result<()> {
+        let mut requests = self.page.event_listener::<fetch::EventRequestPaused>().await?;
+        // The library answers the proxy's login request itself, so it has to hold the password.
+        if !proxy.username.is_empty() {
+            self.page
+                .authenticate(Credentials {
+                    username: proxy.username,
+                    password: proxy.password,
+                })
+                .await?;
+        }
+        let page = self.page.clone();
+        tokio::spawn(async move {
+            while let Some(event) = requests.next().await {
+                let url = &event.request.url;
+                let id = event.request_id.clone();
+                let picture = matches!(
+                    event.resource_type,
+                    network::ResourceType::Image | network::ResourceType::Media
+                );
+                if picture && !url.contains("Captcha.jpg") && !url.contains("/getCaptchaImage") {
+                    let reason = network::ErrorReason::BlockedByClient;
+                    let _ = page.execute(fetch::FailRequestParams::new(id, reason)).await;
+                } else {
+                    let _ = page.execute(fetch::ContinueRequestParams::new(id)).await;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub async fn cookies(&self) -> Result<Vec<network::Cookie>> {
+        self.page
+            .get_cookies()
+            .await
+            .map_err(|_| anyhow!("Could not read the browser cookies"))
+    }
+
+    pub async fn goto(&self, url: &str, seconds: u64) -> Result<()> {
+        wait(Duration::from_secs(seconds), "the login page", async {
+            self.page
+                .goto(url)
+                .await
+                .map_err(|_| anyhow!("Could not open the login page"))?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn eval(&self, js: &str) -> Result<Value> {
+        self.page
+            .evaluate(js)
+            .await
+            .map_err(|_| anyhow!("Could not run a script on the bank page"))?
+            .into_value()
+            .map_err(|_| anyhow!("Could not read the result from the bank page"))
+    }
+    pub async fn visible(&self, selector: &str) -> bool {
+        matches!(
+            self.eval(&format!(
+                "!!document.querySelector({})?.checkVisibility({{visibilityProperty:true}})",
+                json!(selector)
+            ))
+            .await,
+            Ok(Value::Bool(true))
+        )
+    }
+    pub async fn until_visible(&self, selector: &str) -> Result<()> {
+        wait(WAIT, selector, async {
+            while !self.visible(selector).await {
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok(())
+        })
+        .await
+    }
+    pub async fn fill(&self, selector: &str, text: &str) -> Result<()> {
+        self.until_visible(selector).await?;
+        ensure!(self.eval(&format!("(()=>{{const e=document.querySelector({});e.focus();e.select();return document.activeElement===e}})()",json!(selector))).await? == true,"Could not select {selector}");
+        self.page
+            .execute(input::InsertTextParams::new(text))
+            .await
+            .map_err(|_| anyhow!("Could not type into {selector}"))?;
+        Ok(())
+    }
+    pub async fn click(&self, selector: &str) -> Result<()> {
+        self.until_visible(selector).await?;
+        self.page
+            .find_element(selector)
+            .await
+            .map_err(|_| anyhow!("Could not find {selector}"))?
+            .click()
+            .await
+            .map_err(|_| anyhow!("Could not click {selector}"))?;
+        Ok(())
+    }
+    pub async fn press(&self, key: &str) -> Result<()> {
+        self.page
+            .find_element(":focus")
+            .await
+            .map_err(|_| anyhow!("Could not find the focused field"))?
+            .press_key(key)
+            .await
+            .map_err(|_| anyhow!("Could not press {key}"))?;
+        Ok(())
+    }
+    pub async fn text(&self) -> Result<String> {
+        Ok(self
+            .eval("document.body.innerText")
+            .await?
+            .as_str()
+            .unwrap_or_default()
+            .into())
+    }
+
+    pub async fn response(
+        &self,
+        path: &'static str,
+        seconds: u64,
+    ) -> Result<impl Future<Output = Result<String>> + Send + 'static> {
+        let mut responses = self
+            .page
+            .event_listener::<network::EventResponseReceived>()
+            .await?;
+        let mut finished = self
+            .page
+            .event_listener::<network::EventLoadingFinished>()
+            .await?;
+        let page = self.page.clone();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        Ok(async move {
+            wait(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                path,
+                async {
+                    while let Some(event) = responses.next().await {
+                        let response = &event.response;
+                        if path == "/getCaptchaImage"
+                            && event.r#type == network::ResourceType::Document
+                            && response.status == 403
+                        {
+                            bail!("MBBank rejected the browser with HTTP 403");
+                        }
+                        if !(if path == "doLogin" {
+                            response.url.ends_with(path)
+                        } else {
+                            response.url.contains(path) && response.status == 200
+                        }) {
+                            continue;
+                        }
+                        while let Some(done) = finished.next().await {
+                            if done.request_id == event.request_id {
+                                let data = page
+                                    .execute(network::GetResponseBodyParams::new(event.request_id.clone()))
+                                    .await
+                                    .map_err(|_| anyhow!("Could not read the response of {path}"))?
+                                    .result;
+                                use base64::{engine::general_purpose::STANDARD, Engine};
+                                return match (path == "/Captcha.jpg", data.base64_encoded) {
+                                    (true, false) => Ok(STANDARD.encode(data.body)),
+                                    (false, true) => Ok(String::from_utf8(STANDARD.decode(data.body)?)
+                                        .map_err(|_| anyhow!("Invalid response"))?),
+                                    _ => Ok(data.body),
+                                };
+                            }
+                        }
+                    }
+                    bail!("Chromium closed while waiting for {path}")
+                },
+            )
+            .await
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::{captcha::CaptchaSolver, gates::config::GateConfig, settings::Settings};
+    use std::sync::Arc;
+    struct Captcha;
+    #[async_trait::async_trait]
+    impl CaptchaSolver for Captcha {
+        async fn solve(&self, image: &str) -> Result<String> {
+            ensure!(image == "YWJj" || image.starts_with("iVBOR"), "wrong image");
+            Ok("1234".into())
+        }
+    }
+    pub fn context(bank: GateType) -> (GateContext, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::for_embedding(dir.path().join("config.yml"));
+        settings.browser_data_dir = dir.path().into();
+        settings.techcombank_headless = true;
+        settings.techcombank_login_timeout = Duration::from_secs(3);
+        (
+            GateContext {
+                config: GateConfig::for_test(bank),
+                settings: Arc::new(settings),
+                captcha: Arc::new(Captcha),
+                proxy: None,
+            },
+            dir,
+        )
+    }
+    pub async fn serve(router: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        base
+    }
+
+    #[tokio::test]
+    async fn logs_in_to_the_proxy() {
+        use axum::http::{HeaderMap, StatusCode};
+        let proxy = serve(axum::Router::new().fallback(|headers: HeaderMap| async move {
+            match headers.get("proxy-authorization") {
+                // user:p@ss
+                Some(login) if login == "Basic dXNlcjpwQHNz" => {
+                    (StatusCode::OK, [("x-proxy", "")], "qua proxy")
+                }
+                _ => (
+                    StatusCode::PROXY_AUTHENTICATION_REQUIRED,
+                    [("proxy-authenticate", "Basic realm=proxy")],
+                    "",
+                ),
+            }
+        }))
+        .await;
+        let (mut cx, _dir) = context(GateType::Mbbank);
+        cx.proxy = Some(ProxyConfig {
+            schema: "https".into(),
+            ip: "127.0.0.1".into(),
+            port: proxy.rsplit(':').next().unwrap().into(),
+            username: "user".into(),
+            password: "p@ss".into(),
+            ..Default::default()
+        });
+        let tab = Tab::open(&cx).await.unwrap();
+        tab.goto("http://bank.test/", 30).await.unwrap();
+        assert_eq!(tab.text().await.unwrap(), "qua proxy");
+    }
+
+    #[tokio::test]
+    async fn cancellation_reaps_chrome() {
+        let (cx, _dir) = context(GateType::Mbbank);
+        let tab = Tab::open(&cx).await.unwrap();
+        assert_eq!(tab.eval("[navigator.webdriver,navigator.language,new Date().getTimezoneOffset(),innerWidth,innerHeight]").await.unwrap(),json!([false,"vi-VN",-420,1280,720]));
+        let profile = tab._driver.profile.clone();
+        assert!(profile.exists());
+        let result = timeout(Duration::from_millis(100), async move {
+            tab.until_visible("#missing").await
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(!profile.exists());
+    }
+}

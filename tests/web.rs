@@ -1,0 +1,668 @@
+//! The whole server through HTTP, with the simulated bank.
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
+use axum::{Json, Router};
+use mypay::{app::App, settings::Settings, web};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "e2e-admin-password";
+const TOKEN: &str = "e2e-token-e2e-token-e2e-token-e2e-token";
+
+struct Server {
+    router: Router,
+    app: Arc<App>,
+    folder: tempfile::TempDir,
+}
+
+struct Answer {
+    status: u16,
+    headers: axum::http::HeaderMap,
+    text: String,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("not JSON: {}", self.text))
+    }
+    fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", |value| value.to_str().unwrap())
+    }
+}
+
+fn start(more: &[(&str, &str)]) -> Server {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().join("config.yml");
+    std::fs::write(&config, "gateways: {}\n").unwrap();
+    let mut vars: HashMap<String, String> = [
+        ("GATEWAY_API_TOKEN", TOKEN),
+        ("ADMIN_PASSWORD", PASSWORD),
+        ("GATEWAY_PRELOGIN", "false"),
+        ("SIMULATOR", "true"),
+        ("PAYMENT_CONFIG_PATH", config.to_str().unwrap()),
+    ]
+    .iter()
+    .chain(more)
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    vars.retain(|_, value| !value.is_empty());
+    let app = App::start(Settings::from_vars(&vars).unwrap()).unwrap();
+    Server {
+        router: web::router(app.clone()),
+        app,
+        folder,
+    }
+}
+
+impl Server {
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Body>,
+    ) -> Answer {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(body.into()).unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX).await.unwrap();
+        Answer {
+            status: parts.status.as_u16(),
+            headers: parts.headers,
+            text: String::from_utf8(bytes.to_vec()).unwrap(),
+        }
+    }
+    async fn anonymous(&self, method: &str, path: &str) -> Answer {
+        self.send(method, path, &[], "").await
+    }
+    /// With the API token on the API, with the password elsewhere.
+    async fn call(&self, method: &str, path: &str, body: Value) -> Answer {
+        let is_admin = path.starts_with("/api/admin") || path.starts_with("/mcp");
+        let secret = if is_admin { PASSWORD } else { TOKEN };
+        let authorization = format!("Bearer {secret}");
+        let headers = [
+            ("authorization", &authorization[..]),
+            ("content-type", "application/json"),
+        ];
+        self.send(method, path, &headers, body.to_string()).await
+    }
+    async fn get(&self, path: &str) -> Answer {
+        self.call("GET", path, Value::Null).await
+    }
+    async fn mcp(&self, method: &str, params: Value) -> Value {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        self.call("POST", "/mcp", body).await.json()
+    }
+    /// The text of a tool's answer, and whether it failed.
+    async fn tool(&self, name: &str, arguments: Value) -> (String, bool) {
+        let params = json!({ "name": name, "arguments": arguments });
+        let result = self.mcp("tools/call", params).await["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        (text, result["isError"] == true)
+    }
+    fn config(&self) -> String {
+        std::fs::read_to_string(self.folder.path().join("config.yml")).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn rejects_anonymous_visitors_in_every_spelling() {
+    let server = start(&[]);
+    for (method, path) in [
+        ("GET", "/api/admin/overview"),
+        ("GET", "/api/admin/jobs"),
+        ("POST", "/api/admin/simulate"),
+        ("POST", "/api/admin/banks"),
+        ("DELETE", "/api/admin/webhooks/x"),
+        ("POST", "/mcp"),
+        ("GET", "/mcp"),
+        ("GET", "/admin/queues"),
+        ("GET", "/admin/queues/"),
+        ("GET", "/ADMIN/queues/api/queues"),
+        ("GET", "/Api/Admin/me/"),
+        ("GET", "/payments"),
+        ("GET", "/PAYMENTS/"),
+        ("GET", "/api/payment-requests/targets"),
+        ("POST", "/api/payment-requests"),
+        ("GET", "/api/payment-requests/abc"),
+        ("POST", "/api/payment-requests/abc/verify"),
+        ("GET", "/gateways/stop-gate"),
+        ("POST", "/gateways/scan"),
+        ("POST", "/api/public/check"),
+    ] {
+        let answer = server.anonymous(method, path).await;
+        assert_eq!(answer.status, 401, "{method} {path}");
+        assert_eq!(answer.json()["statusCode"], 401);
+    }
+    // Spellings that Express did not take for a route either.
+    for path in [
+        "/api//admin/me",
+        "/%61pi/admin/me",
+        "/demo/../api/admin/me",
+        "//payments",
+    ] {
+        assert_eq!(server.anonymous("GET", path).await.status, 404, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn each_secret_opens_only_its_own_door() {
+    let server = start(&[]);
+    let with = |secret: &str| format!("Bearer {secret}");
+    for (path, secret, status) in [
+        ("/payments", with(TOKEN), 200),
+        ("/payments", with(&format!("{TOKEN}x")), 401),
+        ("/payments", with(PASSWORD), 401),
+        ("/payments", TOKEN.to_owned(), 401),
+        ("/api/admin/me", with(PASSWORD), 200),
+        ("/api/admin/me", with(TOKEN), 401),
+        ("/admin/queues", with(TOKEN), 401),
+    ] {
+        let answer = server.send("GET", path, &[("authorization", &secret)], "").await;
+        assert_eq!(answer.status, status, "{path} {secret}");
+    }
+}
+
+#[tokio::test]
+async fn login_opens_the_dashboard() {
+    let server = start(&[]);
+    let home = server.anonymous("GET", "/").await;
+    assert_eq!((home.status, home.header("location")), (302, "/login"));
+    assert_eq!(server.anonymous("GET", "/login").await.status, 200);
+    assert_eq!(
+        server.call("POST", "/api/login", json!({})).await.json()["message"],
+        "Wrong password"
+    );
+
+    let body = json!({ "password": PASSWORD }).to_string();
+    let headers = [
+        ("content-type", "application/json"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let login = server.send("POST", "/api/login", &headers, body.clone()).await;
+    assert_eq!((login.status, login.json()), (200, json!({ "ok": true })));
+    let cookie = login.header("set-cookie");
+    for part in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=604800",
+    ] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    let plain = server.send("POST", "/api/login", &headers[..1], body).await;
+    assert!(!plain.header("set-cookie").contains("Secure"));
+
+    let cookie = [("cookie", cookie.split(';').next().unwrap())];
+    for path in ["/", "/admin/queues/", "/api/admin/me", "/api/admin/jobs"] {
+        assert_eq!(server.send("GET", path, &cookie, "").await.status, 200, "{path}");
+    }
+    assert!(server
+        .send("GET", "/", &cookie, "")
+        .await
+        .text
+        .contains("/admin.js"));
+
+    // A request that another site makes the browser send.
+    for (site, status) in [("cross-site", 403), ("same-site", 403), ("same-origin", 404)] {
+        let headers = [cookie[0], ("sec-fetch-site", site)];
+        let answer = server.send("DELETE", "/api/admin/webhooks/x", &headers, "").await;
+        assert_eq!(answer.status, status, "{site}");
+    }
+    let logout = server.anonymous("GET", "/logout").await;
+    assert_eq!((logout.status, logout.header("location")), (302, "/login"));
+    assert!(logout.header("set-cookie").starts_with("mypay_session=;"));
+}
+
+#[tokio::test]
+async fn without_a_password_cloudflare_access_decides() {
+    let access = [
+        ("CF_ACCESS_TEAM_DOMAIN", "team.cloudflareaccess.com"),
+        ("CF_ACCESS_AUD", "aud"),
+    ];
+    let server = start(&access);
+    assert_eq!(server.anonymous("GET", "/").await.status, 401);
+    assert_eq!(server.anonymous("GET", "/login").await.header("location"), "/");
+    assert_eq!(
+        server.anonymous("GET", "/logout").await.header("location"),
+        "/cdn-cgi/access/logout"
+    );
+    assert_eq!(server.get("/api/admin/me").await.status, 401);
+
+    let open = start(&[("ADMIN_AUTH_DISABLED", "true")]);
+    let me = open.anonymous("GET", "/api/admin/me").await.json();
+    assert_eq!(
+        me,
+        json!({ "user": "local-dev", "passwordLogin": false, "simulator": true })
+    );
+    assert_eq!(open.anonymous("GET", "/payments").await.status, 401);
+}
+
+#[tokio::test]
+async fn pages_and_files() {
+    let server = start(&[]);
+    for path in ["/demo", "/demo/"] {
+        let demo = server.anonymous("GET", path).await;
+        assert_eq!(demo.status, 200);
+        assert!(demo
+            .header("content-security-policy")
+            .contains("connect-src 'none'"));
+        assert_eq!(demo.header("x-robots-tag"), "noindex, nofollow");
+        assert_eq!(demo.header("x-frame-options"), "DENY");
+        let at = |text: &str| demo.text.find(text).unwrap_or_else(|| panic!("no {text}"));
+        assert!(at("src=\"/demo/kit.js\"") < at("src=\"/demo/demo.js\""));
+        assert!(at("src=\"/demo/demo.js\"") < at("src=\"/demo/admin.js?v="));
+        at("href=\"/demo/admin.css?v=");
+        assert!(!demo.text.contains("href=\"/admin.css") && !demo.text.contains("src=\"/admin.js"));
+    }
+    for (path, kind) in [
+        ("/admin.css", "text/css"),
+        ("/admin.js", "text/javascript"),
+        ("/login.js", "text/javascript"),
+        ("/queues.js", "text/javascript"),
+        ("/demo/admin.css", "text/css"),
+        ("/demo/admin.js", "text/javascript"),
+        ("/demo/kit.js", "text/javascript"),
+        ("/demo/demo.js", "text/javascript"),
+    ] {
+        let file = server.anonymous("GET", path).await;
+        assert_eq!(file.status, 200, "{path}");
+        assert_eq!(file.header("content-type"), format!("{kind}; charset=utf-8"));
+        assert_eq!(file.header("x-content-type-options"), "nosniff");
+        // Cloudflare turns the tag into a weak one.
+        let tag = format!("W/{}", file.header("etag"));
+        let again = server.send("GET", path, &[("if-none-match", &tag)], "").await;
+        assert_eq!((again.status, again.text.as_str()), (304, ""), "{path}");
+        let head = server.anonymous("HEAD", path).await;
+        assert_eq!((head.status, head.text.as_str()), (200, ""), "{path}");
+    }
+    let missing = server.anonymous("PUT", "/nope?x=1").await;
+    assert_eq!(missing.header("content-type"), "application/json; charset=utf-8");
+    assert_eq!(
+        missing.json(),
+        json!({ "message": "Cannot PUT /nope", "error": "Not Found", "statusCode": 404 })
+    );
+}
+
+#[tokio::test]
+async fn a_payment_from_request_to_webhook() {
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let shop = Router::new().fallback(move |Json(body): Json<Value>| async move {
+        sender.send(body).unwrap();
+        StatusCode::OK
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, shop).await });
+
+    let server = start(&[]);
+    let hook = json!({ "name": "shop_1", "url": url, "token": "shop-token-123" });
+    let saved = server.call("POST", "/api/admin/webhooks", hook).await;
+    assert_eq!(saved.status, 201);
+    assert!(!saved.text.contains("shop-token-123"));
+
+    let order = json!({ "amount": 50000, "gatewayName": "test_bank" });
+    let created = server.call("POST", "/api/payment-requests", order).await;
+    assert_eq!(created.status, 201);
+    let order = created.json();
+    let transfer =
+        json!({ "amount": 50000, "content": format!("CK {} xong", order["description"].as_str().unwrap()) });
+    assert_eq!(
+        server.call("POST", "/api/admin/simulate", transfer).await.status,
+        201
+    );
+    let path = format!("/api/payment-requests/{}", order["id"].as_str().unwrap());
+    let verified = server.call("POST", &format!("{path}/verify"), Value::Null).await;
+    assert_eq!(
+        (verified.status, &verified.json()["status"]),
+        (201, &json!("success"))
+    );
+    assert_eq!(server.get(&path).await.json()["status"], "success");
+
+    let sent = tokio::time::timeout(Duration::from_secs(5), received.recv());
+    let sent = sent.await.unwrap().unwrap();
+    assert_eq!(sent["token"], "shop-token-123");
+    assert_eq!(server.get("/payments").await.json()[0], sent["payment"]);
+
+    // The merchant asks with its webhook token.
+    let check = |token: &'static str, content: &str, amount: i64| {
+        let body = json!({ "content": content, "amount": amount }).to_string();
+        let server = &server;
+        async move {
+            let authorization = format!("Bearer {token}");
+            let headers = [
+                ("authorization", &authorization[..]),
+                ("content-type", "application/json"),
+            ];
+            server.send("POST", "/api/public/check", &headers, body).await
+        }
+    };
+    let code = order["description"].as_str().unwrap();
+    let paid = check("shop-token-123", code, 50000).await;
+    assert_eq!((paid.status, &paid.json()["paid"]), (200, &json!(true)));
+    assert_eq!(
+        check("shop-token-123", code, 50001).await.json(),
+        json!({ "paid": false, "payment": null })
+    );
+    assert_eq!(check("other", code, 50000).await.status, 401);
+
+    let overview = server.get("/api/admin/overview").await.json();
+    assert_eq!(
+        overview["transactions"],
+        json!({ "total": 1, "today": 1, "todayAmount": 50000 })
+    );
+    let count = |answer: Answer| answer.json().as_array().unwrap().len();
+    for (query, expected) in [
+        ("", 1),
+        ("?query=ck%20pay", 1),
+        ("?query=nothing", 0),
+        ("?gate=TEST&limit=0", 1),
+        ("?gate=VCBBANK", 0),
+        ("?limit=abc", 1),
+        ("?limit=-3", 1),
+    ] {
+        let path = format!("/api/admin/transactions{query}");
+        assert_eq!(count(server.get(&path).await), expected, "{query}");
+    }
+    let jobs = server.get("/api/admin/jobs").await.json();
+    assert_eq!(
+        (&jobs[0]["target"], &jobs[0]["kind"]),
+        (&json!("shop_1"), &json!("webhook"))
+    );
+    let id = jobs[0]["id"].as_str().unwrap();
+    let retry = |id: &str| format!("/api/admin/jobs/webhook/{id}/retry");
+    assert_eq!(server.call("POST", &retry(id), Value::Null).await.status, 409);
+    assert_eq!(
+        server.call("POST", &retry("a%2Fb"), Value::Null).await.status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn banks_keep_their_secrets() {
+    let server = start(&[]);
+    let bank = json!({
+        "name": "vcb_1", "type": "VCBBANK", "loginId": "0900000001", "password": "old-password",
+        "account": "123456789", "accountName": "OLD NAME", "deviceId": "old-device", "enabled": false,
+    });
+    let created = server.call("POST", "/api/admin/banks", bank.clone()).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let shown = created.json();
+    assert_eq!(shown["maskedLoginId"], "09***01");
+    assert_eq!(
+        (&shown["bankId"], &shown["enabled"]),
+        (&json!("970436"), &json!(false))
+    );
+    assert_eq!(shown["status"]["state"], "disabled");
+    assert!(shown["userAgent"].as_str().unwrap().contains("Chrome/"));
+    for secret in ["0900000001", "old-password", "old-device"] {
+        assert!(!created.text.contains(secret));
+        assert!(server.config().contains(secret));
+    }
+    assert_eq!(server.call("POST", "/api/admin/banks", bank).await.status, 409);
+
+    let blank =
+        json!({ "loginId": "", "password": "", "deviceId": "", "userAgent": "", "accountName": "NEW NAME" });
+    let updated = server.call("PATCH", "/api/admin/banks/vcb_1", blank).await;
+    assert_eq!(
+        (updated.status, &updated.json()["accountName"]),
+        (200, &json!("NEW NAME"))
+    );
+    for kept in ["0900000001", "old-password", "old-device", "Chrome/"] {
+        assert!(server.config().contains(kept), "{kept}");
+    }
+    let agent = json!({ "userAgent": "new-agent", "accountName": "" });
+    let updated = server.call("PATCH", "/api/admin/banks/vcb_1", agent).await.json();
+    assert_eq!(
+        (&updated["userAgent"], &updated["accountName"]),
+        (&json!("new-agent"), &json!(""))
+    );
+
+    // Techcombank needs no login in the config.
+    let techcombank =
+        json!({ "name": "tcb_1", "type": "TECHCOMBANK", "account": "1234567890", "enabled": false });
+    assert_eq!(
+        server.call("POST", "/api/admin/banks", techcombank).await.json()["bankId"],
+        "970407"
+    );
+
+    let mut wrong = json!({ "name": "new_1", "type": "TPBANK", "loginId": "a", "password": "b", "account": "1", "deviceId": "d" });
+    for (key, value) in [
+        ("name", json!("a b")),
+        ("name", json!(5)),
+        ("name", json!(null)),
+        ("type", json!("TEST")),
+        ("type", json!("TRON_USDT_BLOCKCHAIN")),
+        ("password", json!("")),
+        ("account", json!("")),
+        ("account", json!(null)),
+        ("deviceId", json!("")),
+        ("bankId", json!("123456789012345678901")),
+    ] {
+        let good = std::mem::replace(&mut wrong[key], value.clone());
+        let answer = server.call("POST", "/api/admin/banks", wrong.clone()).await;
+        assert_eq!(answer.status, 400, "{key} {value}: {}", answer.text);
+        wrong[key] = good;
+    }
+    for path in ["nope", "test_bank"] {
+        let path = format!("/api/admin/banks/{path}");
+        assert_eq!(server.call("PATCH", &path, json!({})).await.status, 404);
+        assert_eq!(
+            server
+                .call("PATCH", &format!("{path}/toggle"), json!({ "enabled": true }))
+                .await
+                .status,
+            404
+        );
+        assert_eq!(server.get(&format!("{path}/login")).await.status, 404);
+    }
+}
+
+#[tokio::test]
+async fn a_bank_that_needs_its_owner() {
+    let server = start(&[]);
+    let bank = json!({ "name": "vietin_1", "type": "VIETINBANK", "loginId": "0900000001", "password": "x", "account": "1" });
+    server.call("POST", "/api/admin/banks", bank).await;
+    let login = "/api/admin/banks/vietin_1/login";
+    assert_eq!(
+        server.get(login).await.json(),
+        json!({ "connected": false, "connecting": false })
+    );
+    let answer = format!("{login}/answer");
+    for (body, status) in [
+        (json!({ "id": "x", "value": "123456" }), 409),
+        (json!({ "id": "x", "value": "12 3" }), 400),
+        (json!({ "id": "x", "value": "" }), 400),
+        (json!({ "id": 1, "value": "1" }), 400),
+        (json!({}), 400),
+    ] {
+        assert_eq!(
+            server.call("POST", &answer, body.clone()).await.status,
+            status,
+            "{body}"
+        );
+    }
+    let off = server
+        .call(
+            "PATCH",
+            "/api/admin/banks/vietin_1/toggle",
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(off.json()["enabled"], false);
+    assert_eq!(server.get(login).await.status, 404);
+}
+
+#[tokio::test]
+async fn loose_and_broken_input() {
+    let server = start(&[]);
+    let authorization = format!("Bearer {TOKEN}");
+    let send = |kind: &'static str, body: String| {
+        let headers = [
+            ("authorization", authorization.clone()),
+            ("content-type", kind.into()),
+        ];
+        let server = &server;
+        async move {
+            let headers: Vec<_> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            server
+                .send("POST", "/api/payment-requests", &headers, body)
+                .await
+                .status
+        }
+    };
+    let form = "application/x-www-form-urlencoded";
+    let json = "application/json; charset=utf-8";
+    assert_eq!(send(form, "amount=50000&gatewayName=test_bank".into()).await, 201);
+    assert_eq!(
+        send(json, r#"{"amount":"50000","gatewayName":"test_bank"}"#.into()).await,
+        201
+    );
+    for body in [
+        "{bad",
+        "[]",
+        "null",
+        "\"x\"",
+        "",
+        r#"{"amount":1e400}"#,
+        r#"{"amount":50000,"gatewayName":5}"#,
+    ] {
+        assert_eq!(send(json, body.into()).await, 400, "{body}");
+    }
+    assert_eq!(send("text/plain", "{}".into()).await, 400);
+    assert_eq!(send(json, format!("\"{}\"", "x".repeat(110_000))).await, 413);
+
+    let scan = |name: &str| server.call("POST", "/gateways/scan", json!({ "name": name }));
+    assert_eq!(scan(" ").await.status, 400);
+    assert_eq!(scan("nope").await.status, 404);
+    assert_eq!(scan(" test_bank ").await.json(), json!({ "payments": [] }));
+    let again = scan("test_bank").await;
+    assert_eq!(
+        (again.status, &again.json()["retryAfterSeconds"]),
+        (429, &json!(15))
+    );
+    for (query, status) in [
+        ("name=test_bank&time_in_sec=60", 200),
+        ("name=test_bank&time_in_sec=1e300", 200),
+        ("name=test_bank&time_in_sec=NaN", 200),
+        ("name=nope", 404),
+        ("", 404),
+    ] {
+        let path = format!("/gateways/stop-gate?{query}");
+        assert_eq!(server.get(&path).await.status, status, "{query}");
+    }
+    let telegram = server.call("POST", "/bot/123", json!({ "update_id": 1 })).await;
+    assert_eq!(
+        (telegram.status, telegram.json()),
+        (201, json!({ "status": "ok" }))
+    );
+    assert_eq!(server.get("/api/payment-requests/%ff").await.status, 400);
+}
+
+#[tokio::test]
+async fn mcp() {
+    let server = start(&[]);
+    let hello = server
+        .mcp("initialize", json!({ "protocolVersion": "2025-06-18" }))
+        .await;
+    assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
+    let hello = server
+        .mcp("initialize", json!({ "protocolVersion": "1999-01-01" }))
+        .await;
+    assert_eq!(hello["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(server.mcp("nope", json!({})).await["error"]["code"], -32601);
+    assert_eq!(server.mcp("tools/call", json!({})).await["error"]["code"], -32602);
+    let notification = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    assert_eq!(server.call("POST", "/mcp", notification).await.status, 202);
+    let ping = |id: i64| json!({ "jsonrpc": "2.0", "id": id, "method": "ping" });
+    let batch = server
+        .call("POST", "/mcp", json!([ping(1), ping(2)]))
+        .await
+        .json();
+    assert_eq!(batch[1], json!({ "result": {}, "jsonrpc": "2.0", "id": 2 }));
+    assert_eq!(server.call("POST", "/mcp", json!({ "x": 1 })).await.status, 400);
+    for method in ["GET", "DELETE"] {
+        assert_eq!(server.call(method, "/mcp", Value::Null).await.status, 405);
+    }
+    let authorization = format!("Bearer {PASSWORD}");
+    let headers = [
+        ("authorization", &authorization[..]),
+        ("content-type", "text/plain"),
+    ];
+    assert_eq!(
+        server
+            .send("POST", "/mcp", &headers, ping(1).to_string())
+            .await
+            .status,
+        415
+    );
+
+    // Every listed tool answers, or says what is missing.
+    let tools = server.mcp("tools/list", json!({})).await["result"]["tools"].take();
+    assert_eq!(tools.as_array().unwrap().len(), 14);
+    for tool in tools.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let (text, failed) = server.tool(name, json!({})).await;
+        assert_eq!(
+            failed,
+            tool["inputSchema"]["required"].is_array(),
+            "{name}: {text}"
+        );
+    }
+
+    let (text, failed) = server
+        .tool(
+            "create_webhook",
+            json!({ "name": "from_ai", "url": "http://127.0.0.1:1/x" }),
+        )
+        .await;
+    assert!(!failed, "{text}");
+    let token = serde_json::from_str::<Value>(&text).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(token.len(), 48);
+    let change = json!({ "name": "from_ai", "contentRegex": "^x$" });
+    let (text, _) = server.tool("update_webhook", change).await;
+    assert!(text.contains("^x$") && text.contains("http://127.0.0.1:1/x") && !text.contains(&token));
+    assert!(server.config().contains(&token));
+    let (text, _) = server.tool("test_webhook", json!({ "name": "from_ai" })).await;
+    assert!(text.contains("\"ok\": false"), "{text}");
+    assert_eq!(
+        server.tool("delete_webhook", json!({ "name": "from_ai" })).await,
+        ("{\n  \"deleted\": \"from_ai\"\n}".into(), false)
+    );
+    assert_eq!(
+        server.tool("delete_webhook", json!({ "name": "from_ai" })).await,
+        ("Webhook not found".into(), true)
+    );
+
+    let (text, _) = server
+        .tool("create_payment_request", json!({ "amount": 50000 }))
+        .await;
+    let request: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(request["target"]["gatewayName"], "test_bank");
+    let transfer = json!({ "amount": 50000, "content": request["description"] });
+    server.tool("simulate_payment", transfer).await;
+    let (text, _) = server
+        .tool("verify_payment_request", json!({ "id": request["id"] }))
+        .await;
+    assert!(text.contains("\"status\": \"success\""), "{text}");
+
+    let shop = start(&[("SIMULATOR", "false")]);
+    let tools = shop.mcp("tools/list", json!({})).await["result"]["tools"].take();
+    assert_eq!(tools.as_array().unwrap().len(), 13);
+    let (text, failed) = shop
+        .tool("simulate_payment", json!({ "amount": 1, "content": "x" }))
+        .await;
+    assert!(failed && text.contains("not found"));
+    server.app.gates.close();
+}

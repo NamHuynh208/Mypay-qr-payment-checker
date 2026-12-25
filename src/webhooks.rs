@@ -1,0 +1,580 @@
+use crate::error::{AppError, Result};
+use crate::http;
+use crate::jobs::{JobKind, NewJob};
+use crate::payment_config::PaymentConfig;
+use crate::types::{GateType, Payment};
+use chrono::Utc;
+use fancy_regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+use subtle::ConstantTimeEq;
+use tokio::time::Instant;
+
+/// `conditions` of a webhook or bot in config.yml.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "Patterns")]
+pub struct Conditions {
+    pub content_regex: String,
+    pub account_regex: String,
+    #[serde(skip)]
+    compiled: [Option<Arc<Regex>>; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patterns {
+    content_regex: String,
+    account_regex: String,
+}
+
+impl TryFrom<Patterns> for Conditions {
+    type Error = &'static str;
+    fn try_from(patterns: Patterns) -> Result<Self, Self::Error> {
+        if patterns.content_regex.is_empty() || patterns.account_regex.is_empty() {
+            return Err("The regex must not be empty");
+        }
+        Ok(Self::new(patterns.content_regex, patterns.account_regex))
+    }
+}
+
+// JavaScript also treats CR, line separator and paragraph separator as line breaks.
+fn multiline(pattern: &str) -> String {
+    let mut out = String::from("(?im)");
+    let mut chars = pattern.chars();
+    let mut class = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            // These only know ASCII in JavaScript, so "đ" is not a letter to them.
+            '\\' => match chars.next() {
+                Some('d') => out.push_str(if class { "0-9" } else { "[0-9]" }),
+                Some('w') => out.push_str(if class { "A-Za-z0-9_" } else { "[A-Za-z0-9_]" }),
+                Some('D') if !class => out.push_str("[^0-9]"),
+                Some('W') if !class => out.push_str("[^A-Za-z0-9_]"),
+                Some('b') if !class => {
+                    out.push_str("(?:(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?![A-Za-z0-9_]))")
+                }
+                next => {
+                    out.push(ch);
+                    out.extend(next);
+                }
+            },
+            '[' | ']' => {
+                class = ch == '[';
+                out.push(ch);
+            }
+            '.' if !class => out.push_str("[^\r\n\u{2028}\u{2029}]"),
+            '^' if !class => out.push_str("(?:^|(?<=[\r\u{2028}\u{2029}]))"),
+            '$' if !class => out.push_str("(?:$|(?=[\r\u{2028}\u{2029}]))"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+impl Conditions {
+    fn new(content_regex: String, account_regex: String) -> Self {
+        let compiled = [&content_regex, &account_regex].map(|pattern| {
+            let regex = Regex::new(&multiline(pattern));
+            if regex.is_err() {
+                tracing::warn!("Invalid regex in a payment condition");
+            }
+            regex.ok().map(Arc::new)
+        });
+        Self {
+            content_regex,
+            account_regex,
+            compiled,
+        }
+    }
+
+    /// Same as JavaScript `new RegExp(pattern, 'gmi')` on content and account.
+    pub fn matches(&self, payment: &Payment) -> bool {
+        self.compiled
+            .iter()
+            .zip([&payment.content, &payment.account_receiver])
+            .all(|(pattern, value)| {
+                pattern.as_ref().is_some_and(|regex| {
+                    regex.is_match(value).unwrap_or_else(|_| {
+                        tracing::warn!("Could not run the regex of a payment condition");
+                        false
+                    })
+                })
+            })
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Webhook {
+    pub name: String,
+    pub url: String,
+    pub token: String,
+    /// None matches every payment.
+    pub conditions: Option<Conditions>,
+}
+
+/// What the dashboard may see: never the token.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookInfo {
+    pub name: String,
+    pub url: String,
+    pub token_configured: bool,
+    pub content_regex: String,
+    pub account_regex: String,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebhookInput {
+    pub name: Option<String>,
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub content_regex: Option<String>,
+    pub account_regex: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WebhookTest {
+    pub ok: bool,
+    /// null when there was no HTTP answer.
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub ms: u64,
+}
+
+impl Webhook {
+    fn info(&self) -> WebhookInfo {
+        WebhookInfo {
+            name: self.name.clone(),
+            url: self.url.clone(),
+            token_configured: !self.token.is_empty(),
+            content_regex: self.conditions.as_ref().map_or(".*", |c| &c.content_regex).into(),
+            account_regex: self.conditions.as_ref().map_or(".*", |c| &c.account_regex).into(),
+        }
+    }
+}
+
+pub struct Webhooks {
+    config: PaymentConfig,
+    items: RwLock<Vec<Webhook>>,
+    editing: tokio::sync::Mutex<()>,
+    client: http::Client,
+}
+
+impl Webhooks {
+    pub fn load(config: PaymentConfig) -> Result<Self> {
+        Ok(Self {
+            items: RwLock::new(Self::read(&config)?),
+            config,
+            editing: tokio::sync::Mutex::new(()),
+            client: http::client(None)?,
+        })
+    }
+
+    fn read(config: &PaymentConfig) -> Result<Vec<Webhook>> {
+        let mut items = Vec::new();
+        for entry in config.section("webhooks")? {
+            let name = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?")
+                .to_owned();
+            let invalid = || {
+                AppError::internal(format!(
+                    "config.yml is invalid: webhooks.{name} needs name, url, token and valid conditions"
+                ))
+            };
+            if entry.get("conditions").is_some_and(|c| !c.is_mapping()) {
+                return Err(invalid());
+            }
+            let hook: Webhook = serde_norway::from_value(entry).map_err(|_| invalid())?;
+            if hook.name.is_empty() || hook.url.is_empty() || hook.token.is_empty() {
+                return Err(invalid());
+            }
+            items.push(hook);
+        }
+        Ok(items)
+    }
+
+    pub fn list(&self) -> Vec<WebhookInfo> {
+        self.items.read().unwrap().iter().map(Webhook::info).collect()
+    }
+
+    fn get(&self, name: &str) -> Result<Webhook> {
+        self.items
+            .read()
+            .unwrap()
+            .iter()
+            .find(|h| h.name == name)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("Webhook not found"))
+    }
+
+    /// The webhook owning this token, compared in constant time.
+    pub fn find_by_token(&self, token: &str) -> Option<Webhook> {
+        self.items
+            .read()
+            .unwrap()
+            .iter()
+            .find(|h| bool::from(h.token.as_bytes().ct_eq(token.as_bytes())))
+            .cloned()
+    }
+
+    /// Creates a webhook, or edits `editing`; a blank token on edit keeps the stored one.
+    pub async fn save(&self, input: WebhookInput, editing: Option<&str>) -> Result<WebhookInfo> {
+        let _guard = self.editing.lock().await;
+        let editing = editing.filter(|s| !s.is_empty());
+        let name = editing.or(input.name.as_deref()).unwrap_or_default().trim();
+        if !(3..=50).contains(&name.len())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(AppError::bad_request(
+                "Webhook name must be 3-50 letters, digits, hyphens or underscores",
+            ));
+        }
+        let existing = self.get(name).ok();
+        if editing.is_some() && existing.is_none() {
+            return Err(AppError::not_found("Webhook not found"));
+        }
+        if editing.is_none() && existing.is_some() {
+            return Err(AppError::bad_request("Webhook name already exists"));
+        }
+        let url = input.url.as_deref().unwrap_or_default().trim();
+        if !url.split_once("://").is_some_and(|(scheme, rest)| {
+            (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+                && !rest.is_empty()
+                && !rest.contains(char::is_whitespace)
+        }) {
+            return Err(AppError::bad_request(
+                "The URL must start with http:// or https://",
+            ));
+        }
+        let token = input
+            .token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| existing.map(|h| h.token))
+            .ok_or_else(|| AppError::bad_request("A token is required"))?;
+        let pattern = |text: Option<String>| {
+            text.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(".*")
+                .to_owned()
+        };
+        let conditions = Conditions::new(pattern(input.content_regex), pattern(input.account_regex));
+        for (regex, pattern) in conditions
+            .compiled
+            .iter()
+            .zip([&conditions.content_regex, &conditions.account_regex])
+        {
+            if regex.is_none() {
+                return Err(AppError::bad_request(format!("Invalid regex: {pattern}")));
+            }
+        }
+        let hook = Webhook {
+            name: name.into(),
+            url: url.into(),
+            token,
+            conditions: Some(conditions),
+        };
+        let Ok(serde_norway::Value::Mapping(entry)) = serde_norway::to_value(&hook) else {
+            return Err(AppError::internal("Could not store the webhook"));
+        };
+        self.config.set("webhooks", name, Some(entry)).await?;
+        *self.items.write().unwrap() = Self::read(&self.config)?;
+        Ok(self.get(name)?.info())
+    }
+
+    pub async fn remove(&self, name: &str) -> Result<()> {
+        let _guard = self.editing.lock().await;
+        self.get(name)?;
+        self.config.set("webhooks", name, None).await?;
+        *self.items.write().unwrap() = Self::read(&self.config)?;
+        Ok(())
+    }
+
+    /// Sends one sample payment right away, without the queue.
+    pub async fn test(&self, name: &str) -> Result<WebhookTest> {
+        let now = Utc::now();
+        let payment = Payment {
+            transaction_id: format!("TEST-{}", now.timestamp_millis()),
+            content: "MYPAY TEST WEBHOOK".into(),
+            amount: 10000,
+            date: now,
+            gate: GateType::Vcbbank,
+            account_receiver: "0000000000".into(),
+        };
+        self.post(name, &payment, 10).await
+    }
+
+    pub fn jobs_for(&self, payment: &Payment) -> Vec<NewJob> {
+        self.items
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|h| h.conditions.as_ref().is_none_or(|c| c.matches(payment)))
+            .map(|h| NewJob {
+                kind: JobKind::Webhook,
+                target: h.name.clone(),
+                payment: payment.clone(),
+            })
+            .collect()
+    }
+
+    /// One delivery attempt; anything but a 2xx answer is an error.
+    pub async fn deliver(&self, name: &str, payment: &Payment) -> Result<()> {
+        match self.post(name, payment, 60).await?.error {
+            Some(error) => Err(AppError::internal(error)),
+            None => Ok(()),
+        }
+    }
+
+    async fn post(&self, name: &str, payment: &Payment, seconds: u64) -> Result<WebhookTest> {
+        let hook = self.get(name)?;
+        let start = Instant::now();
+        let response = self
+            .client
+            .post(hook.url)
+            .header(http::header::ACCEPT, "application/json, text/plain, */*")
+            .header(http::header::USER_AGENT, "axios/1.23.0")
+            .timeout(Duration::from_secs(seconds))
+            .json(&serde_json::json!({ "token": hook.token, "payment": payment }))
+            .send()
+            .await;
+        let (status, error) = match response {
+            Ok(response) => {
+                let code = response.status();
+                (
+                    Some(code.as_u16()),
+                    (!code.is_success())
+                        .then(|| format!("Request failed with status code {}", code.as_u16())),
+                )
+            }
+            Err(error) if error.is_timeout() => {
+                (None, Some(format!("timeout of {}ms exceeded", seconds * 1000)))
+            }
+            Err(_) => (None, Some("Could not reach the webhook".into())),
+        };
+        Ok(WebhookTest {
+            ok: error.is_none(),
+            status,
+            error,
+            ms: start.elapsed().as_millis() as u64,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+    use serde_json::{json, Value};
+
+    fn setup() -> (tempfile::TempDir, Webhooks) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        std::fs::write(&path,"webhooks:\n  shop: {url: 'https://shop.example/hook', token: old-token, conditions: {content_regex: '.*', account_regex: '.*'}}").unwrap();
+        (dir, Webhooks::load(PaymentConfig::new(path)).unwrap())
+    }
+
+    fn input(name: &str, url: &str, token: &str) -> WebhookInput {
+        WebhookInput {
+            name: Some(name.into()),
+            url: Some(url.into()),
+            token: Some(token.into()),
+            ..WebhookInput::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn editing_keeps_token_private_and_persists_removals() {
+        let (_dir, hooks) = setup();
+        let url = "https://shop.example/new";
+        let info = hooks.save(input("shop", url, " "), Some("shop")).await.unwrap();
+        assert_eq!(info.url, url);
+        assert!(info.token_configured);
+        assert!(!serde_json::to_string(&hooks.list())
+            .unwrap()
+            .contains("old-token"));
+        for token in ["old-toke", "", "old-token "] {
+            assert!(hooks.find_by_token(token).is_none());
+        }
+        let reloaded = Webhooks::load(hooks.config.clone()).unwrap();
+        let hook = reloaded.find_by_token("old-token").unwrap();
+        assert_eq!(hook.url, url);
+        assert_eq!(hook.name, "shop");
+        let conditions = hook.conditions.unwrap();
+        assert_eq!(conditions.content_regex, ".*");
+        assert_eq!(conditions.account_regex, ".*");
+        hooks.remove("shop").await.unwrap();
+        assert!(hooks.list().is_empty());
+        assert!(hooks.config.section("webhooks").unwrap().is_empty());
+        assert!(hooks.remove("shop").await.unwrap_err().is_not_found());
+        assert!(hooks.test("shop").await.unwrap_err().is_not_found());
+        assert!(hooks
+            .save(input("shop", url, "x"), Some("shop"))
+            .await
+            .unwrap_err()
+            .is_not_found());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_inputs_without_changing_config() {
+        let (_dir, hooks) = setup();
+        let url = "https://x.example";
+        for (input, reason) in [
+            (input("ab", url, "t"), "Webhook name"),
+            (input("new_hook", "ftp://x", "t"), "URL"),
+            (input("new_hook", url, ""), "token"),
+            (
+                WebhookInput {
+                    content_regex: Some("(".into()),
+                    ..input("new_hook", url, "t")
+                },
+                "Invalid regex",
+            ),
+            (input("shop", url, "t"), "already exists"),
+        ] {
+            let e = hooks.save(input, None).await.unwrap_err();
+            assert_eq!(e.status, 400);
+            assert!(e.message.contains(reason));
+        }
+        assert_eq!(hooks.list().len(), 1);
+    }
+
+    #[test]
+    fn invalid_config_names_the_entry_without_quoting_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        for entry in [
+            "token: private",
+            "url: x, token: ''",
+            "url: x, token: private, conditions: {account_regex: x}",
+            "url: x, token: private, typo: y",
+            "url: x, token: 42",
+        ] {
+            std::fs::write(&path, format!("webhooks:\n  broken: {{{entry}}}")).unwrap();
+            let error = Webhooks::load(PaymentConfig::new(&path)).err().unwrap();
+            assert!(error.message.contains("broken") && !error.message.contains("private"));
+        }
+    }
+
+    #[test]
+    fn multiline_case_insensitive_lookaround_and_invalid_patterns() {
+        let p = Payment {
+            transaction_id: "a".into(),
+            content: "x\nPAY-ab\ny".into(),
+            amount: 1,
+            date: Utc::now(),
+            gate: GateType::Mbbank,
+            account_receiver: "ABC".into(),
+        };
+        for (pattern, expected) in [
+            ("^pay-(?=ab)AB$", true),
+            ("x.pay", false),
+            ("(", false),
+            ("(?<=pay-)ab", true),
+        ] {
+            let conditions = Conditions::new(pattern.into(), "^abc$".into());
+            assert_eq!(conditions.matches(&p), expected);
+            assert_eq!(conditions.matches(&p), expected);
+        }
+        assert!(!Conditions::new(".*".into(), "^b".into()).matches(&p));
+        for sep in ['\r', '\n', '\u{2028}', '\u{2029}'] {
+            let p = Payment {
+                content: format!("x{sep}a.b{sep}y"),
+                ..p.clone()
+            };
+            assert!(Conditions::new(r"^a\.[b.]$".into(), ".*".into()).matches(&p));
+            assert!(!Conditions::new("x.a".into(), ".*".into()).matches(&p));
+        }
+    }
+
+    /// `conditions.json` holds what JavaScript's `new RegExp(pattern, 'gmi')` answered.
+    #[test]
+    fn matches_like_javascript() {
+        let recorded: Value = serde_json::from_str(include_str!("../tests/golden/conditions.json")).unwrap();
+        let mut wrong = vec![];
+        for case in recorded["patterns"].as_array().unwrap() {
+            let pattern = case["pattern"].as_str().unwrap();
+            let conditions = Conditions::new(pattern.into(), ".*".into());
+            for (content, hit) in recorded["contents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(case["hits"].as_array().unwrap())
+            {
+                let payment = Payment {
+                    transaction_id: "a".into(),
+                    content: content.as_str().unwrap().into(),
+                    amount: 1,
+                    date: Utc::now(),
+                    gate: GateType::Mbbank,
+                    account_receiver: "1".into(),
+                };
+                if conditions.matches(&payment) != *hit {
+                    wrong.push(format!("{pattern} on {content}: JavaScript says {hit}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn sample_posts_json_and_distinguishes_status_from_connection_failure() {
+        let (_dir, hooks) = setup();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new()
+            .route(
+                "/ok",
+                post(move |Json(body): Json<Value>| async move {
+                    tx.send(body).unwrap();
+                    axum::http::StatusCode::CREATED
+                }),
+            )
+            .route(
+                "/bad",
+                post(|| async { (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "private") }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for route in ["ok", "bad"] {
+            hooks
+                .save(input("shop", &format!("{base}/{route}"), "private"), Some("shop"))
+                .await
+                .unwrap();
+            let test = hooks.test("shop").await.unwrap();
+            if route == "ok" {
+                assert_eq!((test.ok, test.status, test.error), (true, Some(201), None));
+                let body = rx.recv().await.unwrap();
+                assert_eq!(body["token"], "private");
+                assert_eq!(body["payment"]["gate"], "VCBBANK");
+                assert_eq!(body["payment"]["amount"], 10000);
+                assert_eq!(body["payment"]["content"], "MYPAY TEST WEBHOOK");
+                assert!(body["payment"]["transaction_id"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("TEST-"));
+            } else {
+                assert_eq!(
+                    serde_json::to_value(&test).unwrap(),
+                    json!({"ok":false,"status":500,"error":"Request failed with status code 500","ms":test.ms})
+                );
+            }
+        }
+        server.abort();
+        let _ = server.await;
+        let test = hooks.test("shop").await.unwrap();
+        assert!(!test.ok && test.status.is_none());
+        assert!(!test.error.unwrap().contains("private"));
+    }
+}

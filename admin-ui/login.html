@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Log in to Mypay</title>
+    <link rel="stylesheet" href="/admin.css?v=7" />
+  </head>
+  <body class="login-page">
+    <main class="card login-card">
+      <h1>Log in to Mypay</h1>
+      <p class="muted">
+        The password is <code>ADMIN_PASSWORD</code> in the file
+        <code>config/mypay.env</code> of your Mypay folder.
+      </p>
+      <form id="password-form">
+        <label
+          >Password
+          <input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            autofocus
+          />
+        </label>
+        <p class="form-error hidden" id="password-error" role="alert"></p>
+        <button class="btn primary" type="submit">Log in</button>
+      </form>
+    </main>
+    <script src="/login.js?v=6" defer></script>
+  </body>
+</html>

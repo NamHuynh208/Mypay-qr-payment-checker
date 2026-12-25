@@ -1,0 +1,181 @@
+[
+ {
+  "name": "history",
+  "config": {
+   "name": "bank_1",
+   "type": "TRON_USDT_BLOCKCHAIN",
+   "account": "TMyWallet",
+   "repeat_interval_in_sec": 10,
+   "get_transaction_day_limit": 14,
+   "get_transaction_count_limit": 100
+  },
+  "ops": [
+   "history"
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
+     "headers": {
+      "content-type": "application/json",
+      "accept": "*/*"
+     },
+     "body": "{\"fiat\":\"VND\",\"page\":1,\"rows\":10,\"transAmount\":10000000,\"tradeType\":\"SELL\",\"asset\":\"USDT\",\"countries\":[],\"proMerchantAds\":false,\"shieldMerchantAds\":false,\"filterType\":\"tradable\",\"periods\":[],\"additionalKycVerifyFilter\":0,\"publisherType\":\"merchant\",\"payTypes\":[],\"classifies\":[\"mass\",\"profession\",\"fiat_trade\"],\"tradedWith\":false,\"followed\":false}"
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"data\":[{\"adv\":{\"asset\":\"USDT\",\"fiatUnit\":\"VND\",\"price\":\"26150\"}},{\"adv\":{\"asset\":\"USDT\",\"fiatUnit\":\"VND\",\"price\":\"26155.5\"}},{\"adv\":{\"asset\":\"USDT\",\"fiatUnit\":\"VND\",\"price\":\"26161\"}}]}"
+    }
+   },
+   {
+    "request": {
+     "method": "GET",
+     "url": "https://api.trongrid.io/v1/accounts/TMyWallet/transactions/trc20",
+     "headers": {
+      "accept": "application/json, text/plain, */*"
+     },
+     "body": null
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"data\":[{\"transaction_id\":\"aa1\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"1500000\"},{\"transaction_id\":\"aa2\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"10\"},{\"transaction_id\":\"aa3\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"123456789012\"},{\"transaction_id\":\"aa4\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"19990000\"},{\"transaction_id\":\"b\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"Other\",\"type\":\"Transfer\",\"value\":\"1500000\"},{\"transaction_id\":\"c\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TFake\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"1500000\"},{\"transaction_id\":\"d\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-1386000000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"1500000\"},{\"transaction_id\":\"e\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-1256400000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"1500000\"},{\"transaction_id\":\"aa5\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"1\"},{\"transaction_id\":\"aa6\",\"token_info\":{\"symbol\":\"USDT\",\"address\":\"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t\",\"decimals\":6},\"block_timestamp\":<ms-3600000>,\"from\":\"TFrom\",\"to\":\"TMyWallet\",\"type\":\"Transfer\",\"value\":\"33333333\"}],\"success\":true}"
+    }
+   }
+  ],
+  "payments": [
+   {
+    "transaction_id": "aa1",
+    "content": "Received 1.5 usdt (39232 vnd) from TFrom",
+    "amount": 39232,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "aa2",
+    "content": "Received 0.00001 usdt (0 vnd) from TFrom",
+    "amount": 0,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "aa3",
+    "content": "Received 123456.789012 usdt (3229012316 vnd) from TFrom",
+    "amount": 3229012316,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "aa4",
+    "content": "Received 19.99 usdt (522838 vnd) from TFrom",
+    "amount": 522838,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "e",
+    "content": "Received 1.5 usdt (39232 vnd) from TFrom",
+    "amount": 39232,
+    "date": "<ms-1256400000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "aa5",
+    "content": "Received 0.000001 usdt (0 vnd) from TFrom",
+    "amount": 0,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   },
+   {
+    "transaction_id": "aa6",
+    "content": "Received 33.333333 usdt (871833 vnd) from TFrom",
+    "amount": 871833,
+    "date": "<ms-3600000>",
+    "gate": "TRON_USDT_BLOCKCHAIN",
+    "account_receiver": "TMyWallet"
+   }
+  ]
+ },
+ {
+  "name": "rate too low",
+  "config": {
+   "name": "bank_1",
+   "type": "TRON_USDT_BLOCKCHAIN",
+   "account": "TMyWallet",
+   "repeat_interval_in_sec": 10,
+   "get_transaction_day_limit": 14,
+   "get_transaction_count_limit": 100
+  },
+  "ops": [
+   "history"
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
+     "headers": {
+      "content-type": "application/json",
+      "accept": "*/*"
+     },
+     "body": "{\"fiat\":\"VND\",\"page\":1,\"rows\":10,\"transAmount\":10000000,\"tradeType\":\"SELL\",\"asset\":\"USDT\",\"countries\":[],\"proMerchantAds\":false,\"shieldMerchantAds\":false,\"filterType\":\"tradable\",\"periods\":[],\"additionalKycVerifyFilter\":0,\"publisherType\":\"merchant\",\"payTypes\":[],\"classifies\":[\"mass\",\"profession\",\"fiat_trade\"],\"tradedWith\":false,\"followed\":false}"
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"data\":[{\"adv\":{\"asset\":\"USDT\",\"fiatUnit\":\"VND\",\"price\":\"19999\"}}]}"
+    }
+   }
+  ],
+  "error": "Error while fetching transaction history"
+ },
+ {
+  "name": "no rate",
+  "config": {
+   "name": "bank_1",
+   "type": "TRON_USDT_BLOCKCHAIN",
+   "account": "TMyWallet",
+   "repeat_interval_in_sec": 10,
+   "get_transaction_day_limit": 14,
+   "get_transaction_count_limit": 100
+  },
+  "ops": [
+   "history"
+  ],
+  "exchanges": [
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search",
+     "headers": {
+      "content-type": "application/json",
+      "accept": "*/*"
+     },
+     "body": "{\"fiat\":\"VND\",\"page\":1,\"rows\":10,\"transAmount\":10000000,\"tradeType\":\"SELL\",\"asset\":\"USDT\",\"countries\":[],\"proMerchantAds\":false,\"shieldMerchantAds\":false,\"filterType\":\"tradable\",\"periods\":[],\"additionalKycVerifyFilter\":0,\"publisherType\":\"merchant\",\"payTypes\":[],\"classifies\":[\"mass\",\"profession\",\"fiat_trade\"],\"tradedWith\":false,\"followed\":false}"
+    },
+    "response": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{\"data\":[]}"
+    }
+   }
+  ],
+  "error": "Error while fetching transaction history"
+ }
+]

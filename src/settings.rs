@@ -1,0 +1,344 @@
+use anyhow::{bail, Result};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Everything read from the environment, checked once at startup.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub port: u16,
+    /// Folder holding config.yml, mypay.env and mypay.db.
+    pub config_path: PathBuf,
+    /// Saved browser profiles and trusted device ids.
+    pub browser_data_dir: PathBuf,
+    /// Captcha service for MB Bank and ACB: POST {url}/resolver.
+    pub captcha_api_base_url: Option<String>,
+    pub service_domain: Option<String>,
+    pub gateway_auto_cron: bool,
+    pub gateway_prelogin: bool,
+    pub simulator: bool,
+    pub techcombank_headless: bool,
+    pub techcombank_login_timeout: Duration,
+    pub acb_safekey_console: bool,
+    pub acb_manual_login: bool,
+    pub payment_check_timeout: Duration,
+    pub payment_check_interval: Duration,
+    pub payment_check_max_attempts: u32,
+    /// Zero turns the fast scan off.
+    pub payment_fast_scan_interval: Duration,
+    pub gateway_api_token: String,
+    pub cf_access_team_domain: Option<String>,
+    pub cf_access_aud: Option<String>,
+    pub admin_password: Option<String>,
+    pub admin_auth_disabled: bool,
+}
+
+impl Settings {
+    pub fn from_vars(vars: &HashMap<String, String>) -> Result<Self> {
+        let text = |key: &str| {
+            vars.get(key)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let flag = |key: &str, default: bool| match text(key).as_deref() {
+            None => Ok(default),
+            Some("true") => Ok(true),
+            Some("false") => Ok(false),
+            Some(_) => bail!("{key} must be true or false"),
+        };
+        let number = |key: &str, default: f64, min: f64, max: f64| -> Result<f64> {
+            let Some(value) = text(key) else {
+                return Ok(default);
+            };
+            match value.parse::<f64>() {
+                Ok(value) if value >= min && value <= max => Ok(value),
+                _ => bail!("{key} must be a number from {min} to {max}"),
+            }
+        };
+        let seconds = |key: &str, default: f64, min: f64, max: f64| {
+            number(key, default, min, max).map(Duration::from_secs_f64)
+        };
+
+        let gateway_api_token = text("GATEWAY_API_TOKEN").unwrap_or_default();
+        if gateway_api_token.chars().count() < 32 {
+            bail!("GATEWAY_API_TOKEN needs at least 32 characters");
+        }
+        let admin_password = text("ADMIN_PASSWORD");
+        if admin_password.as_ref().is_some_and(|p| p.chars().count() < 12) {
+            bail!("ADMIN_PASSWORD needs at least 12 characters");
+        }
+
+        Ok(Self {
+            port: number("PORT", 3000.0, 0.0, 65535.0)? as u16,
+            config_path: config_path(vars),
+            browser_data_dir: PathBuf::from(".browser-data"),
+            captcha_api_base_url: text("CAPTCHA_API_BASE_URL")
+                .map(|url| url.trim_end_matches('/').to_string()),
+            service_domain: text("SERVICE_DOMAIN"),
+            gateway_auto_cron: flag("GATEWAY_AUTO_CRON", false)?,
+            gateway_prelogin: flag("GATEWAY_PRELOGIN", true)?,
+            simulator: flag("SIMULATOR", false)?,
+            techcombank_headless: flag("TECHCOMBANK_HEADLESS", false)?,
+            techcombank_login_timeout: Duration::from_millis(number(
+                "TECHCOMBANK_LOGIN_TIMEOUT_MS",
+                300_000.0,
+                1000.0,
+                f64::from(u32::MAX),
+            )? as u64),
+            acb_safekey_console: flag("ACB_SAFEKEY_CONSOLE", false)?,
+            acb_manual_login: flag("ACB_MANUAL_LOGIN", false)?,
+            payment_check_timeout: seconds("PAYMENT_CHECK_TIMEOUT_SEC", 30.0, 1.0, 300.0)?,
+            payment_check_interval: seconds("PAYMENT_CHECK_INTERVAL_SEC", 15.0, 1.0, 30.0)?,
+            payment_check_max_attempts: number("PAYMENT_CHECK_MAX_ATTEMPTS", 2.0, 1.0, 10.0)? as u32,
+            payment_fast_scan_interval: seconds("PAYMENT_FAST_SCAN_INTERVAL_SEC", 5.0, 0.0, 60.0)?,
+            gateway_api_token,
+            cf_access_team_domain: text("CF_ACCESS_TEAM_DOMAIN"),
+            cf_access_aud: text("CF_ACCESS_AUD"),
+            admin_password,
+            admin_auth_disabled: flag("ADMIN_AUTH_DISABLED", false)?,
+        })
+    }
+
+    /// Defaults for tests and for embedding; only the token is made up.
+    pub fn for_embedding(config_path: PathBuf) -> Self {
+        let mut vars = HashMap::new();
+        vars.insert("GATEWAY_API_TOKEN".to_string(), "-".repeat(32));
+        let mut settings = Self::from_vars(&vars).expect("built-in defaults are valid");
+        settings.config_path = config_path;
+        settings
+    }
+
+    pub fn database_path(&self) -> PathBuf {
+        self.config_path.with_file_name("mypay.db")
+    }
+}
+
+fn config_path(vars: &HashMap<String, String>) -> PathBuf {
+    match vars.get("PAYMENT_CONFIG_PATH") {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => Path::new("config").join("config.yml"),
+    }
+}
+
+const SETTINGS_HEADER: &str = "# Created by Mypay. Keep this file private.
+# Restart Mypay after changing it.
+# ADMIN_PASSWORD: opens the dashboard (at least 12 characters).
+# GATEWAY_API_TOKEN: your website or app uses it to call the Mypay API.
+# SIMULATOR=true: fake transactions for testing. NEVER turn it on when selling for real.
+SIMULATOR=false
+";
+
+/// Makes a fresh install start without hand-written config: fills `vars` from
+/// .env and then <config dir>/mypay.env, creating config.yml and any missing
+/// secret. Values already in `vars` always win.
+pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()> {
+    load_into(&cwd.join(".env"), vars)?;
+
+    let config_path = cwd.join(config_path(vars));
+    let config_dir = config_path.parent().unwrap_or(cwd).to_path_buf();
+    std::fs::create_dir_all(&config_dir)?;
+    if !config_path.exists() {
+        std::fs::write(
+            &config_path,
+            "gateways: {}\nwebhooks: {}\nbots: {}\nproxies: {}\n",
+        )?;
+    }
+
+    let settings_path = config_dir.join("mypay.env");
+    load_into(&settings_path, vars)?;
+
+    let set = |vars: &HashMap<String, String>, key: &str| vars.get(key).is_some_and(|v| !v.is_empty());
+    if vars
+        .get("GATEWAY_API_TOKEN")
+        .is_some_and(|v| v.starts_with("THAY_BANG_"))
+    {
+        bail!("GATEWAY_API_TOKEN is still the sample value, which everyone knows. Delete that line from .env and Mypay will create a new token.");
+    }
+
+    let mut missing = Vec::new();
+    if !set(vars, "GATEWAY_API_TOKEN") {
+        missing.push(("GATEWAY_API_TOKEN", random_hex(32)));
+    }
+    let uses_access = set(vars, "CF_ACCESS_TEAM_DOMAIN") && set(vars, "CF_ACCESS_AUD");
+    let auth_disabled = vars.get("ADMIN_AUTH_DISABLED").is_some_and(|v| v == "true");
+    if !set(vars, "ADMIN_PASSWORD") && !uses_access && !auth_disabled {
+        missing.push(("ADMIN_PASSWORD", random_hex(15)));
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let is_new = !settings_path.exists();
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&settings_path)?;
+    if is_new {
+        file.write_all(SETTINGS_HEADER.as_bytes())?;
+    }
+    writeln!(file)?;
+    for (key, value) in &missing {
+        writeln!(file, "{key}={value}")?;
+        vars.insert(key.to_string(), value.clone());
+    }
+    let names: Vec<_> = missing.iter().map(|(key, _)| *key).collect();
+    let shown = settings_path.strip_prefix(cwd).unwrap_or(&settings_path);
+    println!("Created {} in {}", names.join(" and "), shown.display());
+    Ok(())
+}
+
+fn load_into(path: &Path, vars: &mut HashMap<String, String>) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    for (key, value) in parse_env(&std::fs::read_to_string(path)?) {
+        if vars.get(key).is_none_or(String::is_empty) {
+            vars.insert(key.into(), value.into());
+        }
+    }
+    Ok(())
+}
+
+/// Reads .env text the way Node does, so passwords from version 0.1 keep working:
+/// no `$NAME` expansion, and `#` starts a comment unless the value is quoted.
+// shortcut: values end at the line break and `\n` stays as written, no setting needs either.
+fn parse_env(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.trim_start_matches('\u{feff}').lines().filter_map(|line| {
+        let line = line.trim();
+        let (key, value) = line.strip_prefix("export ").unwrap_or(line).split_once('=')?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || key.starts_with('#') {
+            return None;
+        }
+        let quoted = ['"', '\'', '`']
+            .iter()
+            .find_map(|quote| value.strip_prefix(*quote)?.split_once(*quote));
+        let bare = value.split('#').next().unwrap_or_default().trim_end();
+        Some((key, quoted.map_or(bare, |(inside, _)| inside)))
+    })
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut buffer = vec![0u8; bytes];
+    getrandom::fill(&mut buffer).expect("the OS provides random bytes");
+    hex::encode(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(items: &[(&str, &str)]) -> HashMap<String, String> {
+        items
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+    fn mypay_env(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("config/mypay.env")).unwrap()
+    }
+
+    #[test]
+    fn a_fresh_install_gets_its_config_and_secrets_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = HashMap::new();
+        prepare_env(dir.path(), &mut first).unwrap();
+        assert!(dir.path().join("config/config.yml").exists());
+        let settings = Settings::from_vars(&first).unwrap();
+        assert_eq!(settings.gateway_api_token.len(), 64);
+        assert_eq!(settings.admin_password.as_ref().unwrap().len(), 30);
+        assert!(!settings.simulator);
+
+        let saved = mypay_env(dir.path());
+        let mut second = HashMap::new();
+        prepare_env(dir.path(), &mut second).unwrap();
+        for key in ["GATEWAY_API_TOKEN", "ADMIN_PASSWORD"] {
+            assert_eq!(first[key], second[key]);
+        }
+        assert_eq!(saved, mypay_env(dir.path()));
+    }
+
+    #[test]
+    fn earlier_sources_win() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".env"),
+            "PORT=3001\nSIMULATOR=true\nADMIN_PASSWORD=\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("config")).unwrap();
+        std::fs::write(
+            dir.path().join("config/mypay.env"),
+            "SIMULATOR=false\nADMIN_PASSWORD='mat khau #1 rat dai'\nGATEWAY_API_TOKEN=abcdefghijabcdefghijabcdefghij12",
+        )
+        .unwrap();
+        let mut vars = vars(&[("PORT", "3002")]);
+        prepare_env(dir.path(), &mut vars).unwrap();
+        let settings = Settings::from_vars(&vars).unwrap();
+        assert_eq!(settings.port, 3002);
+        assert!(settings.simulator);
+        assert_eq!(settings.admin_password.as_deref(), Some("mat khau #1 rat dai"));
+        assert!(
+            !mypay_env(dir.path()).contains("\nGATEWAY_API_TOKEN=abcdefghijabcdefghijabcdefghij12\nGATEWAY")
+        );
+    }
+
+    #[test]
+    fn env_files_read_like_node() {
+        // Expected values come from util.parseEnv of Node 22.
+        let cases = [
+            ("A=MatKhauDai$Rat2026", Some(("A", "MatKhauDai$Rat2026"))),
+            ("A=mat khau rat dai", Some(("A", "mat khau rat dai"))),
+            ("A=abcdefghijkl#mno", Some(("A", "abcdefghijkl"))),
+            ("A = spaced  ", Some(("A", "spaced"))),
+            ("export A=1", Some(("A", "1"))),
+            ("A='mat khau #1'", Some(("A", "mat khau #1"))),
+            ("A=\"x # y\" # note", Some(("A", "x # y"))),
+            ("A=`it's`", Some(("A", "it's"))),
+            ("A=\"no end", Some(("A", "\"no end"))),
+            ("A=", Some(("A", ""))),
+            ("# A=1", None),
+            ("just text", None),
+            ("=1", None),
+            ("A=x=y", Some(("A", "x=y"))),
+            ("A='$X'", Some(("A", "$X"))),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(parse_env(line).next(), expected, "{line}");
+        }
+        assert_eq!(parse_env("\u{feff}A=1\r\n\r\n# note\r\nB=2").count(), 2);
+    }
+
+    #[test]
+    fn no_password_is_made_when_another_login_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = vars(&[
+            ("CF_ACCESS_TEAM_DOMAIN", "a.cloudflareaccess.com"),
+            ("CF_ACCESS_AUD", "aud"),
+        ]);
+        prepare_env(dir.path(), &mut vars).unwrap();
+        assert!(!mypay_env(dir.path()).contains("\nADMIN_PASSWORD="));
+    }
+
+    #[test]
+    fn rejects_unsafe_or_broken_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sample = vars(&[("GATEWAY_API_TOKEN", "THAY_BANG_CHUOI_NGAU_NHIEN_IT_NHAT_32_KY_TU")]);
+        assert!(prepare_env(dir.path(), &mut sample).is_err());
+
+        let token = ("GATEWAY_API_TOKEN", "abcdefghijabcdefghijabcdefghij12");
+        assert!(Settings::from_vars(&vars(&[token])).is_ok());
+        for bad in [
+            ("GATEWAY_API_TOKEN", "short"),
+            ("ADMIN_PASSWORD", "short"),
+            ("SIMULATOR", "yes"),
+            ("PORT", "abc"),
+            ("PAYMENT_CHECK_TIMEOUT_SEC", "0"),
+            ("PAYMENT_CHECK_MAX_ATTEMPTS", "11"),
+        ] {
+            assert!(Settings::from_vars(&vars(&[token, bad])).is_err(), "{bad:?}");
+        }
+    }
+}
