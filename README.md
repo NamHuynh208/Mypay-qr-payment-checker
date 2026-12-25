@@ -132,6 +132,16 @@ Did a bank work for you, or fail? Please send a [bank report](https://github.com
 | [AI integration](docs/ai-integration.md)         | Prompts for AI coding tools                          |
 | [Troubleshooting](docs/troubleshooting.md)       | Common problems                                      |
 
+## Project history
+
+| Date             | Milestone                                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 12 December 2026 | The project, then written in NestJS, became Mypay and started running on its author's own server, logged in to a real Vietcombank account. |
+| 24 December 2026 | Added VPBank, VietinBank, BIDV, OCB and Timo, tested on sample data only, and the demo page.                                             |
+| 25 December 2026 | Rewritten in Rust. The author's server moved to the Rust version, which read the same real Vietcombank history.                          |
+
+The commits of 12 and 24 December were restored from server backups of those days, without private settings. See the [changelog](CHANGELOG.md) for details.
+
 ## Contributing
 
 Bug reports, bank reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Please report security problems [privately](SECURITY.md).

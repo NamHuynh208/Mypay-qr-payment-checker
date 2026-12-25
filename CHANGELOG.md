@@ -46,12 +46,27 @@ Will be released as 0.2.0.
 
 ## 0.1.0 (never published)
 
-The first version, written in NestJS.
+The first version, written in NestJS. It ran on the author's own server before the source code was prepared for release.
+
+### 2026-12-25
 
 - One-command installation, and automatic creation of `config.yml`, the dashboard password and the API token.
 - Password login, with Cloudflare Access as an option.
 - `SIMULATOR=true` with the fake bank `test_bank`.
 - Embeddable `createMypay()` for Node.js.
 - Sample shops for Express, Next.js and PHP, and `AGENTS.md` for AI tools.
+
+### 2026-12-24
+
+- VPBank, VietinBank, BIDV, OCB and Timo, with a **Connect** button for banks that ask for a captcha or OTP. Tested on sample data only.
+- The `/demo` page with sample data.
+
+### 2026-12-12
+
+- First use on a real server, with a login to a real Vietcombank account.
+- The project takes the name Mypay.
+- A new dashboard behind Cloudflare Access, with webhooks edited and tested from the page.
+- The MCP server at `POST /mcp`.
+- Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
 [Unreleased]: https://github.com/NamHuynh208/mypay/commits/main
