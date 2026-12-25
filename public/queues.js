@@ -1,21 +1,24 @@
+translatePage();
 const $ = (selector) => document.querySelector(selector);
 const STATES = {
-  waiting: ['Waiting', 'connecting'],
-  failed: ['Failed', 'error'],
-  done: ['Sent', 'ready'],
+  waiting: [t('Waiting'), 'connecting'],
+  failed: [t('Failed'), 'error'],
+  done: [t('Sent'), 'ready'],
 };
-const formatDate = new Intl.DateTimeFormat('en-GB', {
+const formatDate = new Intl.DateTimeFormat(dateLocale, {
   dateStyle: 'short',
   timeStyle: 'medium',
 });
-const formatMoney = new Intl.NumberFormat('en-US');
+const formatMoney = new Intl.NumberFormat(numberLocale);
 let jobs = [];
 
 async function api(path, options) {
   const response = await fetch(`/api/admin/jobs${path}`, options);
   if (response.status === 401) location.assign('/');
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+  if (!response.ok) {
+    throw new Error(translateMessage(data.message) || `HTTP ${response.status}`);
+  }
   return data;
 }
 
@@ -60,14 +63,14 @@ function row(job) {
   status.className = `status ${style}`;
   status.textContent = label;
   cell('').append(status);
-  cell(job.error || '', 'content');
+  cell(translateMessage(job.error) || '', 'content');
 
   const actions = cell('');
   if (job.state === 'failed') {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn ghost small';
-    button.textContent = 'Send again';
+    button.textContent = t('Send again');
     button.addEventListener('click', () => {
       button.disabled = true;
       run(async () => {

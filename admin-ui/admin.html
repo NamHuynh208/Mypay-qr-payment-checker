@@ -11,7 +11,8 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/admin.css?v=7" />
+    <link rel="stylesheet" href="/admin.css?v=8" />
+    <script src="/prefs.js?v=1"></script>
   </head>
   <body>
     <div class="app">
@@ -212,6 +213,19 @@
             </button>
           </div>
           <div class="rail-group">
+            <button
+              class="rail-item"
+              data-page="settings"
+              title="Settings"
+              aria-label="Settings"
+            >
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3" />
+                <path
+                  d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-2.8 1.2v.1a2 2 0 1 1-4 0V21a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.9l.1-.1A1.7 1.7 0 0 0 3 14h-.1a2 2 0 1 1 0-4H3a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.9-2.8l.1.1A1.7 1.7 0 0 0 10 3v-.1a2 2 0 1 1 4 0V3a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.9l-.1.1A1.7 1.7 0 0 0 21 10h.1a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"
+                />
+              </svg>
+            </button>
             <a
               class="rail-item"
               href="/logout"
@@ -583,6 +597,100 @@
               </article>
             </div>
           </section>
+          <!-- Settings -->
+          <section class="page" id="page-settings">
+            <div class="page-head">
+              <div>
+                <h2>Settings</h2>
+              </div>
+            </div>
+            <div class="grid two">
+              <article class="card settings-card">
+                <h2>Appearance</h2>
+                <p class="muted small">Choices are saved in this browser.</p>
+                <fieldset class="setting">
+                  <legend>Language</legend>
+                  <div class="segmented">
+                    <label
+                      ><input type="radio" name="lang" value="vi" data-pref="lang" /><span lang="vi">Tiếng Việt</span></label
+                    >
+                    <label
+                      ><input type="radio" name="lang" value="en" data-pref="lang" /><span lang="en">English</span></label
+                    >
+                  </div>
+                </fieldset>
+                <fieldset class="setting">
+                  <legend>Theme</legend>
+                  <div class="segmented">
+                    <label
+                      ><input type="radio" name="theme" value="light" data-pref="theme" /><span>Light</span></label
+                    >
+                    <label
+                      ><input type="radio" name="theme" value="dark" data-pref="theme" /><span>Dark</span></label
+                    >
+                    <label
+                      ><input type="radio" name="theme" value="system" data-pref="theme" /><span>System</span></label
+                    >
+                  </div>
+                </fieldset>
+                <label class="setting" for="setting-refresh">
+                  <span>Refresh the dashboard</span>
+                  <select id="setting-refresh" data-pref="refresh"></select>
+                </label>
+              </article>
+              <form class="card settings-card" id="settings-form">
+                <h2>Bank scans</h2>
+                <p class="muted small">Saved on the server, applied at once.</p>
+                <label class="setting">
+                  <span>While an order waits for payment</span>
+                  <select name="order"></select>
+                </label>
+                <div class="setting">
+                  <label for="setting-continuous">
+                    Scan all the time
+                    <small class="muted"
+                      >Also finds transfers without a payment request.</small
+                    >
+                  </label>
+                  <label class="switch">
+                    <input
+                      id="setting-continuous"
+                      name="continuous"
+                      type="checkbox"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+                <label class="setting">
+                  <span>Interval of continuous scans</span>
+                  <select name="continuousInterval"></select>
+                </label>
+                <p class="muted small">
+                  Scanning too often can make a bank lock your session. 5 seconds for
+                  orders suits most shops.
+                </p>
+                <button class="btn primary" type="submit" disabled>Save settings</button>
+              </form>
+              <article class="card settings-card span-2">
+                <h2>About</h2>
+                <div class="setting">
+                  <span>Version</span><strong id="about-version">—</strong>
+                </div>
+                <div class="setting">
+                  <span>Simulator</span><strong id="about-simulator">—</strong>
+                </div>
+                <div class="setting">
+                  <div>
+                    <span>Delivery queue</span>
+                    <small class="muted"
+                      >Webhook and bot deliveries, with their errors.</small
+                    >
+                  </div>
+                  <a class="btn ghost small" href="/admin/queues">Open</a>
+                </div>
+              </article>
+            </div>
+          </section>
         </main>
       </div>
     </div>
@@ -830,6 +938,6 @@
     </div>
 
     <div class="toast hidden" id="toast" role="status"></div>
-    <script src="/admin.js?v=7" defer></script>
+    <script src="/admin.js?v=8" defer></script>
   </body>
 </html>

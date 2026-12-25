@@ -1,4 +1,5 @@
 use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -34,7 +35,44 @@ pub struct Settings {
     pub admin_auth_disabled: bool,
 }
 
+/// How often the banks are read. The environment gives the first values; the
+/// dashboard keeps its own under `settings.scan` in config.yml.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScanSettings {
+    /// While a payment is expected. Zero turns it off.
+    pub order_interval_in_sec: f64,
+    /// Read every bank all the time, even without a payment request.
+    pub continuous: bool,
+    /// None: the `repeat_interval_in_sec` of each gateway.
+    pub continuous_interval_in_sec: Option<f64>,
+}
+
+impl ScanSettings {
+    /// Reading faster than this gains nothing and can get an account locked.
+    pub fn check(&self) -> std::result::Result<(), &'static str> {
+        let order = self.order_interval_in_sec;
+        if order != 0.0 && !(3.0..=60.0).contains(&order) {
+            return Err("The interval while an order waits must be from 3 to 60 seconds");
+        }
+        if self
+            .continuous_interval_in_sec
+            .is_some_and(|seconds| !(5.0..=3600.0).contains(&seconds))
+        {
+            return Err("The interval of continuous scans must be from 5 to 3600 seconds");
+        }
+        Ok(())
+    }
+}
+
 impl Settings {
+    pub fn scan_settings(&self) -> ScanSettings {
+        ScanSettings {
+            order_interval_in_sec: self.payment_fast_scan_interval.as_secs_f64(),
+            continuous: self.gateway_auto_cron,
+            continuous_interval_in_sec: None,
+        }
+    }
+
     pub fn from_vars(vars: &HashMap<String, String>) -> Result<Self> {
         let text = |key: &str| {
             vars.get(key)

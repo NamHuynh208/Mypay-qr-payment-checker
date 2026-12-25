@@ -298,21 +298,29 @@
     return next;
   }
 
-  // Keep "Log out" from opening /cdn-cgi/access/logout in the demo.
+  // These pages need a real login, so the demo does not open them.
   document.addEventListener(
     'click',
     (event) => {
-      const link = event.target.closest('a[href="/cdn-cgi/access/logout"]');
+      const link = event.target.closest(
+        'a[href="/logout"], a[href="/admin/queues"]',
+      );
       if (!link) return;
       event.preventDefault();
       const toast = document.querySelector('#toast');
       if (!toast) return;
-      toast.textContent = 'The demo has no session to log out of.';
+      toast.textContent = t('Not available in the demo');
       toast.classList.remove('hidden');
       setTimeout(() => toast.classList.add('hidden'), 2600);
     },
     true,
   );
+
+  const scan = {
+    order_interval_in_sec: 5,
+    continuous: false,
+    continuous_interval_in_sec: null,
+  };
 
   Demo.start({
     name: 'mypay',
@@ -323,6 +331,12 @@
     errorBody: (e) => ({ message: e.body?.error || e.message }),
     routes: [
       ['GET', /^\/api\/admin\/me$/, () => ({ user: 'demo@example.com' })],
+      ['GET', /^\/api\/admin\/settings$/, () => ({ version: 'demo', scan })],
+      [
+        'PUT',
+        /^\/api\/admin\/settings\/scan$/,
+        ({ body }) => ({ version: 'demo', scan: Object.assign(scan, body) }),
+      ],
       ['GET', /^\/api\/admin\/overview$/, ({ state }) => overview(state)],
       ['GET', /^\/api\/admin\/banks$/, ({ state }) => state.banks],
       [

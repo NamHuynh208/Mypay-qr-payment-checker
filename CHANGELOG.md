@@ -9,6 +9,7 @@ Will be released as 0.2.0.
 ### Added
 
 - `/admin/queues`, a built-in page for webhook and bot deliveries with a **Send again** button.
+- A **Settings** page on the dashboard: Vietnamese or English, light or dark mode, automatic refresh, and how often the banks are scanned. Scan settings apply without a restart.
 - Program files for Linux, macOS and Windows, so Docker is optional.
 
 ### Changed
@@ -19,7 +20,7 @@ Will be released as 0.2.0.
 - MB Bank, ACB and Techcombank use the Chrome, Chromium or Edge already on the machine (or `CHROME_PATH`) instead of Playwright.
 - Invalid bank settings on the dashboard answer `400` with a reason instead of `500`.
 - Every method of the embedded `createMypay()` returns a `Promise`, including `stop()`. Vietcombank no longer needs `solveCaptcha`.
-- The dashboard, messages and documentation are in English.
+- API messages, logs and documentation are in English. The dashboard stays in Vietnamese by default and can be switched to English.
 
 ### Removed
 

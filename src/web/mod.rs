@@ -27,6 +27,13 @@ const MANUAL_SCAN_COOLDOWN: Duration = Duration::from_secs(15);
 
 const DEMO_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
 
+/// Theme and language of every page, with the Vietnamese texts in front.
+const PREFS_JS: &str = concat!(
+    "const VI = ",
+    include_str!("../../public/vi.json"),
+    ";\n",
+    include_str!("../../public/prefs.js")
+);
 const ADMIN_HTML: &str = include_str!("../../admin-ui/admin.html");
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -159,6 +166,7 @@ impl Web {
             ("GET", ["admin.js"] | ["demo", "admin.js"]) => {
                 file(headers, JS, include_str!("../../public/admin.js"))
             }
+            ("GET", ["prefs.js"] | ["demo", "prefs.js"]) => file(headers, JS, PREFS_JS),
             ("GET", ["login.js"]) => file(headers, JS, include_str!("../../public/login.js")),
             ("GET", ["queues.js"]) => file(headers, JS, include_str!("../../public/queues.js")),
             ("GET", ["demo", "kit.js"]) => file(headers, JS, include_str!("../../public/demo/kit.js")),
@@ -231,6 +239,10 @@ impl Web {
                 "passwordLogin": self.auth.uses_password(),
                 "simulator": app.gates.is_simulator_on(),
             })),
+            ("GET", ["api", "admin", "settings"]) => ok(self.settings()),
+            ("PUT", ["api", "admin", "settings", "scan"]) => {
+                ok(self.save_scan_settings(read(headers, body).await?).await?)
+            }
             ("GET", ["api", "admin", "overview"]) => ok(self.overview()?),
             ("GET", ["api", "admin", "banks"]) => ok(self.banks()?),
             ("POST", ["api", "admin", "banks"]) => {
@@ -367,6 +379,7 @@ fn file(headers: &HeaderMap, kind: &'static str, text: &str) -> Response {
 fn demo_html() -> String {
     ADMIN_HTML
         .replace("href=\"/admin.css", "href=\"/demo/admin.css")
+        .replace("src=\"/prefs.js", "src=\"/demo/prefs.js")
         .replace("<script src=\"/admin.js", "<script src=\"/demo/kit.js\" defer></script>\n    <script src=\"/demo/demo.js\" defer></script>\n    <script src=\"/demo/admin.js")
 }
 

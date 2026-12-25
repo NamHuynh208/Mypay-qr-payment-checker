@@ -1,3 +1,4 @@
+translatePage();
 const form = document.querySelector('#password-form');
 const errorElement = document.querySelector('#password-error');
 
@@ -17,11 +18,16 @@ form.addEventListener('submit', async (event) => {
       return;
     }
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.message || 'Could not log in');
+    throw new Error(translateMessage(data.message) || t('Could not log in'));
   } catch (error) {
     errorElement.textContent = error.message;
     errorElement.classList.remove('hidden');
   } finally {
     submit.disabled = false;
   }
+});
+
+document.querySelector('#language').addEventListener('click', () => {
+  prefs.set('lang', prefs.get('lang') === 'en' ? 'vi' : 'en');
+  location.reload();
 });

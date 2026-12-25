@@ -5,7 +5,7 @@ use super::{create_bank, Bank, GateContext};
 use crate::captcha::CaptchaSolver;
 use crate::error::{AppError, Result};
 use crate::proxy::Proxies;
-use crate::settings::Settings;
+use crate::settings::{ScanSettings, Settings};
 use crate::types::{iso_date, Payment, PaymentTarget};
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -147,6 +147,7 @@ pub struct GateManager {
     events: Arc<dyn Events>,
     gates: RwLock<Vec<Arc<Gate>>>,
     statuses: Mutex<HashMap<String, GateStatus>>,
+    scan: tokio::sync::watch::Sender<ScanSettings>,
 }
 
 impl GateManager {
@@ -157,6 +158,7 @@ impl GateManager {
         events: Arc<dyn Events>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            scan: tokio::sync::watch::channel(settings.scan_settings()).0,
             settings,
             captcha,
             proxies,
@@ -184,7 +186,7 @@ impl GateManager {
                 }
                 tracing::info!("Early login finished. Waiting for payment checks.");
             }
-            if manager.settings.gateway_auto_cron {
+            if manager.scan_settings().continuous {
                 manager.start_all_cron();
             }
         });
@@ -198,10 +200,26 @@ impl GateManager {
             if manager.settings.gateway_prelogin {
                 manager.warm_up(&gate).await;
             }
-            if manager.settings.gateway_auto_cron {
+            if manager.scan_settings().continuous {
                 manager.start_cron(&gate);
             }
         });
+    }
+
+    pub fn scan_settings(&self) -> ScanSettings {
+        *self.scan.borrow()
+    }
+
+    /// Takes effect at once: waiting scans pick up the new interval.
+    pub fn set_scan_settings(self: &Arc<Self>, scan: ScanSettings) {
+        let before = self.scan.send_replace(scan);
+        if scan.continuous && !before.continuous {
+            self.start_all_cron();
+        } else if !scan.continuous && before.continuous {
+            for gate in self.all() {
+                gate.cron_on.send_replace(false);
+            }
+        }
     }
 
     /// Stops every gateway and with them all background work.
@@ -438,6 +456,7 @@ impl GateManager {
     async fn cron(self: Arc<Self>, gate: Arc<Gate>) {
         let name = &gate.config.name;
         let mut cron_on = gate.cron_on.subscribe();
+        let mut scan = self.scan.subscribe();
         let mut error_streak = 0;
         let mut failing = false;
         loop {
@@ -452,7 +471,8 @@ impl GateManager {
                         self.events.gate_recovered(name);
                     }
                     error_streak = 0;
-                    Duration::from_secs_f64(gate.config.repeat_interval_in_sec)
+                    let interval = scan.borrow_and_update().continuous_interval_in_sec;
+                    Duration::from_secs_f64(interval.unwrap_or(gate.config.repeat_interval_in_sec))
                 }
                 Err(error) => {
                     error_streak += 1;
@@ -467,8 +487,9 @@ impl GateManager {
                     }
                 }
             };
-            if !gate.sleep(pause).await {
-                return;
+            tokio::select! {
+                open = gate.sleep(pause) => if !open { return },
+                Ok(()) = scan.changed() => {}
             }
         }
     }
@@ -660,6 +681,39 @@ mod tests {
         assert_eq!(scans.load(Ordering::SeqCst), 2);
         assert_eq!(manager.status("gate_1").state, GateState::Ready);
         assert!(manager.scan("nope").await.unwrap_err().is_not_found());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scan_settings_apply_to_running_gateways() {
+        let (manager, _) = manager(false);
+        let scans = Arc::new(AtomicUsize::new(0));
+        let bank = SlowBank {
+            scans: scans.clone(),
+            failures: 0,
+        };
+        manager.add_for_test(GateConfig::for_test(GateType::Vcbbank), Box::new(bank));
+        let every = |seconds| ScanSettings {
+            continuous: true,
+            continuous_interval_in_sec: Some(seconds),
+            ..manager.scan_settings()
+        };
+        let count = || scans.load(Ordering::SeqCst);
+
+        manager.set_scan_settings(every(3600.0));
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert_eq!(count(), 1);
+        // Does not wait for the rest of the hour.
+        manager.set_scan_settings(every(9.0));
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert!((10..=12).contains(&count()), "{}", count());
+        manager.set_scan_settings(ScanSettings {
+            continuous: false,
+            ..every(9.0)
+        });
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let stopped_at = count();
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert_eq!(count(), stopped_at);
     }
 
     #[tokio::test(start_paused = true)]

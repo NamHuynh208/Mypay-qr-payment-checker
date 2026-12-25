@@ -1,3 +1,4 @@
+translatePage();
 const apiBase = '/api/admin';
 const $ = (selector) => document.querySelector(selector);
 const bankModal = $('#bank-modal');
@@ -19,34 +20,34 @@ const bankNames = {
   BIDV: ['BIDV', 'BIDV'],
   OCB: ['OCB', 'OCB'],
   TIMO: ['Timo', 'Timo'],
-  TEST: ['Simulated', 'TEST'],
+  TEST: [t('Simulated'), 'TEST'],
 };
 // These banks need their owner at login: captcha, OTP or approval in the app.
 const interactiveBanks = ['VIETINBANK', 'BIDV', 'OCB', 'TIMO'];
 const bankHints = {
   VPBANK:
-    'In the VPBank NEO app, turn on balance-change sharing and get the share code and PIN. No bank password needed.',
-  BIDV: 'The username is your phone number. After saving, press “Connect”. Opening the BIDV app on your phone ends this session.',
-  VIETINBANK: 'After saving, press “Connect” to enter the captcha.',
-  OCB: 'After saving, press “Connect” to enter the OTP or approve in the OCB OMNI app.',
-  TIMO: 'The username is your phone number. After saving, press “Connect” to enter the OTP.',
+    t('In the VPBank NEO app, turn on balance-change sharing and get the share code and PIN. No bank password needed.'),
+  BIDV: t('The username is your phone number. After saving, press “Connect”. Opening the BIDV app on your phone ends this session.'),
+  VIETINBANK: t('After saving, press “Connect” to enter the captcha.'),
+  OCB: t('After saving, press “Connect” to enter the OTP or approve in the OCB OMNI app.'),
+  TIMO: t('The username is your phone number. After saving, press “Connect” to enter the OTP.'),
 };
 // How to read the id of a browser the bank already trusts.
 const deviceHelp = {
   TPBANK: {
     steps: [
-      'Log in to https://ebank.tpb.vn/retail/vX/ in your browser.',
-      'Press F12 and open the Console tab.',
-      'Paste the command below, press Enter and copy the result (without the quotes).',
+      t('Log in to https://ebank.tpb.vn/retail/vX/ in your browser.'),
+      t('Press F12 and open the Console tab.'),
+      t('Paste the command below, press Enter and copy the result (without the quotes).'),
     ],
     script: 'localStorage.deviceId',
   },
   VCBBANK: {
     steps: [
-      'Log in to https://vcbdigibank.vietcombank.com.vn/auth and choose to save the browser when asked.',
-      'On that same page, press F12 and open the Console tab.',
-      'Paste the command below, press Enter and copy the code it shows.',
-      'The User-Agent must come from that same browser: run navigator.userAgent to get it.',
+      t('Log in to https://vcbdigibank.vietcombank.com.vn/auth and choose to save the browser when asked.'),
+      t('On that same page, press F12 and open the Console tab.'),
+      t('Paste the command below, press Enter and copy the code it shows.'),
+      t('The User-Agent must come from that same browser: run navigator.userAgent to get it.'),
     ],
     script: `(async () => {
   let vcbRequire;
@@ -65,11 +66,12 @@ const deviceHelp = {
   },
 };
 const subtitles = {
-  overview: 'Follow your cash flow and the activity of your accounts',
-  banks: 'Manage the bank accounts that receive money',
-  transactions: 'History of recorded incoming transactions',
-  webhooks: 'Send transaction notifications to your own system',
-  connect: 'Connect Claude and other apps to Mypay',
+  overview: t('Follow your cash flow and the activity of your accounts'),
+  banks: t('Manage the bank accounts that receive money'),
+  transactions: t('History of recorded incoming transactions'),
+  webhooks: t('Send transaction notifications to your own system'),
+  connect: t('Connect Claude and other apps to Mypay'),
+  settings: t('Language, appearance and how often banks are scanned'),
 };
 
 let banks = [];
@@ -87,12 +89,12 @@ async function api(path, options = {}) {
   });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) {
-    throw new Error('Your session has expired. Reload the page to log in.');
+    throw new Error(t('Your session has expired. Reload the page to log in.'));
   }
   if (!response.ok) {
     const message = Array.isArray(data.message)
       ? data.message.join(', ')
-      : data.message || 'Request failed';
+      : translateMessage(data.message) || t('Request failed');
     throw new Error(message);
   }
   return data;
@@ -153,8 +155,8 @@ function renderOverview(overview) {
   $('#flow-count').textContent = monthCount;
   $('#flow-avg').textContent = formatMoney(Math.round(monthAmount / 30));
   $('#flow-status').textContent = overview.banks.errors
-    ? `${overview.banks.errors} failed`
-    : 'Watching';
+    ? t('{} failed', overview.banks.errors)
+    : t('Watching');
   $('#flow-status').classList.toggle('is-error', overview.banks.errors > 0);
 
   renderMiniBars(month.slice(-7).map((day) => day.amount));
@@ -204,8 +206,8 @@ function renderGauge({ enabled, ready, total }) {
   const percent = enabled ? Math.round((ready / enabled) * 100) : 0;
   $('#gauge-enabled').textContent = `${enabled}/${total}`;
   $('#gauge-caption').textContent = enabled
-    ? `${ready} gateways logged in`
-    : 'No gateway is turned on';
+    ? t('{} gateways logged in', ready)
+    : t('No gateway is turned on');
   $('#gauge-value').textContent = `${percent}%`;
   $('#gauge-fill').style.strokeDasharray = `${percent} 100`;
 }
@@ -223,7 +225,7 @@ function renderCardStack() {
           </div>`,
         )
         .join('')
-    : '<div class="bank-card"><span>Mypay</span><b>•••• •••• ••••</b><span>No account yet</span></div>';
+    : `<div class="bank-card"><span>Mypay</span><b>•••• •••• ••••</b><span>${t('No account yet')}</span></div>`;
 }
 
 function renderRecent(payments) {
@@ -243,7 +245,7 @@ function renderRecent(payments) {
           </div>`,
         )
         .join('')
-    : '<p class="empty">No transactions yet.</p>';
+    : `<p class="empty">${t('No transactions yet.')}</p>`;
 }
 
 // ---------- Banks ----------
@@ -262,25 +264,25 @@ function renderBanks() {
                   <p>${escapeHtml(bank.name)}</p>
                 </div>
               </div>
-              <label class="switch" title="Turn the gateway on or off">
+              <label class="switch" title="${t('Turn the gateway on or off')}">
                 <input type="checkbox" data-bank-toggle="${escapeHtml(
                   bank.name,
                 )}" ${bank.enabled ? 'checked' : ''}
-                  aria-label="Turn on gateway ${escapeHtml(bank.name)}" />
+                  aria-label="${t('Turn on gateway {}', escapeHtml(bank.name))}" />
                 <span></span>
               </label>
             </div>
             <div class="meta">
-              <div><span>Account number</span><strong>${escapeHtml(
+              <div><span>${t('Account number')}</span><strong>${escapeHtml(
                 bank.account,
               )}</strong></div>
-              <div><span>Account holder</span><strong>${escapeHtml(
+              <div><span>${t('Account holder')}</span><strong>${escapeHtml(
                 bank.accountName || '—',
               )}</strong></div>
-              <div><span>Username</span><strong>${escapeHtml(
+              <div><span>${t('Username')}</span><strong>${escapeHtml(
                 bank.maskedLoginId || '—',
               )}</strong></div>
-              <div><span>Bank BIN</span><strong>${escapeHtml(
+              <div><span>${t('Bank BIN')}</span><strong>${escapeHtml(
                 bank.bankId || '—',
               )}</strong></div>
             </div>
@@ -291,17 +293,17 @@ function renderBanks() {
                   bank.enabled && interactiveBanks.includes(bank.type)
                     ? `<button class="btn primary small" data-bank-login="${escapeHtml(
                         bank.name,
-                      )}" type="button">Connect</button>`
+                      )}" type="button">${t('Connect')}</button>`
                     : ''
                 }
                 <button class="btn ghost small" data-bank-edit="${escapeHtml(
                   bank.name,
-                )}" type="button">Edit</button>
+                )}" type="button">${t('Edit')}</button>
               </div>
               ${
                 bank.status.message
                   ? `<p class="item-error">${escapeHtml(
-                      bank.status.message,
+                      translateMessage(bank.status.message),
                     )}</p>`
                   : ''
               }
@@ -309,7 +311,7 @@ function renderBanks() {
           </article>`,
         )
         .join('')
-    : '<article class="card empty-card"><p class="empty">No banks yet. Press “Add bank” to start.</p></article>';
+    : `<article class="card empty-card"><p class="empty">${t('No banks yet. Press “Add bank” to start.')}</p></article>`;
 }
 
 async function toggleBank(input) {
@@ -319,7 +321,7 @@ async function toggleBank(input) {
       method: 'PATCH',
       body: JSON.stringify({ enabled: input.checked }),
     });
-    showToast(input.checked ? 'Bank turned on' : 'Bank turned off');
+    showToast(input.checked ? t('Bank turned on') : t('Bank turned off'));
     await refreshAll();
   } catch (error) {
     input.checked = !input.checked;
@@ -336,23 +338,23 @@ function openBankModal(name) {
   $('#bank-form-error').classList.add('hidden');
   $('#bank-name').readOnly = Boolean(bank);
   $('#bank-login-id').placeholder = bank
-    ? 'Leave empty to keep the current username'
+    ? t('Leave empty to keep the current username')
     : '';
   $('#bank-password').placeholder = bank
-    ? 'Leave empty to keep the current password'
+    ? t('Leave empty to keep the current password')
     : '';
   $('#device-id').placeholder = bank?.deviceIdConfigured
-    ? 'Leave empty to keep the current Device ID'
+    ? t('Leave empty to keep the current Device ID')
     : '';
   $('#bank-modal-title').textContent = bank
-    ? `Edit ${bankName(bank.type)}`
-    : 'Add bank';
+    ? t('Edit {}', bankName(bank.type))
+    : t('Add bank');
   $('#bank-submit-button').textContent = bank
-    ? 'Save changes'
-    : 'Save bank';
+    ? t('Save changes')
+    : t('Save bank');
   $('#bank-enabled-label').textContent = bank
-    ? 'Turn the gateway on after saving'
-    : 'Turn on and log in right after adding';
+    ? t('Turn the gateway on after saving')
+    : t('Turn on and log in right after adding');
 
   if (bank) {
     bankForm.elements.name.value = bank.name;
@@ -386,11 +388,11 @@ function updateBankFields(setDefaultBankId = true) {
   const requiresDevice = type === 'TPBANK' || type === 'VCBBANK';
   const isShare = type === 'VPBANK';
   $('#bank-login-id-label').textContent = isShare
-    ? 'Share code (KeyShare)'
-    : 'Username';
+    ? t('Share code (KeyShare)')
+    : t('Username');
   $('#bank-password-label').textContent = isShare
-    ? 'Sharing PIN'
-    : 'Bank password';
+    ? t('Sharing PIN')
+    : t('Bank password');
   $('#bank-hint').textContent = bankHints[type] || '';
   $('#bank-hint').classList.toggle('hidden', !bankHints[type]);
   const help = deviceHelp[type];
@@ -444,10 +446,10 @@ bankForm.addEventListener('submit', async (event) => {
   if (bankModal.classList.contains('hidden')) {
     showToast(
       wasEditing
-        ? 'Updated, logging in again.'
+        ? t('Updated, logging in again.')
         : interactiveBanks.includes(payload.type)
-        ? 'Bank added. Press “Connect” to log in.'
-        : 'Bank added, logging in in the background.',
+        ? t('Bank added. Press “Connect” to log in.')
+        : t('Bank added, logging in in the background.'),
     );
   }
 });
@@ -458,7 +460,7 @@ let loginChallengeId = null;
 
 async function openLoginModal(name) {
   loginBankName = name;
-  $('#login-modal-title').textContent = `Connect ${name}`;
+  $('#login-modal-title').textContent = t('Connect {}', name);
   showLoginState({ connecting: true });
   loginModal.classList.remove('hidden');
   await pollLogin(name, 'POST');
@@ -473,7 +475,7 @@ async function pollLogin(name, method = 'GET') {
     if (loginBankName !== name) return;
     if (state.connected) {
       closeModals();
-      showToast('Bank connected');
+      showToast(t('Bank connected'));
       await refreshAll();
       return;
     }
@@ -491,9 +493,10 @@ async function pollLogin(name, method = 'GET') {
 function showLoginState({ connecting, challenge, error }) {
   const needsCode = Boolean(challenge) && challenge.kind !== 'approve';
   $('#login-message').textContent =
-    challenge?.message || (connecting ? 'Contacting the bank…' : '');
+    translateMessage(challenge?.message) ||
+    (connecting ? t('Contacting the bank…') : '');
   loginForm.classList.toggle('hidden', !needsCode);
-  $('#login-error').textContent = error || '';
+  $('#login-error').textContent = translateMessage(error) || '';
   $('#login-error').classList.toggle('hidden', !error);
   // Polling must not wipe a code that is being typed.
   if (loginChallengeId === (challenge?.id || null)) return;
@@ -578,33 +581,33 @@ function renderWebhooks() {
               </div>
             </div>
             <div class="meta">
-              <div><span>Description regex</span><strong><code>${escapeHtml(
+              <div><span>${t('Description regex')}</span><strong><code>${escapeHtml(
                 webhook.contentRegex,
               )}</code></strong></div>
-              <div><span>Account regex</span><strong><code>${escapeHtml(
+              <div><span>${t('Account regex')}</span><strong><code>${escapeHtml(
                 webhook.accountRegex,
               )}</code></strong></div>
-              <div class="wide"><span>Token</span><strong>${
-                webhook.tokenConfigured ? 'Set (hidden)' : 'Not set'
+              <div class="wide"><span>${t('Token')}</span><strong>${
+                webhook.tokenConfigured ? t('Set (hidden)') : t('Not set')
               }</strong></div>
             </div>
             <div class="item-foot">
               <button class="btn primary small" data-webhook-test="${escapeHtml(
                 webhook.name,
-              )}" type="button">Send test</button>
+              )}" type="button">${t('Send test')}</button>
               <div class="actions">
                 <button class="btn ghost small" data-webhook-edit="${escapeHtml(
                   webhook.name,
-                )}" type="button">Edit</button>
+                )}" type="button">${t('Edit')}</button>
                 <button class="btn danger small" data-webhook-delete="${escapeHtml(
                   webhook.name,
-                )}" type="button">Delete</button>
+                )}" type="button">${t('Delete')}</button>
               </div>
             </div>
           </article>`,
         )
         .join('')
-    : '<article class="card empty-card"><p class="empty">No webhooks yet. Press “Add webhook” to be notified about transactions.</p></article>';
+    : `<article class="card empty-card"><p class="empty">${t('No webhooks yet. Press “Add webhook” to be notified about transactions.')}</p></article>`;
 }
 
 function openWebhookModal(name) {
@@ -613,12 +616,12 @@ function openWebhookModal(name) {
   webhookForm.reset();
   $('#webhook-form-error').classList.add('hidden');
   $('#webhook-modal-title').textContent = webhook
-    ? `Edit ${webhook.name}`
-    : 'Add webhook';
+    ? t('Edit {}', webhook.name)
+    : t('Add webhook');
   $('#webhook-name').readOnly = Boolean(webhook);
   $('#webhook-token').required = !webhook;
   $('#webhook-token').placeholder = webhook
-    ? 'Leave empty to keep the current token'
+    ? t('Leave empty to keep the current token')
     : '';
   if (webhook) {
     webhookForm.elements.name.value = webhook.name;
@@ -657,15 +660,15 @@ webhookForm.addEventListener('submit', async (event) => {
   if (webhookModal.classList.contains('hidden')) {
     showToast(
       wasEditing
-        ? 'Webhook updated'
-        : 'Webhook added. Remember to save the token.',
+        ? t('Webhook updated')
+        : t('Webhook added. Remember to save the token.'),
     );
   }
 });
 
 async function testWebhook(button) {
   button.disabled = true;
-  button.textContent = 'Sending…';
+  button.textContent = t('Sending…');
   try {
     const result = await api(
       `/webhooks/${encodeURIComponent(button.dataset.webhookTest)}/test`,
@@ -675,30 +678,147 @@ async function testWebhook(button) {
     );
     showToast(
       result.ok
-        ? `Success: HTTP ${result.status} (${result.ms} ms)`
-        : `Failed: ${result.status ? `HTTP ${result.status}` : result.error}`,
+        ? t('Success: HTTP {} ({} ms)', result.status, result.ms)
+        : t(
+            'Failed: {}',
+            result.status
+              ? `HTTP ${result.status}`
+              : translateMessage(result.error),
+          ),
       4000,
     );
   } catch (error) {
     showToast(error.message);
   } finally {
     button.disabled = false;
-    button.textContent = 'Send test';
+    button.textContent = t('Send test');
   }
 }
 
 async function deleteWebhook(name) {
   if (
-    !window.confirm(`Delete webhook "${name}"? This cannot be undone.`)
+    !window.confirm(t('Delete webhook "{}"? This cannot be undone.', name))
   )
     return;
   try {
     await api(`/webhooks/${encodeURIComponent(name)}`, { method: 'DELETE' });
-    showToast('Webhook deleted');
+    showToast(t('Webhook deleted'));
     await refreshAll();
   } catch (error) {
     showToast(error.message);
   }
+}
+
+// ---------- Settings ----------
+const settingsForm = $('#settings-form');
+const intervalText = (seconds) => {
+  if (seconds === 60) return t('Every minute');
+  return seconds % 60
+    ? t('Every {} seconds', seconds)
+    : t('Every {} minutes', seconds / 60);
+};
+
+/** Fills a select, keeping a value set by hand in .env or config.yml. */
+function setIntervals(select, seconds, value, first = []) {
+  const all = [...new Set(value ? [...seconds, value] : seconds)];
+  select.replaceChildren(
+    ...first,
+    ...all.sort((a, b) => a - b).map((item) => new Option(intervalText(item), item)),
+  );
+  select.value = value ?? '';
+}
+
+function renderSettings({ version, scan }) {
+  $('#about-version').textContent = version;
+  const { order_interval_in_sec, continuous, continuous_interval_in_sec } = scan;
+  setIntervals(
+    settingsForm.elements.order,
+    [3, 5, 10, 15, 30, 60],
+    order_interval_in_sec,
+    order_interval_in_sec ? [] : [new Option(t('Off'), 0)],
+  );
+  if (!order_interval_in_sec) settingsForm.elements.order.value = '0';
+  settingsForm.elements.continuous.checked = continuous;
+  setIntervals(
+    settingsForm.elements.continuousInterval,
+    [10, 30, 60, 120, 300, 600, 1800],
+    continuous_interval_in_sec,
+    [new Option(t('As set for each bank'), '')],
+  );
+  updateSettingsFields();
+  // Only now does the form hold what the server has.
+  settingsForm.querySelector('button[type="submit"]').disabled = false;
+}
+
+function updateSettingsFields() {
+  settingsForm.elements.continuousInterval.disabled =
+    !settingsForm.elements.continuous.checked;
+}
+
+async function loadSettings() {
+  try {
+    renderSettings(await api('/settings'));
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+settingsForm.elements.continuous.addEventListener('change', updateSettingsFields);
+settingsForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const { order, continuous, continuousInterval } = settingsForm.elements;
+  const submit = settingsForm.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  try {
+    renderSettings(
+      await api('/settings/scan', {
+        method: 'PUT',
+        body: JSON.stringify({
+          order_interval_in_sec: Number(order.value),
+          continuous: continuous.checked,
+          continuous_interval_in_sec: Number(continuousInterval.value) || null,
+        }),
+      }),
+    );
+    showToast(t('Settings saved'));
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.querySelectorAll('[data-pref]').forEach((input) => {
+  const key = input.dataset.pref;
+  if (input.type === 'radio') input.checked = input.value === prefs.get(key);
+  else {
+    setIntervals(input, [15, 30, 60, 300], undefined, [new Option(t('Off'), 0)]);
+    input.value = prefs.get(key);
+  }
+  input.addEventListener('change', () => {
+    prefs.set(key, input.value);
+    if (key === 'theme') applyTheme();
+    if (key === 'refresh') scheduleRefresh();
+    if (key === 'lang') {
+      // Come back to this page in the new language.
+      location.hash = 'settings';
+      location.reload();
+    }
+  });
+});
+
+let refreshTimer;
+function scheduleRefresh() {
+  clearInterval(refreshTimer);
+  const seconds = Number(prefs.get('refresh'));
+  if (!seconds) return;
+  refreshTimer = setInterval(() => {
+    // Not while nobody looks, under an open form, or under the keyboard focus.
+    const busy = document.querySelector(
+      '.modal-backdrop:not(.hidden), .list-grid :focus-visible',
+    );
+    if (!document.hidden && !busy) refreshAll();
+  }, seconds * 1000);
 }
 
 // ---------- Shared ----------
@@ -743,6 +863,7 @@ function setPage(page) {
   });
   $('#page-subtitle').textContent = subtitles[page];
   if (page === 'transactions') loadTransactions();
+  if (page === 'settings') loadSettings();
   window.scrollTo({ top: 0 });
 }
 
@@ -752,8 +873,9 @@ async function loadIdentity() {
     renderConnectInfo(passwordLogin);
     $('#simulator-banner').classList.toggle('hidden', !simulator);
     $('#simulator-form').classList.toggle('hidden', !simulator);
+    $('#about-simulator').textContent = simulator ? t('On') : t('Off');
     const name = user.includes('@') ? user.split('@')[0] : user;
-    $('#greeting').textContent = `Hello, ${name}!`;
+    $('#greeting').textContent = t('Hello, {}!', name);
     $('#profile-name').textContent = name;
     $('#profile-email').textContent = user;
     $('#avatar').textContent = name.charAt(0);
@@ -769,7 +891,7 @@ function renderConnectInfo(passwordLogin) {
   $('#mcp-url').textContent = url;
   if (passwordLogin) {
     $('#mcp-help').textContent =
-      'Clients send the dashboard password (ADMIN_PASSWORD) in a header. With Claude Code:';
+      t('Clients send the dashboard password (ADMIN_PASSWORD) in a header. With Claude Code:');
   }
   const headers = passwordLogin
     ? ['  --header "Authorization: Bearer <ADMIN_PASSWORD>"']
@@ -820,7 +942,7 @@ $('#simulator-form').addEventListener('submit', async (event) => {
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
     form.reset();
-    showToast('Fake transaction created');
+    showToast(t('Fake transaction created'));
     await refreshAll();
   } catch (error) {
     showToast(error.message);
@@ -829,9 +951,9 @@ $('#simulator-form').addEventListener('submit', async (event) => {
 $('#device-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('#device-script').textContent);
-    showToast('Command copied');
+    showToast(t('Command copied'));
   } catch {
-    showToast('Could not copy, select the command and press Ctrl+C');
+    showToast(t('Could not copy, select the command and press Ctrl+C'));
   }
 });
 $('#add-webhook-button').addEventListener('click', () => openWebhookModal());
@@ -885,12 +1007,12 @@ function startOfDay(date) {
 
 function statusBadge(status) {
   const labels = {
-    ready: 'Ready',
-    connecting: 'Logging in',
-    scanning: 'Checking',
-    error: 'Error',
-    disabled: 'Off',
-    idle: 'Waiting for login',
+    ready: t('Ready'),
+    connecting: t('Logging in'),
+    scanning: t('Checking'),
+    error: t('Error'),
+    disabled: t('Off'),
+    idle: t('Waiting for login'),
   };
   return `<span class="status ${escapeHtml(status.state)}">${escapeHtml(
     labels[status.state] || status.state,
@@ -912,11 +1034,11 @@ function groupDigits(value) {
 }
 
 function formatMoney(value) {
-  return `${new Intl.NumberFormat('en-US').format(Number(value) || 0)} ₫`;
+  return `${new Intl.NumberFormat(numberLocale).format(Number(value) || 0)} ₫`;
 }
 
 function formatDate(value) {
-  return new Intl.DateTimeFormat('en-GB', {
+  return new Intl.DateTimeFormat(dateLocale, {
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(new Date(value));
@@ -942,3 +1064,8 @@ function showToast(message, duration = 2600) {
 
 loadIdentity();
 refreshAll();
+scheduleRefresh();
+if (location.hash === '#settings') {
+  history.replaceState(null, '', location.pathname);
+  setPage('settings');
+}

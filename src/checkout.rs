@@ -233,8 +233,12 @@ impl Checkout {
         Ok(request.clone())
     }
 
+    fn scan_interval(&self) -> Duration {
+        Duration::from_secs_f64(self.gates.scan_settings().order_interval_in_sec)
+    }
+
     fn watch(self: &Arc<Self>, name: &str) {
-        let interval = self.settings.payment_fast_scan_interval;
+        let interval = self.scan_interval();
         if interval.is_zero() || !self.state.lock().unwrap().watched.insert(name.to_owned()) {
             return;
         }
@@ -285,7 +289,7 @@ impl Checkout {
                 };
                 match result {
                     Ok(payments) => {
-                        delay = interval;
+                        delay = checkout.scan_interval();
                         errors = 0;
                         // Not stored: keep scanning, or its webhook would never be sent.
                         let stored = checkout.publish(&name, &payments);
@@ -314,6 +318,11 @@ impl Checkout {
                         delay = delay.saturating_mul(2).min(Duration::from_secs(60));
                         tracing::error!("[{name}] Fast scan failed ({errors}): {error}");
                     }
+                }
+                // Turned off on the dashboard meanwhile.
+                if checkout.scan_interval().is_zero() {
+                    checkout.state.lock().unwrap().watched.remove(&name);
+                    return;
                 }
                 drop(checkout);
                 sleep(delay).await;

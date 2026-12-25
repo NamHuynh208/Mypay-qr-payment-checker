@@ -17,7 +17,7 @@
 
 Mypay is a self-hosted payment gateway for [VietQR](https://vietqr.net) transfers. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account.
 
-![Mypay dashboard with sample data](docs/dashboard.png)
+![Mypay dashboard in English, with sample data](docs/dashboard.png)
 
 > [!WARNING]
 > **Read this before you use it**
@@ -31,7 +31,7 @@ Mypay is a self-hosted payment gateway for [VietQR](https://vietqr.net) transfer
 - **Ten Vietnamese banks and USDT**, each with its own [status](#supported-banks).
 - **One small program.** Written in Rust with a built-in SQLite database. No Redis, no message queue, no extra services.
 - **Webhooks with retries.** Deliveries are stored, tried up to three times, and can be sent again from the dashboard.
-- **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access.
+- **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access. In Vietnamese by default, with English and dark mode in **Settings**.
 - **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
 - **Telegram and Discord** notifications.
 - **MCP server**, so Claude and other AI tools can read transactions and create payment requests.

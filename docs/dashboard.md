@@ -22,6 +22,23 @@ When both `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set, the password is t
 
 Gateway states are `idle`, `connecting`, `ready`, `scanning`, `error` and `disabled`. Open `/demo` to look around with sample data.
 
+## Settings
+
+The gear icon opens **Settings** (**Cài đặt**). The dashboard starts in Vietnamese; choose **English** here, or press **English** on the login page.
+
+| Setting | Saved in | Meaning |
+| ------- | -------- | ------- |
+| Language | This browser | Vietnamese (default) or English. |
+| Theme | This browser | Light, dark, or the same as the device (default). |
+| Refresh the dashboard | This browser | How often the page loads new data from Mypay. It does not scan the banks. |
+| While an order waits for payment | `config.yml` | How often the bank is scanned while a payment request is unpaid, 3 to 60 seconds. |
+| Scan all the time | `config.yml` | Scan every bank even when no payment is expected, to also find transfers without a payment request. |
+| Interval of continuous scans | `config.yml` | The same interval for every bank, or the `repeat_interval_in_sec` of each one. |
+
+Scan settings take effect at once, without a restart, and then win over `PAYMENT_FAST_SCAN_INTERVAL_SEC` and `GATEWAY_AUTO_CRON`. Scanning very often can make a bank lock your session. The page also shows the version and links to the delivery queue.
+
+The API and its error messages are always in English; the dashboard translates what it shows.
+
 ## Simulator
 
 `SIMULATOR=true` adds a fake bank named `test_bank` and a form on the **Transactions** page that creates fake incoming transfers. Webhooks and matching work as usual, and the QR code is an image that cannot be scanned. Turn it off before selling for real, because anyone who can open the dashboard can create fake transactions.

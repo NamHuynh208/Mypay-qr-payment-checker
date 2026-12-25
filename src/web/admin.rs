@@ -3,6 +3,7 @@ use crate::error::{AppError, Result};
 use crate::gates::config::{GateConfig, DEFAULT_VCB_USER_AGENT};
 use crate::gates::login::LoginState;
 use crate::gates::manager::{GateState, GateStatus};
+use crate::settings::ScanSettings;
 use crate::types::{js_string, vn_now, vn_zone, GateType, Payment};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -44,6 +45,24 @@ pub struct BankInput {
 }
 
 impl Web {
+    pub fn settings(&self) -> Value {
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "scan": self.app.gates.scan_settings(),
+        })
+    }
+
+    pub async fn save_scan_settings(&self, scan: ScanSettings) -> Result<Value> {
+        scan.check().map_err(AppError::bad_request)?;
+        let entry = serde_norway::to_value(scan)
+            .ok()
+            .and_then(|entry| entry.as_mapping().cloned())
+            .ok_or_else(|| AppError::internal("Could not store the settings"))?;
+        self.app.config.set("settings", "scan", Some(entry)).await?;
+        self.app.gates.set_scan_settings(scan);
+        Ok(self.settings())
+    }
+
     pub fn overview(&self) -> Result<Value> {
         let banks = self.banks()?;
         let payments = self.app.payments.list();

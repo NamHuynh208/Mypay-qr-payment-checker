@@ -8,7 +8,7 @@ use crate::jobs::Jobs;
 use crate::payment_config::PaymentConfig;
 use crate::payments::Payments;
 use crate::proxy::Proxies;
-use crate::settings::Settings;
+use crate::settings::{ScanSettings, Settings};
 use crate::types::Payment;
 use crate::webhooks::Webhooks;
 use std::sync::Arc;
@@ -53,6 +53,11 @@ impl App {
             base_url: settings.captcha_api_base_url.clone(),
         });
         let gates = GateManager::new(settings.clone(), captcha, proxies, hub.clone());
+        if let Some(scan) = config.typed_section::<ScanSettings>("settings")?.pop() {
+            scan.check()
+                .map_err(|reason| anyhow::anyhow!("config.yml is invalid: {reason} on settings.scan"))?;
+            gates.set_scan_settings(scan);
+        }
         let checkout = Checkout::new(settings.clone(), gates.clone(), hub);
 
         jobs.start(webhooks.clone(), bots.clone());

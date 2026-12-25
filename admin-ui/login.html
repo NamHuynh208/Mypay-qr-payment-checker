@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
     <title>Log in to Mypay</title>
-    <link rel="stylesheet" href="/admin.css?v=7" />
+    <link rel="stylesheet" href="/admin.css?v=8" />
+    <script src="/prefs.js?v=1"></script>
   </head>
   <body class="login-page">
     <main class="card login-card">
@@ -28,7 +29,11 @@
         <p class="form-error hidden" id="password-error" role="alert"></p>
         <button class="btn primary" type="submit">Log in</button>
       </form>
+      <button class="link" id="language" type="button">
+        <span lang="en" class="when-vi">English</span>
+        <span lang="vi" class="when-en">Tiếng Việt</span>
+      </button>
     </main>
-    <script src="/login.js?v=6" defer></script>
+    <script src="/login.js?v=7" defer></script>
   </body>
 </html>

@@ -156,7 +156,7 @@
   };
 
   function badge({ where, lift, source, note }) {
-    const t = { title: 'Demo', text: 'Sample data that stays in your browser. Click anything you like.', reset: 'Start over', source: 'Source code', hide: 'Collapse', show: 'Open the demo note' };
+    const t = { title: window.t('Demo'), text: window.t('Sample data that stays in your browser. Click anything you like.'), reset: window.t('Start over'), source: window.t('Source code'), hide: window.t('Collapse'), show: window.t('Open the demo note') };
     const host = document.createElement('div');
     host.id = 'demo-note';
     const root = host.attachShadow({ mode: 'open' });
@@ -184,7 +184,7 @@
     head.append(el('button', '', t.hide, () => toggle(true)));
     row.append(el('button', '', t.reset, () => Demo.reset()));
     if (source) { const a = el('a', '', t.source); a.href = source; a.target = '_blank'; a.rel = 'noopener'; row.append(a); }
-    box.append(head, el('div', 'text', `${t.text} ${note}`), row);
+    box.append(head, el('div', 'text', `${t.text} ${window.t(note)}`), row);
     root.append(box, pill);
     document.body.append(host);
     let small = innerWidth < 700;

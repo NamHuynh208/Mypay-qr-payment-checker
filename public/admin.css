@@ -8,6 +8,12 @@
   --green-dark: #3e5848;
   --green-soft: #e4ece6;
   --warm-soft: #f1e8d8;
+  --green-track: #e1e9e3;
+  --warm: #8a6a3c;
+  --ink-soft: #454b47;
+  --soft: #f3f2ee;
+  --track: #d9d8d3;
+  --raised: #ffffff;
   --red: #c4544f;
   --red-soft: #fbe5e3;
   --radius: 22px;
@@ -19,6 +25,34 @@
     'Segoe UI',
     sans-serif;
   color: var(--ink);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #131614;
+  --card: #1d221f;
+  --ink: #eceeea;
+  --ink-soft: #c5cbc7;
+  --muted: #99a29c;
+  --line: #2c332f;
+  --green: #86ad93;
+  --green-dark: #a9cbb4;
+  --green-soft: #2a382f;
+  --green-track: #323b35;
+  --warm: #dcbd88;
+  --warm-soft: #393122;
+  --soft: #282e2a;
+  --track: #454d48;
+  --raised: #262c28;
+  --red: #ec8a84;
+  --red-soft: #45292a;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+/* Until prefs.js has put the page in the chosen language. */
+.translating body {
+  visibility: hidden;
 }
 
 * {
@@ -79,7 +113,7 @@ pre {
 }
 
 .label {
-  color: #4f5451;
+  color: var(--ink-soft);
   font-weight: 500;
   font-size: 0.92rem;
 }
@@ -122,7 +156,7 @@ pre {
 .brand p {
   margin-top: 6px;
   font-size: 1.05rem;
-  color: #2f3431;
+  color: var(--ink-soft);
 }
 
 .top-actions {
@@ -154,7 +188,7 @@ pre {
   border: 0;
   border-radius: 50%;
   background: var(--ink);
-  color: #fff;
+  color: var(--card);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -186,7 +220,7 @@ pre {
 .round-button.small {
   width: 38px;
   height: 38px;
-  background: #f3f2ee;
+  background: var(--soft);
 }
 
 .round-button.spinning svg {
@@ -250,7 +284,7 @@ pre {
   background: transparent;
   display: grid;
   place-items: center;
-  color: #3f4441;
+  color: var(--ink-soft);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -261,12 +295,12 @@ pre {
 }
 
 .rail-item:hover {
-  background: #f3f2ee;
+  background: var(--soft);
 }
 
 .rail-item.active {
   background: var(--ink);
-  color: #fff;
+  color: var(--card);
 }
 
 .page {
@@ -342,7 +376,7 @@ pre {
 }
 
 .stat.accent {
-  background: linear-gradient(135deg, #7d9a86, var(--green-dark));
+  background: linear-gradient(135deg, #7d9a86, #3e5848);
   color: #fff;
 }
 
@@ -363,7 +397,7 @@ pre {
 
 .icon-bubble.warm {
   background: var(--warm-soft);
-  color: #8a6a3c;
+  color: var(--warm);
 }
 
 .icon-bubble svg {
@@ -390,7 +424,7 @@ pre {
 }
 
 .mini-bars span.dim {
-  background: #dfe6e0;
+  background: var(--green-track);
 }
 
 .spark {
@@ -452,7 +486,7 @@ pre {
 
 .pill-card {
   flex: 1;
-  background: #fff;
+  background: var(--raised);
   border-radius: 12px;
   padding: 12px 16px;
   box-shadow: var(--shadow);
@@ -515,7 +549,7 @@ pre {
 }
 
 .gauge-track {
-  stroke: #e3ebe5;
+  stroke: var(--green-track);
 }
 
 .gauge-fill {
@@ -734,13 +768,13 @@ pre {
 }
 
 .btn.primary {
-  background: linear-gradient(135deg, #7d9a86, var(--green-dark));
+  background: linear-gradient(135deg, #7d9a86, #3e5848);
   color: #fff;
   box-shadow: 0 6px 16px rgba(62, 88, 72, 0.25);
 }
 
 .btn.ghost {
-  background: #f3f2ee;
+  background: var(--soft);
   color: inherit;
 }
 
@@ -895,8 +929,8 @@ pre {
   font-weight: 600;
   padding: 5px 11px;
   border-radius: 999px;
-  background: #f0efeb;
-  color: #5c615d;
+  background: var(--soft);
+  color: var(--ink-soft);
 }
 
 .status.ready {
@@ -912,7 +946,7 @@ pre {
 .status.connecting,
 .status.scanning {
   background: var(--warm-soft);
-  color: #8a6a3c;
+  color: var(--warm);
 }
 
 .switch {
@@ -935,7 +969,7 @@ pre {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: #d9d8d3;
+  background: var(--track);
   transition: background 0.2s;
 }
 
@@ -1048,7 +1082,7 @@ td.right {
 }
 
 pre {
-  background: #f5f4f0;
+  background: var(--soft);
   border-radius: 12px;
   padding: 14px 16px;
   overflow-x: auto;
@@ -1122,7 +1156,7 @@ pre code {
   gap: 6px;
   font-size: 0.82rem;
   font-weight: 600;
-  color: #4a4f4c;
+  color: var(--ink-soft);
 }
 
 .form-grid .wide {
@@ -1131,11 +1165,11 @@ pre code {
 
 .form-grid input,
 .form-grid select {
-  border: 1px solid #e2e0da;
+  border: 1px solid var(--track);
   border-radius: 10px;
   padding: 11px 12px;
   font-weight: 500;
-  background: #fbfaf8;
+  background: var(--soft);
   width: 100%;
   min-width: 0;
 }
@@ -1144,7 +1178,7 @@ pre code {
 .form-grid select:focus {
   outline: 2px solid var(--green);
   outline-offset: -1px;
-  background: #fff;
+  background: var(--card);
 }
 
 .form-grid input[readonly] {
@@ -1196,7 +1230,7 @@ pre code {
   left: 50%;
   transform: translateX(-50%);
   background: var(--ink);
-  color: #fff;
+  color: var(--card);
   padding: 12px 20px;
   border-radius: 999px;
   font-size: 0.9rem;
@@ -1232,6 +1266,12 @@ pre code {
   .search {
     flex: 1;
     width: auto;
+    min-width: 0;
+  }
+
+  .round-button,
+  .avatar {
+    flex-shrink: 0;
   }
 
   .layout {
@@ -1253,7 +1293,13 @@ pre code {
 
   .rail-group {
     flex-direction: row;
-    gap: 4px;
+    gap: 0;
+  }
+
+  /* Seven buttons have to fit a 320px screen. */
+  .rail-item {
+    width: min(46px, 12vw);
+    height: min(46px, 12vw);
   }
 
   .grid,
@@ -1347,4 +1393,101 @@ pre code {
 .device-help pre {
   max-height: 160px;
   overflow: auto;
+}
+
+/* Settings */
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-card > h2 + .muted {
+  margin-top: -12px;
+}
+
+.settings-card > .btn {
+  align-self: flex-start;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+/* A legend cannot be a flex item. */
+.setting legend {
+  float: left;
+  padding: 0;
+}
+
+.setting small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.setting select {
+  min-width: 190px;
+  border: 1px solid var(--track);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--soft);
+  outline-color: var(--green);
+}
+
+.setting select:disabled {
+  opacity: 0.55;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+
+.segmented label {
+  position: relative;
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.segmented span {
+  display: block;
+  padding: 7px 14px;
+  border-radius: 9px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.segmented input:checked + span {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* The login page offers the other language. */
+html[lang='vi'] .when-en,
+html[lang='en'] .when-vi {
+  display: none;
 }

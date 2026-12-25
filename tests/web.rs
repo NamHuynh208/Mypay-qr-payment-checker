@@ -118,6 +118,8 @@ async fn rejects_anonymous_visitors_in_every_spelling() {
     for (method, path) in [
         ("GET", "/api/admin/overview"),
         ("GET", "/api/admin/jobs"),
+        ("GET", "/api/admin/settings"),
+        ("PUT", "/api/admin/settings/scan"),
         ("POST", "/api/admin/simulate"),
         ("POST", "/api/admin/banks"),
         ("DELETE", "/api/admin/webhooks/x"),
@@ -261,12 +263,15 @@ async fn pages_and_files() {
         assert!(at("src=\"/demo/kit.js\"") < at("src=\"/demo/demo.js\""));
         assert!(at("src=\"/demo/demo.js\"") < at("src=\"/demo/admin.js?v="));
         at("href=\"/demo/admin.css?v=");
+        at("src=\"/demo/prefs.js?v=");
         assert!(!demo.text.contains("href=\"/admin.css") && !demo.text.contains("src=\"/admin.js"));
     }
     for (path, kind) in [
         ("/admin.css", "text/css"),
         ("/admin.js", "text/javascript"),
         ("/login.js", "text/javascript"),
+        ("/prefs.js", "text/javascript"),
+        ("/demo/prefs.js", "text/javascript"),
         ("/queues.js", "text/javascript"),
         ("/demo/admin.css", "text/css"),
         ("/demo/admin.js", "text/javascript"),
@@ -290,6 +295,135 @@ async fn pages_and_files() {
         missing.json(),
         json!({ "message": "Cannot PUT /nope", "error": "Not Found", "statusCode": 404 })
     );
+}
+
+#[tokio::test]
+async fn scan_settings() {
+    let server = start(&[("PAYMENT_FAST_SCAN_INTERVAL_SEC", "7")]);
+    let first = json!({
+        "order_interval_in_sec": 7.0,
+        "continuous": false,
+        "continuous_interval_in_sec": null,
+    });
+    assert_eq!(server.get("/api/admin/settings").await.json()["scan"], first);
+
+    let path = "/api/admin/settings/scan";
+    for (order, continuous) in [(2, 60), (61, 60), (5, 4), (5, 3601)] {
+        let body = json!({
+            "order_interval_in_sec": order,
+            "continuous": true,
+            "continuous_interval_in_sec": continuous,
+        });
+        assert_eq!(server.call("PUT", path, body).await.status, 400);
+    }
+    assert_eq!(server.call("PUT", path, json!({})).await.status, 400);
+    assert_eq!(server.get("/api/admin/settings").await.json()["scan"], first);
+
+    let changed = json!({
+        "order_interval_in_sec": 10.0,
+        "continuous": true,
+        "continuous_interval_in_sec": 60.0,
+    });
+    let answer = server.call("PUT", path, changed.clone()).await;
+    assert_eq!((answer.status, &answer.json()["scan"]), (200, &changed));
+
+    // Kept after a restart, where it wins over the environment.
+    let config = server.folder.path().join("config.yml");
+    let vars = [
+        ("GATEWAY_API_TOKEN", TOKEN),
+        ("ADMIN_PASSWORD", PASSWORD),
+        ("GATEWAY_PRELOGIN", "false"),
+        ("PAYMENT_CONFIG_PATH", config.to_str().unwrap()),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    let start_again = || App::start(Settings::from_vars(&vars.clone().into()).unwrap());
+    let again = start_again().unwrap().gates.scan_settings();
+    assert_eq!(serde_json::to_value(again).unwrap(), changed);
+
+    let broken = server.config().replace("10.0", "0.1");
+    std::fs::write(&config, broken).unwrap();
+    let error = start_again().err().unwrap().to_string();
+    assert!(error.contains("from 3 to 60 seconds"), "{error}");
+}
+
+/// Every text of the dashboard has a Vietnamese translation.
+#[test]
+fn nothing_is_left_untranslated() {
+    let vi: HashMap<String, String> = serde_json::from_str(include_str!("../public/vi.json")).unwrap();
+    let mut texts = Vec::new();
+
+    for script in [
+        include_str!("../public/admin.js"),
+        include_str!("../public/login.js"),
+        include_str!("../public/queues.js"),
+        include_str!("../public/demo/kit.js"),
+        include_str!("../public/demo/demo.js"),
+    ] {
+        let calls =
+            fancy_regex::Regex::new(r"\b(?:t|bad)\(\s*'([^']+)'|\b(?:note|message): '([^']+)'").unwrap();
+        for call in calls.captures_iter(script) {
+            let call = call.unwrap();
+            texts.push(call.get(1).or(call.get(2)).unwrap().as_str().to_owned());
+        }
+    }
+    assert!(texts.len() > 100, "{}", texts.len());
+
+    for page in [
+        include_str!("../admin-ui/admin.html"),
+        include_str!("../admin-ui/login.html"),
+        include_str!("../admin-ui/queues.html"),
+    ] {
+        for node in scraper::Html::parse_document(page).tree.nodes() {
+            let within = |names: &[&str]| {
+                node.ancestors().any(|parent| {
+                    parent.value().as_element().is_some_and(|element| {
+                        names.contains(&element.name())
+                            || element.attr("lang").is_some_and(|_| element.name() != "html")
+                    })
+                })
+            };
+            if let Some(text) = node.value().as_text() {
+                if !within(&["code", "pre", "script"]) {
+                    texts.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            } else if let Some(element) = node.value().as_element() {
+                for name in ["placeholder", "title", "aria-label", "alt"] {
+                    texts.extend(element.attr(name).map(str::to_owned));
+                }
+            }
+        }
+    }
+
+    // Names, sample values and technical terms that read the same.
+    let same = [
+        "M",
+        "Mypay",
+        "MYPAY",
+        "backend",
+        "service token",
+        "NGUYEN VAN A",
+        "shop_main",
+        "vcb_1",
+        "https://shop.example.com/api/mypay",
+        "Vietcombank",
+        "MB Bank",
+        "ACB",
+        "TPBank",
+        "Techcombank",
+        "VPBank",
+        "VietinBank",
+        "BIDV",
+        "OCB",
+        "Timo",
+    ];
+    texts.retain(|text| {
+        text.chars().any(char::is_alphabetic) && !vi.contains_key(text) && !same.contains(&&text[..])
+    });
+    assert!(texts.is_empty(), "add to public/vi.json: {texts:#?}");
+    for (english, vietnamese) in &vi {
+        let slots = |text: &str| text.matches("{}").count();
+        assert_eq!(slots(english), slots(vietnamese), "{english}");
+    }
 }
 
 #[tokio::test]

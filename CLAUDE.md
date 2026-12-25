@@ -19,7 +19,11 @@ The structure of Mypay and the technical rules to know before changing it.
 
 ## Language
 
-Code, comments, messages, dashboard and docs are in English. Vietnamese strings in
+Code, comments, messages and docs are in English. The dashboard is written in English and
+shown in Vietnamese by default: `public/vi.json` maps each English text (`{}` for a value)
+to Vietnamese. Use `t('...')` in scripts and add the translation, `tests/web.rs` fails
+without it. Server messages shown on the dashboard go through `translateMessage()`; add
+theirs to `vi.json` too, nothing checks those. Vietnamese strings in
 `src/gates/` and test data are matched against the banks' own pages and responses.
 Do not translate them.
 
@@ -119,6 +123,10 @@ pub struct Payment {
 requests never call the bank in parallel. The proxy is read again with
 `Proxies::get()` before every operation because its IP address can rotate.
 
+`ScanSettings` (`src/settings.rs`) holds the scan intervals. The environment gives the first
+values, `settings.scan` in `config.yml` wins (`PUT /api/admin/settings/scan`), and
+`GateManager::set_scan_settings()` applies a change to running loops at once.
+
 ### Checkout
 
 - `src/checkout.rs`: creates VietQR requests, fast background scans, matching (`verify`)
@@ -126,7 +134,7 @@ requests never call the bank in parallel. The proxy is read again with
 
 Checkout requests live in memory, expire after 15 minutes (kept in the map for up to
 24 hours) and are lost on restart. While a request is unpaid, `Checkout` scans its
-gateway every `PAYMENT_FAST_SCAN_INTERVAL_SEC` (default 5 s, backing off to 60 s on
+gateway every `ScanSettings::order_interval_in_sec` (default 5 s, backing off to 60 s on
 errors) and reports `transfers_seen` so webhooks and bots fire. It stops when nothing
 is waiting. `POST /api/public/check` (merchant, webhook token) also keeps this loop
 running for 5 more minutes and reuses scan results for up to 10 seconds. Verification
@@ -171,6 +179,8 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
   invalid settings), interactive login, transactions, simulation.
 - `src/web/mcp.rs` and `src/web/mcp_tools.json`: stateless MCP Streamable HTTP at
   `POST /mcp`.
+- `public/prefs.js`: language, theme and refresh interval, kept in `localStorage` and applied
+  before the page is drawn. The server puts `public/vi.json` in front of it.
 - `admin-ui/*`, `public/*`: the dashboard, the login page and the queue page
   `/admin/queues` (uses `GET /api/admin/jobs` and `POST /api/admin/jobs/:kind/:id/retry`).
 
