@@ -87,8 +87,9 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 ### Core and state
 
 - `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
-- `src/service.rs`: `mypay install`, and `keep_awake()` for `mypay background` (Windows, macOS,
-  off with `KEEP_AWAKE=false`). Part of the program, not of the library.
+- `src/service.rs`: `mypay install` (as root on Linux only in a folder of root), and
+  `keep_awake()` for `mypay background` (Windows, macOS, off with `KEEP_AWAKE=false`). Part of
+  the program, not of the library.
 - `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
   gateways and checkout to `Payments`, `Webhooks`, `Bots` and `Jobs`.
 - `src/settings.rs`: reads and validates environment variables (`Settings::from_vars`,
@@ -138,6 +139,10 @@ details are wrong (`for_good`), otherwise for `LOGIN_PAUSES`. Never repeat a ref
 `Gate::check_ready()` checks this again after waiting for the bank, and `start_login()` for the
 owner. After a failed scan everyone gets the same error for `ERROR_PAUSE`.
 
+A bank that is down says nothing about the session: `http::is_outage()` recognizes it, and
+`session_ended()` (`src/gates/mod.rs`) keeps the session for one scan. Where only the owner can log
+in, an outage never ends it.
+
 `ScanSettings` (`src/settings.rs`) holds the scan intervals. The environment gives the first
 values, `settings.scan` in `config.yml` wins (`PUT /api/admin/settings/scan`), and
 `GateManager::set_scan_settings()` applies a change to running loops at once.
@@ -180,7 +185,8 @@ GateManager / Checkout
 ```
 
 `Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite (the same id
-with another amount, or 3 days apart, is another transfer and gets `#<day>-<amount>` added),
+with another amount, or 3 days apart, is another transfer and gets `#<day>-<amount>` added; with
+another account and description too, `#<day>-<amount>-<account>`),
 deletes transactions older than 180 days and keeps at most the 500 latest in memory.
 
 ### Web, admin and MCP
@@ -217,20 +223,24 @@ is not a credential.
 
 - `src/jobs.rs`: the SQLite queue (`jobs`) and workers for `JobKind::Webhook` and
   `JobKind::Bot`. At most 9 attempts in about 22 hours (`PAUSES`). `done` jobs are
-  deleted after 72 hours and `failed` jobs after 720 hours.
+  deleted after 72 hours and `failed` jobs after 720 hours. At most 5 deliveries per receiver run
+  at once. A job whose webhook or bot is gone fails at once.
 - `src/webhooks.rs`: load, save, remove and test webhooks, filter by `Conditions`
   (`fancy_regex` imitates JavaScript's `RegExp(..., 'gmi')`), constant-time token comparison.
   Redirects are never followed, because the body holds the token. New tokens need `MIN_TOKEN`
-  characters, and an address on another host needs a new token.
+  characters, and an address on another host or port needs a new token (`same_server()`). When
+  editing webhooks and bots, a missing field keeps its value and a blank one is emptied.
 - `src/bots/mod.rs`: Telegram (webhook with `SERVICE_DOMAIN`, long polling otherwise), Discord
   webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token) and email, edited
   through `/api/admin/bots`. One `Listener` per Telegram token, however many entries use it.
   `start_link()` finds the chat of a new bot from a one-time code (`/api/admin/telegram-link`).
+  `discord_text()` escapes what goes to Discord, because strangers write the descriptions.
 - `src/bots/text.rs`: message texts, translated through `public/vi.json` like the dashboard.
 - `src/bots/mail.rs`: SMTP through `lettre`, always encrypted. A stored password is never sent
   to another server or login than the one it was entered for.
-- `Events::gate_failing` fires once per outage from `GateManager::set_status()`: 6 errors in a
-  row, or a login only the owner can do. `gate_recovered` follows when the bank answers again.
+- `Events::gate_failing` fires once per outage from `GateManager::set_failed()`: 6 errors in a
+  row, or a login only the owner can do. `gate_recovered` follows from `set_ready()`, after a scan or
+  a login by the owner. The errors are counted per gateway name, so saving a bank changes nothing.
 
 ### Simulator and integration guide
 

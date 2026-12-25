@@ -259,6 +259,7 @@
   "The gateway has been closed": "Gateway đã đóng",
   "The gateway is off or does not use step-by-step login": "Gateway đang tắt hoặc không cần đăng nhập từng bước",
   "The bank scan stopped unexpectedly": "Quét ngân hàng bị dừng đột ngột",
+  "The login stopped unexpectedly, try again": "Đăng nhập bị dừng đột ngột, hãy thử lại",
   "Login needed: press \"Connect\" on the Banks page": "Cần đăng nhập: bấm \"Kết nối\" ở mục Ngân hàng",
   "The login was not approved in the bank app, connect again": "Chưa được duyệt trên app ngân hàng, hãy kết nối lại",
   "Timed out waiting for the code, connect again": "Quá thời gian nhập mã, hãy kết nối lại",
@@ -413,6 +414,10 @@
   "Telegram refused the request": "Telegram từ chối yêu cầu",
   "Could not reach Telegram": "Không kết nối được Telegram",
   "Could not reach Discord": "Không kết nối được Discord",
+  "Telegram HTTP {}": "Telegram báo lỗi HTTP {}",
+  "Discord HTTP {}": "Discord báo lỗi HTTP {}",
+  "Invalid response from Telegram": "Telegram trả về dữ liệu không hợp lệ",
+  "Could not write the email": "Không soạn được email",
   "This Discord webhook does not exist any more": "Webhook Discord này không còn tồn tại",
   "✅ Connected. Go back to Mypay and press “Save”.": "✅ Đã kết nối. Quay lại Mypay và bấm “Lưu”.",
   "⚠️ Gateway {} has a problem: {}": "⚠️ Ngân hàng {} gặp lỗi: {}",
@@ -498,5 +503,6 @@
   "The payment page asks my own server for the status every 3 seconds. Never mark an order as paid because the browser says so.": "Trang thanh toán hỏi máy chủ của web mỗi 3 giây. Không bao giờ đánh dấu đã trả tiền chỉ vì trình duyệt báo vậy.",
   "Keep the token out of the browser code and out of git.": "Không để token trong mã chạy trên trình duyệt hay trong git.",
   "When you are done, tell me the full webhook address to enter in Mypay, where to set MYPAY_WEBHOOK_TOKEN, and how to test it with a fake transaction from the Mypay simulator.": "Làm xong, cho tôi biết địa chỉ webhook đầy đủ để nhập vào Mypay, chỗ đặt MYPAY_WEBHOOK_TOKEN, và cách thử bằng giao dịch giả từ chế độ giả lập của Mypay.",
+  "Also remind me to keep “Scan all the time” on in the settings of Mypay, because Mypay does not know when an order is waiting.": "Nhắc tôi luôn bật “Quét liên tục” trong phần cài đặt của Mypay, vì Mypay không biết lúc nào có đơn đang chờ.",
   "Enter the characters in the image": "Nhập các ký tự trong ảnh"
 }

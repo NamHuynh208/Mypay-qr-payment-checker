@@ -848,7 +848,8 @@ function isUnencrypted(address) {
   const host = new URL(address).hostname;
   return !(
     /^[^.:]+$|\.(local|localhost|internal|lan|home|test)$/.test(host) ||
-    /^(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
+    // Only digits up to the end: 10.shop.example is a name on the internet.
+    /^(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+$/.test(
       host,
     ) ||
     /^\[(::1|f[cd].*|fe80.*)\]$/.test(host)
@@ -1489,6 +1490,7 @@ function renderPrompt() {
     `8. ${t('Keep the token out of the browser code and out of git.')}`,
     '',
     t('When you are done, tell me the full webhook address to enter in Mypay, where to set MYPAY_WEBHOOK_TOKEN, and how to test it with a fake transaction from the Mypay simulator.'),
+    t('Also remind me to keep “Scan all the time” on in the settings of Mypay, because Mypay does not know when an order is waiting.'),
   ].join('\n');
   // Not while the text is being selected: a refresh would drop the selection.
   if ($('#website-prompt').textContent !== text) $('#website-prompt').textContent = text;

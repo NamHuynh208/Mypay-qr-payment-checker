@@ -66,13 +66,27 @@ Will be released as 0.2.0.
 - A real bank named `test_bank` is no longer replaced by the simulator.
 - The login and Device ID windows of the dashboard survive a short loss of the connection, and two open pages no longer disturb each other.
 - Folders of the browser that a crash left behind are removed.
+- A bank that is down for a moment no longer costs a new login, nor another captcha or OTP from you. **Connect** logs in again when the last scan failed.
+- Bank alerts: saving a bank during an outage no longer sends the alert twice or loses the "works again" message, and a mistyped OTP sends none.
+- Banks start side by side, so one that waits for its login no longer holds up the others.
+- Two transfers with the same reference to two accounts at one bank are both reported.
+- A webhook that does not answer no longer holds up the others, and deliveries to a deleted webhook or bot stop at once.
+- Fields that a request to change a webhook or a notification leaves out keep their value.
+- With `SERVICE_DOMAIN`, Mypay keeps trying until Telegram accepts its address.
+- One damaged row in `mypay.db`, or a strange number for `change_interval_in_sec`, no longer stops Mypay.
+- `mypay uninstall` on Windows can no longer end another program that got the number of an old Mypay process.
 
 ### Security
 
 - The webhook token is not sent on to an address that the webhook redirects to, and the dashboard warns about `http://` addresses outside your own network.
 - Chromium runs with its own sandbox in Docker Compose.
 - Logging out ends the session on the server, so a copied cookie stops working. Other websites can no longer log you out or use up your login attempts.
-- A webhook that moves to another server needs a new token, so the old one is not sent there.
+- A webhook that moves to another server or port needs a new token, so the old one is not sent there.
+- The description of a transfer can no longer put links or other formatting into Discord messages.
+- `failureReason` of a payment request no longer shows the error of the bank.
+- `mypay.env` and `mypay.db` are closed to other accounts of the computer even if they existed before, and a failed change of `config.yml` leaves no copy behind.
+- On Linux, `sudo mypay install` refuses a folder of another account, which could otherwise replace the program that root runs.
+- `install.sh` does not install the app as root unless you ask for it with `MYPAY_MODE=app`, and keeps the transactions it moves from version 0.1 closed to other accounts.
 - The dashboard sends a content security policy, and requests from other websites are also refused where the browser does not label them.
 - Mypay keeps at most 20,000 payment requests in memory.
 - MCP clients are told that strangers write the transfer descriptions, and which tools change something.

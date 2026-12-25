@@ -180,7 +180,7 @@ WEBHOOK: {"token":"local-webhook-token","payment":{"amount":20000,"content":"PAY
 
 Bên trong container, `localhost` là chính container đó. Các file Compose trong repo này đã khai báo sẵn `host.docker.internal` trên Linux. Sau khi sửa `config/config.yml`, chạy `docker compose restart app` (Docker) hoặc `./mypay install` (ứng dụng).
 
-Token cần ít nhất 16 ký tự; nút **Tạo** trên dashboard sinh sẵn một token. Token ngắn hơn từ bản cũ vẫn dùng được, nhưng nên thay, vì ai cũng có thể thử token ở `/api/public/check`. Khi chuyển webhook sang máy chủ khác, hãy nhập cả token mới.
+Token cần ít nhất 16 ký tự; nút **Tạo** trên dashboard sinh sẵn một token. Token ngắn hơn từ bản cũ vẫn dùng được, nhưng nên thay, vì ai cũng có thể thử token ở `/api/public/check`. Khi chuyển webhook sang máy chủ hoặc cổng khác, hãy nhập cả token mới.
 
 ## Nút "Đã thanh toán"
 

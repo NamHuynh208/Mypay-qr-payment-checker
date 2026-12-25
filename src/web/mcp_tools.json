@@ -170,7 +170,7 @@
  },
  {
   "name": "update_webhook",
-  "description": "Update a webhook. Fields left empty keep their value, including the token. Moving it to another server needs a new token.",
+  "description": "Update a webhook. Fields left empty keep their value, including the token. Moving it to another server or port needs a new token.",
   "inputSchema": {
    "$schema": "http://json-schema.org/draft-07/schema#",
    "type": "object",

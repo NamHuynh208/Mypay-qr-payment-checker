@@ -26,7 +26,7 @@ The script asks which version you want:
 
 Both are always on: Mypay starts with your computer and again if it stops. On Windows and macOS that means when you log in. A sleeping computer cannot see payments. On Windows and macOS the app version keeps the computer from going to sleep by itself (the screen still turns off; `KEEP_AWAKE=false` undoes this). Closing the lid of a laptop still puts it to sleep, and with Docker or a Linux desktop you have to turn off sleep yourself.
 
-The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
+The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. On Linux as root, choose Docker or log in with a normal account: the script does not install the app as root unless you set `MYPAY_MODE=app`, because Chrome has no sandbox there. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
 
 It also adds a **Mypay** icon that opens the dashboard in a window of its own, through Chrome or Edge, or in your default browser if you have neither. The icon is on the desktop and in the Start menu (Windows), in the Applications folder of your home directory (macOS), or among your applications (Linux with a screen). Mypay runs in the background, so you can close that window at any time.
 
@@ -85,7 +85,7 @@ Your data is in the `mypay` folder: `config/` (`config.yml`, `mypay.env`, `mypay
 | Turn it off, and no longer start by itself | `./mypay uninstall`   |
 | Turn it on again                           | `./mypay install`     |
 
-The log is in `mypay.log`. `uninstall` keeps your data; delete the folder and the Mypay icon to remove everything. Mypay registers itself with systemd (Linux), launchd (macOS) or the Task Scheduler (Windows), without administrator rights. On Linux, if it says that it stops when you log out, run the `sudo loginctl enable-linger` command it shows. Linux without systemd is not supported by `install`. It only reads settings from `.env` and `config/`, not from the variables of your terminal.
+The log is in `mypay.log`. `uninstall` keeps your data; delete the folder and the Mypay icon to remove everything. Mypay registers itself with systemd (Linux), launchd (macOS) or the Task Scheduler (Windows), without administrator rights. On Linux, run it without `sudo` in a folder of your own account. If it says that it stops when you log out, run the `sudo loginctl enable-linger` command it shows. Linux without systemd is not supported by `install`. It only reads settings from `.env` and `config/`, not from the variables of your terminal.
 
 ### Docker
 

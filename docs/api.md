@@ -180,7 +180,7 @@ The right webhook URL depends on where each side runs:
 
 Inside a container, `localhost` is the container itself. The Compose files in this repository already map `host.docker.internal` on Linux. After editing `config/config.yml`, run `docker compose restart app` (Docker) or `./mypay install` (app).
 
-A token needs at least 16 characters; **Generate** on the dashboard makes one. Shorter ones from an older installation keep working, but replace them, because anyone may try tokens at `/api/public/check`. When you move a webhook to another server, enter a new token too.
+A token needs at least 16 characters; **Generate** on the dashboard makes one. Shorter ones from an older installation keep working, but replace them, because anyone may try tokens at `/api/public/check`. When you move a webhook to another server or port, enter a new token too.
 
 ## "I have paid" button
 

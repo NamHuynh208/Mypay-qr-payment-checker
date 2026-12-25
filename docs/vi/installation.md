@@ -26,7 +26,7 @@ Lệnh sẽ hỏi bạn muốn dùng bản nào:
 
 Cả hai đều luôn bật: Mypay tự chạy khi mở máy và tự bật lại nếu bị dừng. Trên Windows và macOS, "mở máy" nghĩa là khi bạn đăng nhập. Máy đang ngủ thì không thấy được tiền về. Trên Windows và macOS, bản ứng dụng giữ cho máy không tự ngủ (màn hình vẫn tắt; đặt `KEEP_AWAKE=false` để bỏ). Gập máy tính xách tay thì máy vẫn ngủ, còn với Docker hoặc Linux có màn hình, bạn phải tự tắt chế độ ngủ.
 
-Lệnh cài đặt Mypay vào thư mục `mypay` trong thư mục cá nhân của bạn, khởi động, rồi in ra địa chỉ và mật khẩu dashboard. Muốn cập nhật thì chạy lại đúng lệnh đó. Muốn cài ở chỗ khác, đặt biến `MYPAY_DIR` trước. Muốn bỏ qua câu hỏi, đặt `MYPAY_MODE` là `app` hoặc `docker`. Bạn có thể đọc nội dung trước khi chạy: [install.ps1](../../scripts/install.ps1), [install.sh](../../scripts/install.sh).
+Lệnh cài đặt Mypay vào thư mục `mypay` trong thư mục cá nhân của bạn, khởi động, rồi in ra địa chỉ và mật khẩu dashboard. Muốn cập nhật thì chạy lại đúng lệnh đó. Muốn cài ở chỗ khác, đặt biến `MYPAY_DIR` trước. Muốn bỏ qua câu hỏi, đặt `MYPAY_MODE` là `app` hoặc `docker`. Trên Linux, nếu bạn đang dùng tài khoản root thì hãy chọn Docker hoặc đăng nhập bằng tài khoản thường: khi đó Chrome không có sandbox, nên lệnh này không cài kiểu ứng dụng bằng root, trừ khi bạn đặt `MYPAY_MODE=app`. Bạn có thể đọc nội dung trước khi chạy: [install.ps1](../../scripts/install.ps1), [install.sh](../../scripts/install.sh).
 
 Lệnh này còn tạo biểu tượng **Mypay** để mở dashboard trong cửa sổ riêng, qua Chrome hoặc Edge, hoặc bằng trình duyệt mặc định nếu máy không có cả hai. Biểu tượng nằm trên màn hình chính và trong Start menu (Windows), trong thư mục Applications ở thư mục cá nhân (macOS), hoặc trong danh sách ứng dụng (Linux có màn hình). Mypay chạy ngầm, nên bạn đóng cửa sổ đó lúc nào cũng được.
 
@@ -85,7 +85,7 @@ Dữ liệu nằm trong thư mục `mypay`: `config/` (`config.yml`, `mypay.env`
 | Tắt, và không tự chạy nữa                  | `./mypay uninstall`   |
 | Bật lại                                    | `./mypay install`     |
 
-Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; muốn xóa hết thì xóa cả thư mục và biểu tượng Mypay. Mypay tự đăng ký với systemd (Linux), launchd (macOS) hoặc Task Scheduler (Windows), không cần quyền quản trị. Trên Linux, nếu Mypay báo sẽ dừng khi bạn đăng xuất, hãy chạy lệnh `sudo loginctl enable-linger` mà nó hiện ra. Lệnh `install` không hỗ trợ Linux không có systemd. Mypay chỉ đọc cài đặt từ `.env` và `config/`, không đọc biến trong cửa sổ lệnh của bạn.
+Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; muốn xóa hết thì xóa cả thư mục và biểu tượng Mypay. Mypay tự đăng ký với systemd (Linux), launchd (macOS) hoặc Task Scheduler (Windows), không cần quyền quản trị. Trên Linux, trong thư mục của tài khoản mình thì chạy lệnh này không kèm `sudo`. Nếu Mypay báo sẽ dừng khi bạn đăng xuất, hãy chạy lệnh `sudo loginctl enable-linger` mà nó hiện ra. Lệnh `install` không hỗ trợ Linux không có systemd. Mypay chỉ đọc cài đặt từ `.env` và `config/`, không đọc biến trong cửa sổ lệnh của bạn.
 
 ### Bản Docker
 

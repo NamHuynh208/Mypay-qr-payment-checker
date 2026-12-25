@@ -55,6 +55,7 @@ Mypay often runs on the owner's computer while the application is hosted elsewhe
 1. Create the `description` yourself: `PAY` followed by 10 random characters from `A-Z0-9`, unique per order.
 2. Show `https://img.vietqr.io/image/{BANK_BIN}-{ACCOUNT_NUMBER}-compact2.png?amount={amount}&addInfo={description}` as the QR image. Ask the user for the BIN and account number; both are on the Mypay dashboard.
 3. Handle the webhook as below. Expire old orders in your own database.
+4. Tell the user to keep **Scan all the time** on in the **Settings** of the Mypay dashboard, because Mypay does not know when an order is waiting.
 
 The "I have paid" button is not available this way.
 

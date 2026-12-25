@@ -3,7 +3,7 @@
 Creates an order, shows the QR code, receives the webhook and marks the order as paid exactly once. Needs Node.js 22.13 or later. Orders are stored in SQLite; on Vercel, switch to an external database such as Postgres.
 
 1. Turn on **Simulator** in **Settings** on the Mypay dashboard.
-2. On the dashboard, add a webhook with the URL `http://host.docker.internal:4000/api/mypay` and copy its token.
+2. On the dashboard, add a webhook with the URL `http://localhost:4000/api/mypay` and copy its token. If Mypay runs in Docker, use `http://host.docker.internal:4000/api/mypay` instead.
 3. Start the shop:
 
    ```bash
