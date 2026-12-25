@@ -26,6 +26,10 @@ Both are always on: Mypay starts with your computer and again if it stops. On Wi
 
 The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
 
+It also adds a **Mypay** icon that opens the dashboard in a window of its own, through Chrome or Edge, or in your default browser if you have neither. The icon is on the desktop and in the Start menu (Windows), in the Applications folder of your home directory (macOS), or among your applications (Linux with a screen). Mypay runs in the background, so you can close that window at any time.
+
+Mypay uses port 3001. If another program already uses it during the first installation, the script takes the next free port and writes it to `.env`. To choose another port later, change `PORT` there and run the install command again, which also updates the icon. Remember to change the address in your website too.
+
 ![The Mypay login page](images/login.png)
 
 ## From source
@@ -79,7 +83,7 @@ Your data is in the `mypay` folder: `config/` (`config.yml`, `mypay.env`, `mypay
 | Turn it off, and no longer start by itself | `./mypay uninstall`   |
 | Turn it on again                           | `./mypay install`     |
 
-The log is in `mypay.log`. `uninstall` keeps your data; delete the folder to remove everything. Mypay registers itself with systemd (Linux), launchd (macOS) or the Task Scheduler (Windows), without administrator rights. On Linux, if it says that it stops when you log out, run the `sudo loginctl enable-linger` command it shows. Linux without systemd is not supported by `install`. It only reads settings from `.env` and `config/`, not from the variables of your terminal.
+The log is in `mypay.log`. `uninstall` keeps your data; delete the folder and the Mypay icon to remove everything. Mypay registers itself with systemd (Linux), launchd (macOS) or the Task Scheduler (Windows), without administrator rights. On Linux, if it says that it stops when you log out, run the `sudo loginctl enable-linger` command it shows. Linux without systemd is not supported by `install`. It only reads settings from `.env` and `config/`, not from the variables of your terminal.
 
 ### Docker
 

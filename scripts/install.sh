@@ -36,6 +36,83 @@ main() {
   echo 'To update, run the same command again.'
 }
 
+# First installation only: a shop that already uses an address must keep it.
+set_free_port() {
+  if [ -e "$dir/config" ] || [ -e "$dir/.env" ]; then return 0; fi
+  port=3001
+  until port_is_free || [ "$port" -ge 3100 ]; do port=$((port + 1)); done
+  if [ "$port" -gt 3001 ]; then
+    echo "PORT=$port" >"$dir/.env"
+    echo "Another program uses port 3001, so Mypay uses port $port."
+  fi
+}
+
+port_is_free() {
+  code=0
+  curl -s -o /dev/null -m 2 --noproxy '*' "http://localhost:$port" || code=$?
+  [ "$code" -eq 7 ] # could not connect
+}
+
+# Mypay among the applications: the dashboard in a window of its own.
+add_icon() {
+  url="$1"
+  if [ "$(uname -s)" = Darwin ]; then
+    entry="$HOME/Applications/Mypay.app"
+  elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/mypay.desktop"
+  else
+    return 0
+  fi
+  # An update does not bring back an icon that the user deleted.
+  if [ -e "$dir/mypay.png" ] && [ ! -e "$entry" ]; then return 0; fi
+  if [ ! -e "$dir/mypay.png" ] && ! curl -fsSL "$release/mypay.png" -o "$dir/mypay.png"; then
+    echo "Could not download the Mypay icon, open $url instead."
+    return 0
+  fi
+
+  if [ "$(uname -s)" = Darwin ]; then
+    mkdir -p "$entry/Contents/MacOS" "$entry/Contents/Resources"
+    sips -s format icns "$dir/mypay.png" --out "$entry/Contents/Resources/mypay.icns" >/dev/null 2>&1 || :
+    cat >"$entry/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Mypay</string>
+  <key>CFBundleIdentifier</key><string>io.github.namhuynh208.mypay.dashboard</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>mypay-dashboard</string>
+  <key>CFBundleIconFile</key><string>mypay</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+    cat >"$entry/Contents/MacOS/mypay-dashboard" <<EOF
+#!/bin/sh
+open -na 'Google Chrome' --args --app=$url || open -na 'Microsoft Edge' --args --app=$url || open $url
+EOF
+    chmod +x "$entry/Contents/MacOS/mypay-dashboard"
+  else
+    command="xdg-open $url"
+    for browser in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge; do
+      if command -v "$browser" >/dev/null; then
+        command="$browser --app=$url"
+        break
+      fi
+    done
+    mkdir -p "${entry%/*}"
+    cat >"$entry" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Mypay
+Exec=$command
+Icon=$dir/mypay.png
+Categories=Office;Finance;
+EOF
+  fi
+  echo 'To open the dashboard, use the Mypay icon among your applications.'
+}
+
 # An update keeps the version that is already installed.
 choose() {
   mode="${MYPAY_MODE:-}"
@@ -68,6 +145,7 @@ install_app() {
     *) fail 'There is no app for this system. Run this command again and choose Docker.' ;;
   esac
   mkdir -p "$dir"
+  set_free_port
   echo 'Downloading Mypay...'
   curl -fsSL "$release/$file" -o "$new_program" ||
     fail 'Could not download Mypay. Check your network and run this command again.'
@@ -77,6 +155,9 @@ install_app() {
   password=$(sed -n 's/^ADMIN_PASSWORD=//p' "$dir/config/mypay.env")
   printf '\n'
   [ -z "$password" ] || echo "Dashboard password: $password"
+  port=$(cat "$dir/.env" "$dir/config/mypay.env" 2>/dev/null |
+    sed -n "s/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([0-9]\{1,\}\).*/\1/p" | head -n 1)
+  add_icon "http://localhost:${port:-3001}"
 }
 
 # Docker starts Mypay again by itself, but only once Docker is running.
@@ -111,6 +192,7 @@ install_docker() {
     fail 'Docker Compose is missing. See https://docs.docker.com/compose/install/'
 
   mkdir -p "$dir"
+  set_free_port
   curl -fsSL "$release/docker-compose.yml" -o "$new_compose" ||
     fail 'Could not download docker-compose.yml. Check your network and run this command again.'
 
@@ -144,6 +226,7 @@ install_docker() {
   password=$(compose exec -T app cat config/mypay.env | sed -n 's/^ADMIN_PASSWORD=//p')
   printf '\nMypay is running: %s\n' "$url"
   [ -z "$password" ] || echo "Dashboard password: $password"
+  add_icon "$url"
   start_docker_at_login
 }
 

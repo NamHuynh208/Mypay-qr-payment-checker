@@ -16,6 +16,7 @@ Will be released as 0.2.0.
 - Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
 - `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
 - The README and all guides are also in Vietnamese, with pictures of the dashboard, and can be built as a documentation site.
+- The installer adds a **Mypay** icon that opens the dashboard in its own window, and uses the next free port if another program already uses 3001.
 
 ### Changed
 

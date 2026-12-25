@@ -10,6 +10,48 @@
   $compose = Join-Path $dir 'docker-compose.yml'
   $newCompose = Join-Path $dir '.docker-compose.yml.new'
   $paymentsFile = Join-Path $dir '.payments.json.tmp'
+  $icon = Join-Path $dir 'mypay.ico'
+
+  # First installation only: a shop that already uses an address must keep it.
+  function Set-FreePort {
+    if ((Test-Path (Join-Path $dir 'config')) -or (Test-Path (Join-Path $dir '.env'))) { return }
+    $used = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port
+    $port = 3001..3100 | Where-Object { $_ -notin $used } | Select-Object -First 1
+    if ($port -gt 3001) {
+      Set-Content (Join-Path $dir '.env') "PORT=$port" -Encoding ASCII
+      Write-Host "Another program uses port 3001, so Mypay uses port $port."
+    }
+  }
+
+  # Mypay on the desktop and in the Start menu: the dashboard in a window of its own.
+  function Add-Shortcut($url) {
+    try {
+      $isUpdate = Test-Path $icon
+      if (-not $isUpdate) { Invoke-WebRequest "$release/mypay.ico" -OutFile $icon -UseBasicParsing }
+      $browser = foreach ($name in 'chrome.exe', 'msedge.exe') {
+        foreach ($root in 'HKCU:', 'HKLM:') {
+          (Get-ItemProperty "$root\Software\Microsoft\Windows\CurrentVersion\App Paths\$name" -ErrorAction SilentlyContinue).'(default)'
+        }
+      }
+      $browser = $browser | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+      $shell = New-Object -ComObject WScript.Shell
+      # Short names (NGUYN~1), because WScript.Shell damages accents in a path.
+      $files = New-Object -ComObject Scripting.FileSystemObject
+      foreach ($folder in 'Desktop', 'Programs') {
+        $path = Join-Path ([Environment]::GetFolderPath($folder)) 'Mypay.lnk'
+        # An update does not bring back a shortcut that the user deleted.
+        if ($isUpdate -and -not (Test-Path $path)) { continue }
+        $link = $shell.CreateShortcut((Join-Path $files.GetFolder((Split-Path $path)).ShortPath 'Mypay.lnk'))
+        $link.TargetPath = if ($browser) { $browser } else { 'explorer.exe' }
+        $link.Arguments = if ($browser) { "--app=$url" } else { $url }
+        $link.IconLocation = $files.GetFile($icon).ShortPath
+        $link.Save()
+      }
+      Write-Host 'To open the dashboard, use the Mypay icon on the desktop or in the Start menu.'
+    } catch {
+      Write-Host "Could not create the Mypay icon, open $url instead. $($_.Exception.Message)"
+    }
+  }
 
   # throw, never exit: exit would close the user's terminal when run through iex
   try {
@@ -33,6 +75,7 @@
 
     if ($mode -eq 'app') {
       New-Item -ItemType Directory -Force $dir | Out-Null
+      Set-FreePort
       Write-Host 'Downloading Mypay...'
       Invoke-WebRequest "$release/mypay-win32-x64.exe" -OutFile $newProgram -UseBasicParsing
       $oldDir = $env:MYPAY_DIR
@@ -42,6 +85,11 @@
       $password = Select-String '^ADMIN_PASSWORD=(.+)' (Join-Path $dir 'config\mypay.env') |
         ForEach-Object { $_.Matches[0].Groups[1].Value }
       if ($password) { Write-Host "`nDashboard password: $password" }
+      $port = '.env', 'config\mypay.env' | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ } |
+        ForEach-Object { Select-String '^\s*PORT\s*=\s*["'']?(\d+)' $_ } |
+        Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
+      if (-not $port) { $port = 3001 }
+      Add-Shortcut "http://localhost:$port"
       Write-Host "Your data is in $dir. Keep this folder private."
       Write-Host 'To update, run the same command again.'
       return
@@ -54,6 +102,7 @@
     if ($LASTEXITCODE) { throw 'Docker is not running. Open Docker Desktop, wait until it is ready and run this command again.' }
 
     New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-FreePort
     Invoke-WebRequest "$release/docker-compose.yml" -OutFile $newCompose -UseBasicParsing
 
     Write-Host 'Downloading Mypay, the first time can take a few minutes...'
@@ -93,6 +142,7 @@
       Select-String '^ADMIN_PASSWORD=(.+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
     Write-Host "`nMypay is running: $url" -ForegroundColor Green
     if ($password) { Write-Host "Dashboard password: $password" }
+    Add-Shortcut $url
     # Docker starts Mypay again by itself, but only once Docker Desktop is running.
     cmd /c 'docker desktop version >nul 2>&1'
     if (-not $LASTEXITCODE) {

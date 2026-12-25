@@ -26,6 +26,10 @@ Cả hai đều luôn bật: Mypay tự chạy khi mở máy và tự bật lạ
 
 Lệnh cài đặt Mypay vào thư mục `mypay` trong thư mục cá nhân của bạn, khởi động, rồi in ra địa chỉ và mật khẩu dashboard. Muốn cập nhật thì chạy lại đúng lệnh đó. Muốn cài ở chỗ khác, đặt biến `MYPAY_DIR` trước. Muốn bỏ qua câu hỏi, đặt `MYPAY_MODE` là `app` hoặc `docker`. Bạn có thể đọc nội dung trước khi chạy: [install.ps1](../../scripts/install.ps1), [install.sh](../../scripts/install.sh).
 
+Lệnh này còn tạo biểu tượng **Mypay** để mở dashboard trong cửa sổ riêng, qua Chrome hoặc Edge, hoặc bằng trình duyệt mặc định nếu máy không có cả hai. Biểu tượng nằm trên màn hình chính và trong Start menu (Windows), trong thư mục Applications ở thư mục cá nhân (macOS), hoặc trong danh sách ứng dụng (Linux có màn hình). Mypay chạy ngầm, nên bạn đóng cửa sổ đó lúc nào cũng được.
+
+Mypay dùng cổng 3001. Nếu chương trình khác đang dùng cổng này ở lần cài đầu, lệnh sẽ lấy cổng trống kế tiếp và ghi vào `.env`. Muốn đổi cổng sau này, sửa `PORT` trong file đó rồi chạy lại lệnh cài đặt, biểu tượng cũng được cập nhật theo. Nhớ đổi cả địa chỉ trong web của bạn.
+
 ![Trang đăng nhập của Mypay](../images/login.vi.png)
 
 ## Cài từ mã nguồn
@@ -79,7 +83,7 @@ Dữ liệu nằm trong thư mục `mypay`: `config/` (`config.yml`, `mypay.env`
 | Tắt, và không tự chạy nữa                  | `./mypay uninstall`   |
 | Bật lại                                    | `./mypay install`     |
 
-Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; muốn xóa hết thì xóa cả thư mục. Mypay tự đăng ký với systemd (Linux), launchd (macOS) hoặc Task Scheduler (Windows), không cần quyền quản trị. Trên Linux, nếu Mypay báo sẽ dừng khi bạn đăng xuất, hãy chạy lệnh `sudo loginctl enable-linger` mà nó hiện ra. Lệnh `install` không hỗ trợ Linux không có systemd. Mypay chỉ đọc cài đặt từ `.env` và `config/`, không đọc biến trong cửa sổ lệnh của bạn.
+Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; muốn xóa hết thì xóa cả thư mục và biểu tượng Mypay. Mypay tự đăng ký với systemd (Linux), launchd (macOS) hoặc Task Scheduler (Windows), không cần quyền quản trị. Trên Linux, nếu Mypay báo sẽ dừng khi bạn đăng xuất, hãy chạy lệnh `sudo loginctl enable-linger` mà nó hiện ra. Lệnh `install` không hỗ trợ Linux không có systemd. Mypay chỉ đọc cài đặt từ `.env` và `config/`, không đọc biến trong cửa sổ lệnh của bạn.
 
 ### Bản Docker
 

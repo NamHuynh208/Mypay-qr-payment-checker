@@ -124,7 +124,7 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-The terminal then shows the dashboard address and password. Open <http://localhost:3001>, log in and press **Add bank**. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+The terminal then shows the dashboard address and password. Click the new **Mypay** icon or open that address (usually <http://localhost:3001>), log in and press **Add bank**. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
 
 ![The Add bank dialog](docs/images/add-bank.png)
 

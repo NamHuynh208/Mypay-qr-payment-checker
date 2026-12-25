@@ -124,7 +124,7 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Mở <http://localhost:3001>, đăng nhập rồi bấm **Thêm ngân hàng**. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
+Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Bấm biểu tượng **Mypay** vừa được tạo, hoặc mở địa chỉ đó (thường là <http://localhost:3001>), đăng nhập rồi bấm **Thêm ngân hàng**. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
 
 ![Hộp thoại Thêm ngân hàng](docs/images/add-bank.vi.png)
 
