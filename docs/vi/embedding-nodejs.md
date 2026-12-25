@@ -65,7 +65,7 @@ Hiện `request.qrUrl` cho khách và đọc trạng thái bằng `await mypay.g
 - **`onPayment`** nhận mọi khoản chuyển mới thấy, gồm cả khoản cũ do lần quét đầu tìm ra. Nếu hàm này ném lỗi, Mypay ghi lỗi và không gọi lại, nên hãy tự xử lý lỗi và bỏ qua `transaction_id` đã xử lý.
 - **`store`** nhớ các giao dịch đã báo qua những lần khởi động lại. Truyền vào một object có hàm async `get(key)` và `set(key, value)`; Mypay đọc và ghi một chuỗi JSON dưới khóa `payments`. Yêu cầu thanh toán vẫn chỉ nằm trong bộ nhớ.
 - **`autoScan: true`** quét liên tục. Mặc định Mypay chỉ quét khi có yêu cầu đang chờ.
-- **`solveCaptcha(base64)`** chỉ cần cho MB Bank và ACB. Hàm phải trả về chữ trong ảnh. Captcha của Vietcombank được đọc ngay trên máy.
+- **`solveCaptcha(base64)`** giúp MB Bank và ACB tự đăng nhập. Hàm phải trả về chữ trong ảnh. Không có hàm này thì đăng nhập hai ngân hàng đó giống VietinBank ở dưới, và làm lại khi hết phiên. Captcha của Vietcombank được đọc ngay trên máy.
 - **Trình duyệt:** MB Bank, ACB và Techcombank cần Chrome hoặc Chromium. Đặt `CHROME_PATH` nếu không tìm thấy. Techcombank mở một cửa sổ; không có màn hình thì đặt `TECHCOMBANK_HEADLESS=true`. Để xác thực thiết bị ACB mới, đặt `ACB_MANUAL_LOGIN=true` và dùng cửa sổ trình duyệt, vì bản nhúng không đọc được SafeKey từ cửa sổ lệnh. Giữ kín `.browser-data/` và thêm vào `.gitignore`.
 - **VietinBank, BIDV, OCB và Timo:** gọi `await mypay.startLogin(name)`, rồi `await mypay.getLoginState(name)`. Khi cần captcha hoặc OTP, gọi `await mypay.answerLogin(name, challenge.id, value)`. Khi là `approve`, hãy duyệt trong ứng dụng ngân hàng.
 

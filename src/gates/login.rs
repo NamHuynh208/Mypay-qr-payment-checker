@@ -91,6 +91,17 @@ impl Owner {
         answer
     }
 
+    pub async fn ask_captcha(&self, base64_image: &str) -> Result<String> {
+        // Browsers look at the bytes, so the type does not have to be right.
+        let image = format!("data:image/png;base64,{base64_image}");
+        self.ask(
+            ChallengeKind::Captcha,
+            "Enter the characters in the image",
+            Some(image),
+        )
+        .await
+    }
+
     /// Asks for an approval in the bank app. The caller polls the bank, and
     /// calls `Approval::wait` between two polls.
     pub fn approval(&self, message: &str) -> Approval {

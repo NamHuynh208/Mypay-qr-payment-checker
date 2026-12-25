@@ -276,7 +276,8 @@
       bad('A bank password is required');
     }
     const needsDevice = type === 'TPBANK' || type === 'VCBBANK';
-    if (isCreate && needsDevice && !String(body.deviceId || '').trim()) {
+    const hasDevice = body.deviceFromWindow || String(body.deviceId || '').trim();
+    if (isCreate && needsDevice && !hasDevice) {
       bad('A Device ID is required');
     }
   }
@@ -421,6 +422,12 @@
     continuous_interval_in_sec: null,
   };
 
+  const settings = (state) => ({
+    version: 'demo',
+    scan,
+    simulator: Boolean(state.simulator),
+  });
+
   Demo.start({
     name: 'mypay',
     seed,
@@ -429,12 +436,54 @@
     note: 'It never connects to a bank or sends a webhook.',
     errorBody: (e) => ({ message: e.body?.error || e.message }),
     routes: [
-      ['GET', /^\/api\/admin\/me$/, () => ({ user: 'demo@example.com', passwordLogin: true })],
-      ['GET', /^\/api\/admin\/settings$/, () => ({ version: 'demo', scan })],
+      ['GET', /^\/api\/admin\/me$/, ({ state }) => ({
+        user: 'demo@example.com',
+        passwordLogin: true,
+        simulator: Boolean(state.simulator),
+        captchaService: false,
+      })],
+      ['GET', /^\/api\/admin\/settings$/, ({ state }) => settings(state)],
+      [
+        'PUT',
+        /^\/api\/admin\/settings\/simulator$/,
+        ({ state, body }) => {
+          state.simulator = body.enabled;
+          return settings(state);
+        },
+      ],
+      [
+        'POST',
+        /^\/api\/admin\/simulate$/,
+        ({ state, body }) => {
+          const amount = Number(body.amount);
+          if (!Number.isSafeInteger(amount) || amount < 1) {
+            bad('Amount must be a positive whole number (VND)');
+          }
+          const payment = {
+            transaction_id: `DEMO-TEST-${Date.now()}`,
+            content: String(body.content || '').trim(),
+            amount,
+            date: new Date().toISOString(),
+            gate: 'TEST',
+            account_receiver: 'DEMO00000000',
+          };
+          state.transactions.unshift(payment);
+          return payment;
+        },
+      ],
+      [
+        'POST',
+        /^\/api\/admin\/device-id$/,
+        () => ({ open: false, found: true, error: null }),
+      ],
+      ['DELETE', /^\/api\/admin\/device-id$/, () => ({ closed: true })],
       [
         'PUT',
         /^\/api\/admin\/settings\/scan$/,
-        ({ body }) => ({ version: 'demo', scan: Object.assign(scan, body) }),
+        ({ state, body }) => {
+          Object.assign(scan, body);
+          return settings(state);
+        },
       ],
       ['GET', /^\/api\/admin\/overview$/, ({ state }) => overview(state)],
       ['GET', /^\/api\/admin\/stats$/, ({ state, query }) => stats(state, query)],
@@ -501,7 +550,7 @@
             accountName: (body.accountName || '').trim(),
             bankId: (body.bankId || '').trim() || DEFAULT_BANK_IDS[body.type],
             maskedLoginId: maskValue((body.loginId || '').trim()),
-            deviceIdConfigured: Boolean((body.deviceId || '').trim()),
+            deviceIdConfigured: Boolean(body.deviceFromWindow || (body.deviceId || '').trim()),
             userAgent:
               (body.userAgent || '').trim() ||
               (body.type === 'VCBBANK' ? DEFAULT_VCB_UA : ''),

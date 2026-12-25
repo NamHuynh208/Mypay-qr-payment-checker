@@ -20,7 +20,7 @@ fn main() -> ExitCode {
     let result = match command.as_deref() {
         None => {
             log_to(std::io::stderr, true);
-            serve()
+            serve(false)
         }
         Some("install") => install(),
         Some("uninstall") => service::uninstall(),
@@ -87,24 +87,28 @@ fn block_on(future: impl std::future::Future<Output = anyhow::Result<()>>) -> an
     result
 }
 
-fn serve() -> anyhow::Result<()> {
+fn serve(in_background: bool) -> anyhow::Result<()> {
     let settings = load_settings()?;
+    if in_background && settings.keep_awake {
+        service::keep_awake();
+    }
     block_on(async {
         let port = settings.port;
         let listener = tokio::net::TcpListener::bind(settings.address())
             .await
             .with_context(|| format!("Could not open port {port}, another program may be using it"))?;
-        if settings.simulator {
+        let app = App::start(settings)?;
+        if app.gates.is_simulator_on() {
             tracing::warn!(
-                "SIMULATOR=true: anyone who can open the dashboard can create fake transactions. Turn it off before selling for real."
+                "The simulator is on: anyone who can open the dashboard can create fake transactions. Turn it off before selling for real."
             );
         }
-        let app = App::start(settings)?;
         tracing::info!("Mypay is running: http://localhost:{port}");
         axum::serve(listener, web::router(app.clone()))
             .with_graceful_shutdown(async move {
                 stop_signal().await;
                 app.gates.close();
+                app.devices.close();
             })
             .await?;
         Ok(())
@@ -189,7 +193,7 @@ fn install() -> anyhow::Result<()> {
 /// Started by the system, see service.rs. Nobody sees the terminal, so errors go to the log.
 fn background() -> anyhow::Result<()> {
     log_to(std::sync::Mutex::new(service::enter()?), false);
-    let result = serve();
+    let result = serve(true);
     if let Err(error) = &result {
         tracing::error!("Mypay could not start: {error:#}");
     }

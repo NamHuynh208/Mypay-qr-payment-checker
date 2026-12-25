@@ -18,12 +18,13 @@ Khi đặt cả `CF_ACCESS_TEAM_DOMAIN` và `CF_ACCESS_AUD`, mật khẩu bị t
 
 ## Dashboard làm được gì
 
+- Chỉ các bước đầu tiên khi mới cài: thử tiền giả, thêm ngân hàng, nối web, nhận thông báo.
 - Xem dòng tiền hôm nay, 7, 30 hoặc 90 ngày, theo tháng hoặc khoảng ngày tùy chọn, trạng thái từng ngân hàng và giao dịch mới nhất.
-- Thêm, sửa, bật và tắt ngân hàng, gồm cả `device_id` cho TPBank, Vietcombank và `user_agent` cho Vietcombank.
-- Hướng dẫn bạn qua các bước captcha, OTP và duyệt trong ứng dụng của VietinBank, BIDV, OCB và Timo.
+- Thêm, sửa, bật và tắt ngân hàng, gồm cả `device_id` cho TPBank, Vietcombank và `user_agent` cho Vietcombank, có thể tự đọc từ một cửa sổ trình duyệt giúp bạn.
+- Hướng dẫn bạn qua các bước captcha, OTP và duyệt trong ứng dụng của VietinBank, BIDV, OCB và Timo, và của MB Bank, ACB khi không có dịch vụ giải captcha.
 - Tìm và lọc giao dịch theo ngân hàng và thời gian, kèm tổng tiền. Giao dịch được giữ 180 ngày, mỗi danh sách hiện tối đa 500.
 - Báo tiền về, lỗi ngân hàng và báo cáo hằng ngày qua [Telegram, Discord hoặc email](bots.md).
-- Trang **Webhook & API** có sẵn lệnh gọi [API](api.md), và cho thêm, sửa, xóa, gửi thử webhook. Token webhook đã lưu không bao giờ gửi lại cho trình duyệt; khi sửa, để trống ô này là giữ token cũ.
+- Trang **Webhook & API** có lời nhắn để công cụ AI nối web giúp bạn, có sẵn lệnh gọi [API](api.md), và cho thêm, sửa, xóa, gửi thử webhook. Token webhook đã lưu không bao giờ gửi lại cho trình duyệt; khi sửa, để trống ô này là giữ token cũ.
 
 ![Trang Giao dịch với bộ lọc ngân hàng và thời gian](../images/transactions.vi.png)
 
@@ -43,6 +44,7 @@ Biểu tượng bánh răng mở trang **Cài đặt**. Dashboard mặc định 
 | Khi có đơn đang chờ trả | `config.yml` | Bao lâu quét ngân hàng một lần khi còn yêu cầu chưa trả, từ 3 đến 60 giây. |
 | Quét liên tục | `config.yml` | Quét mọi ngân hàng kể cả khi không chờ thanh toán, để thấy cả khoản chuyển không có yêu cầu. Mặc định bật. |
 | Tần suất quét liên tục | `config.yml` | Dùng chung cho mọi ngân hàng. **Mặc định** lấy `repeat_interval_in_sec` của từng ngân hàng trong `config.yml`, là 10 giây với ngân hàng thêm trên dashboard. |
+| Giả lập | `config.yml` | Thêm một ngân hàng giả, xem [Giả lập](#giả-lập). |
 
 Cài đặt quét có hiệu lực ngay, không cần khởi động lại, và được ưu tiên hơn `PAYMENT_FAST_SCAN_INTERVAL_SEC` và `GATEWAY_AUTO_CRON`. Quét quá dày có thể khiến ngân hàng khóa phiên. Trang này còn hiện phiên bản và đường dẫn tới hàng đợi gửi.
 
@@ -52,7 +54,7 @@ API và thông báo lỗi của API luôn bằng tiếng Anh; dashboard dịch p
 
 ## Giả lập
 
-`SIMULATOR=true` thêm ngân hàng giả `test_bank` và một biểu mẫu ở trang **Giao dịch** để tạo khoản tiền vào giả. Webhook và việc khớp đơn chạy như thật, còn mã QR chỉ là hình ảnh không quét được. Tắt trước khi bán hàng thật, vì ai mở được dashboard đều tạo được giao dịch giả.
+Bật trong **Cài đặt**, hoặc bấm **Thử ngay** ở trang tổng quan. `SIMULATOR=true` cũng bật được, cho tới khi bạn dùng công tắc đó thì công tắc được ưu tiên. Giả lập thêm ngân hàng giả `test_bank` và một biểu mẫu ở trang **Giao dịch** để tạo khoản tiền vào giả. Webhook và việc khớp đơn chạy như thật, còn mã QR chỉ là hình ảnh không quét được. Tắt trước khi bán hàng thật, vì ai mở được dashboard đều tạo được giao dịch giả.
 
 ## Hàng đợi gửi
 

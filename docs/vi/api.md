@@ -24,6 +24,21 @@ Yêu cầu hết hạn sau 15 phút (trạng thái thành `expired`). Yêu cầu
 
 Mặc định mỗi gateway còn đọc lịch sử mỗi `repeat_interval_in_sec` (10 giây với ngân hàng thêm trên dashboard), nên khoản chuyển không có yêu cầu cũng được tìm thấy. Đổi tần suất hoặc tắt trong **Cài đặt** trên dashboard, hoặc bằng `GATEWAY_AUTO_CRON=false`. Ngân hàng đang cần bạn đăng nhập thì được để yên tới khi bạn đăng nhập.
 
+### Khi web không gọi được vào Mypay
+
+Web trên internet không gọi được vào Mypay trên máy cá nhân của bạn, nhưng Mypay gọi ra web thì được. Vì vậy hãy bỏ qua `POST /api/payment-requests`:
+
+1. Web tự tạo mã cho đơn hàng, ví dụ `PAY7K2M9XQAB1`, và lưu cùng số tiền.
+2. Web hiện ảnh QR có cả hai, dùng [mã BIN](banks.md#các-ngân-hàng-hỗ-trợ) và số tài khoản của bạn:
+
+   ```text
+   https://img.vietqr.io/image/970436-ACCOUNT_NUMBER-compact2.png?amount=50000&addInfo=PAY7K2M9XQAB1
+   ```
+
+3. Web chờ [webhook](#webhook), rồi tìm đơn theo mã và số tiền.
+
+Giữ **Quét liên tục** bật trong **Cài đặt**, vì Mypay không biết lúc nào có đơn đang chờ. Trang **Webhook & API** trên dashboard có sẵn lời nhắn cho công cụ AI để làm hết các bước này, đã điền tài khoản của bạn.
+
 ## VietQR
 
 `qrUrl` là một VietQR Quick Link:

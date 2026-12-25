@@ -118,13 +118,15 @@ Windows (PowerShell):
 irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
 ```
 
+Or download [Mypay-Setup.cmd](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/Mypay-Setup.cmd) and double-click it.
+
 macOS, Linux:
 
 ```bash
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-The terminal then shows the dashboard address and password. Click the new **Mypay** icon or open that address (usually <http://localhost:3001>), log in and press **Add bank**. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+The terminal then shows the dashboard address and password. Click the new **Mypay** icon or open that address (usually <http://localhost:3001>), log in and follow the **Get started** box. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
 
 ![The Add bank dialog](docs/images/add-bank.png)
 
@@ -157,10 +159,10 @@ No bank has been tested from a real transfer all the way to a webhook yet. Send 
 
 | Bank                  | Tested so far                                 | Needs                                                  |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| Vietcombank           | Real login and real transaction history       | Device ID, explained on the dashboard                  |
-| TPBank                | Sample data only                              | Device ID, explained on the dashboard                  |
-| ACB                   | Sample data only                              | Your own captcha service                               |
-| MB Bank               | Sample data only                              | Your own captcha service                               |
+| Vietcombank           | Real login and real transaction history       | Device ID, which the dashboard can get for you         |
+| TPBank                | Sample data only                              | Device ID, which the dashboard can get for you         |
+| ACB                   | Sample data only                              | You type the captcha, or your own captcha service      |
+| MB Bank               | Sample data only                              | You type the captcha, or your own captcha service      |
 | Techcombank           | Sample data only                              | Login approval in the mobile app                       |
 | VPBank                | Sample data only                              | Balance-change share code, no bank password            |
 | VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |

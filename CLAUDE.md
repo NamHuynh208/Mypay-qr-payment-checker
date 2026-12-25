@@ -87,7 +87,8 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 ### Core and state
 
 - `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
-- `src/service.rs`: `mypay install`. Part of the program, not of the library.
+- `src/service.rs`: `mypay install`, and `keep_awake()` for `mypay background` (Windows, macOS,
+  off with `KEEP_AWAKE=false`). Part of the program, not of the library.
 - `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
   gateways and checkout to `Payments`, `Webhooks`, `Bots` and `Jobs`.
 - `src/settings.rs`: reads and validates environment variables (`Settings::from_vars`,
@@ -107,7 +108,10 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
   with step-by-step login.
 - `src/gates/manager.rs`: `GateManager`, cron, pre-login (`warm_up`), `keep_alive`,
   protection against duplicate scans (`running_scan`), `GateState` and `simulate_payment`.
-- `src/gates/simulator.rs`: the in-memory `test_bank` when `SIMULATOR=true`.
+- `src/gates/simulator.rs`: the in-memory `test_bank` while the simulator is on.
+- `src/gates/device.rs`: `DeviceFinder` opens a browser window in which the owner logs in to
+  VCB or TPBank and reads the Device ID there. The id never goes to the dashboard:
+  `BankInput::device_from_window` makes the server use it.
 - `src/gates/*`: one implementation per bank, `vcb_crypto.rs`, `vcb_captcha.rs`.
 
 `Bank::history(&mut self, cx: &GateContext)` returns `Result<Vec<Payment>>` with
@@ -189,7 +193,7 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
 - `admin-ui/*`, `public/*`: the dashboard, the login page and the queue page
   `/admin/queues` (uses `GET /api/admin/jobs` and `POST /api/admin/jobs/:kind/:id/retry`).
 - `site/`: the documentation site. `bash site/build.sh` builds `docs/` with mdBook into `site/out`
-  (`/vi/` is the default, `/en/`). New guides go into both `SUMMARY.md` files. The pictures in
+  (`/vi/` is the default, `/en/`) and the demo of the dashboard in `/demo/`. New guides go into both `SUMMARY.md` files. The pictures in
   `docs/images/` show the demo page: `name.vi.png` in Vietnamese, `name.png` in English.
 
 The admin supports ACB, MB Bank, TPBank, VCB, Techcombank, VPBank, VietinBank, BIDV,
@@ -216,7 +220,8 @@ is not a credential.
 
 ### Simulator and integration guide
 
-- `SIMULATOR=true` adds the in-memory gateway `test_bank` (`GateType::Test`).
+- `settings.simulator` in `config.yml` (`PUT /api/admin/settings/simulator`) wins over
+  `SIMULATOR=true`. It adds the in-memory gateway `test_bank` (`GateType::Test`).
   `GateManager::simulate_payment()` emits fake transactions. `TEST` is rejected in
   `config.yml`.
 - `AGENTS.md` is for AI tools that add Mypay to another application. When the API or the
@@ -230,6 +235,8 @@ is not a credential.
 - The captcha comes from the `/getCaptchaImage` response and is solved through
   `CAPTCHA_API_BASE_URL`.
 - After login, the history API is called with the session ID and device ID.
+- Without a captcha service, MB Bank and ACB work like the interactive banks below:
+  `GateManager::needs_owner()` is true, the owner types the captcha and scans never log in.
 - When reading the history fails, only the session for the next scan is refreshed. The
   failed request is not retried.
 

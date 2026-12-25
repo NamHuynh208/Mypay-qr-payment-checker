@@ -25,11 +25,11 @@ MB Bank, ACB and Techcombank need Chrome, Chromium or Edge. Outside Docker, inst
 
 ## Wrong captcha
 
-Captcha services misread an image now and then. MB Bank and ACB need `CAPTCHA_API_BASE_URL` (with Docker: `CAPTCHA_API_BASE_URL_DOCKER`); Vietcombank captchas are read locally. Avoid very short scan intervals, which can cause many logins.
+Press **Connect** again and type the new image. A captcha service (`CAPTCHA_API_BASE_URL`, with Docker `CAPTCHA_API_BASE_URL_DOCKER`) misreads an image now and then. Vietcombank captchas are read locally. Avoid very short scan intervals, which can cause many logins.
 
 ## ACB history cannot be read the first time
 
-Check the SafeKey (`ACB_SAFEKEY_CONSOLE=true`, or `ACB_MANUAL_LOGIN=true` outside Docker with a display) and `.browser-data`. When an old session expires, Mypay logs in again and retries the history once.
+Press **Connect** and enter the captcha and the SafeKey. With a captcha service, check the SafeKey (`ACB_SAFEKEY_CONSOLE=true`, or `ACB_MANUAL_LOGIN=true` outside Docker with a display) and `.browser-data`. When an old session expires, Mypay logs in again and retries the history once.
 
 ## TPBank received the money but the payment is not confirmed
 
@@ -38,6 +38,10 @@ Call `POST /api/payment-requests/:id/verify`, then look for `PaymentCheck` in th
 - `payments=0`: the API has not returned the transaction yet, or the wrong account is being read.
 - `payments` above `0` but `matched=false`: check the amount, the `PAY...` description and the receiving account.
 - If TPBank answers `401`, Mypay logs in again and retries once.
+
+## Mypay cannot get the Device ID
+
+Mypay opens the window on the computer it runs on, so look there, not on your phone. With Docker or on a server there is no window: follow **Or get the Device ID by hand** in the form. If the window stays open and nothing is found, the bank may have changed its page; the manual steps then fail too, so please [open an issue](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues).
 
 ## Vietcombank reports `20231`
 

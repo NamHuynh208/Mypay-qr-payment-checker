@@ -12,14 +12,15 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `MYPAY_HOST`                     | `127.0.0.1`         | Địa chỉ IPv4 để nghe. `0.0.0.0` cho máy khác kết nối mà không mã hóa, nên giữ mặc định trừ khi một proxy trên máy khác cần đến. Image Docker đặt `0.0.0.0` và `docker-compose.yml` giới hạn lại trong máy này. |
 | `GATEWAY_API_TOKEN`              | Tự tạo              | Token ít nhất 32 ký tự cho `/payments`, `/api/payment-requests` và `/gateways/*`. |
 | `ADMIN_PASSWORD`                 | Tự tạo              | Mật khẩu dashboard, ít nhất 12 ký tự. Bị bỏ qua khi đã cấu hình Cloudflare Access. |
-| `SIMULATOR`                      | `false`             | `true` thêm ngân hàng giả `test_bank`. Không bao giờ bật khi bán hàng thật. |
+| `SIMULATOR`                      | `false`             | `true` thêm ngân hàng giả `test_bank`. Không bao giờ bật khi bán hàng thật. Công tắc trong **Cài đặt** trên dashboard được ưu tiên hơn. |
+| `KEEP_AWAKE`                     | `true`              | Windows và macOS sau khi chạy `mypay install`: giữ cho máy không tự ngủ. |
 | `GATEWAY_PRELOGIN`               | `true`              | Đăng nhập ngân hàng ngay khi Mypay khởi động. |
 | `GATEWAY_AUTO_CRON`              | `true`              | Đọc lịch sử giao dịch liên tục, không chỉ khi đang chờ thanh toán. Lựa chọn trong **Cài đặt** trên dashboard được ưu tiên hơn. |
 | `PAYMENT_FAST_SCAN_INTERVAL_SEC` | `5`                 | Khi một yêu cầu chưa được trả và chưa hết hạn (15 phút), quét ngân hàng của nó mỗi N giây. `0` là tắt. Lựa chọn trong **Cài đặt** trên dashboard được ưu tiên hơn. |
 | `PAYMENT_CHECK_TIMEOUT_SEC`      | `30`                | Tổng thời gian cho một lần xác nhận. |
 | `PAYMENT_CHECK_INTERVAL_SEC`     | `15`                | Thời gian cho mỗi lần kiểm tra, gồm cả lúc nghỉ trước lần sau. |
 | `PAYMENT_CHECK_MAX_ATTEMPTS`     | `2`                 | Số lần đọc lịch sử tối đa trong một lần xác nhận. |
-| `CAPTCHA_API_BASE_URL`           | Chưa đặt            | Địa chỉ dịch vụ giải captcha cho MB Bank và ACB (`POST {url}/resolver`). Với Docker, đặt `CAPTCHA_API_BASE_URL_DOCKER` trong `.env`; nếu dịch vụ chạy cùng máy, dùng `http://host.docker.internal:<port>`. Captcha của Vietcombank được đọc ngay trên máy. |
+| `CAPTCHA_API_BASE_URL`           | Chưa đặt            | Địa chỉ dịch vụ giải captcha cho MB Bank và ACB (`POST {url}/resolver`). Không có thì bạn tự nhập captcha trên dashboard. Với Docker, đặt `CAPTCHA_API_BASE_URL_DOCKER` trong `.env`; nếu dịch vụ chạy cùng máy, dùng `http://host.docker.internal:<port>`. Captcha của Vietcombank được đọc ngay trên máy. |
 | `CHROME_PATH`                    | Tự tìm              | Đường dẫn tới Chrome, Chromium hoặc Edge cho MB Bank, ACB và Techcombank. |
 | `TECHCOMBANK_HEADLESS`           | `false`             | `true` ẩn trình duyệt Techcombank (Docker đặt `true`). `false` mở cửa sổ trình duyệt và chỉ chạy được ngoài Docker. |
 | `TECHCOMBANK_LOGIN_TIMEOUT_MS`   | `300000`            | Thời gian chờ bạn duyệt đăng nhập Techcombank, tính bằng mili giây. |

@@ -118,13 +118,15 @@ Windows (PowerShell):
 irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
 ```
 
+Hoặc tải [Mypay-Setup.cmd](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/Mypay-Setup.cmd) rồi bấm đúp.
+
 macOS, Linux:
 
 ```bash
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Bấm biểu tượng **Mypay** vừa được tạo, hoặc mở địa chỉ đó (thường là <http://localhost:3001>), đăng nhập rồi bấm **Thêm ngân hàng**. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
+Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Bấm biểu tượng **Mypay** vừa được tạo, hoặc mở địa chỉ đó (thường là <http://localhost:3001>), đăng nhập rồi làm theo khung **Bắt đầu**. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
 
 ![Hộp thoại Thêm ngân hàng](docs/images/add-bank.vi.png)
 
@@ -157,10 +159,10 @@ Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật 
 
 | Ngân hàng             | Đã thử tới đâu                               | Cần có                                                |
 | --------------------- | -------------------------------------------- | ----------------------------------------------------- |
-| Vietcombank           | Đăng nhập thật và đọc lịch sử giao dịch thật | Device ID, có hướng dẫn trên dashboard                |
-| TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, có hướng dẫn trên dashboard                |
-| ACB                   | Chỉ với dữ liệu mẫu                          | Dịch vụ giải captcha của bạn                          |
-| MB Bank               | Chỉ với dữ liệu mẫu                          | Dịch vụ giải captcha của bạn                          |
+| Vietcombank           | Đăng nhập thật và đọc lịch sử giao dịch thật | Device ID, dashboard lấy giúp được                    |
+| TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, dashboard lấy giúp được                    |
+| ACB                   | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
+| MB Bank               | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
 | Techcombank           | Chỉ với dữ liệu mẫu                          | Duyệt đăng nhập trong ứng dụng điện thoại             |
 | VPBank                | Chỉ với dữ liệu mẫu                          | Mã chia sẻ biến động số dư, không cần mật khẩu        |
 | VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |

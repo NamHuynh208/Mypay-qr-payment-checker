@@ -6,7 +6,7 @@ use crate::captcha::CaptchaSolver;
 use crate::error::{AppError, Result};
 use crate::proxy::Proxies;
 use crate::settings::{ScanSettings, Settings};
-use crate::types::{iso_date, Payment, PaymentTarget};
+use crate::types::{iso_date, GateType, Payment, PaymentTarget};
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, FutureExt, Shared};
 use serde::Serialize;
@@ -76,6 +76,8 @@ struct Gate {
     config: GateConfig,
     source: Source,
     owner: Owner,
+    /// Only the owner can log in, see `GateManager::needs_owner`.
+    needs_owner: bool,
     connected: AtomicBool,
     connecting: AtomicBool,
     login_error: Mutex<Option<String>>,
@@ -89,14 +91,15 @@ struct Gate {
 }
 
 impl Gate {
-    fn new(config: GateConfig, bank: Option<Box<dyn Bank>>) -> Self {
+    fn new(config: GateConfig, bank: Option<Box<dyn Bank>>, needs_owner: bool) -> Self {
         let closed = CancellationToken::new();
         let source = match bank {
             Some(bank) => Source::Bank(tokio::sync::Mutex::new(bank)),
             None => Source::Simulator(Simulator::default()),
         };
         Self {
-            connected: AtomicBool::new(!config.gate_type.is_interactive()),
+            needs_owner,
+            connected: AtomicBool::new(!needs_owner),
             config,
             source,
             owner: Owner::new(closed.clone()),
@@ -262,8 +265,34 @@ impl GateManager {
             .collect()
     }
 
+    /// Whether only the owner can log in to this bank: always for some, and for MB Bank and ACB
+    /// when there is no captcha service.
+    pub fn needs_owner(&self, gate_type: GateType) -> bool {
+        gate_type.is_interactive()
+            || matches!(gate_type, GateType::Mbbank | GateType::Acbbank) && !self.captcha.available()
+    }
+
     pub fn is_simulator_on(&self) -> bool {
-        self.settings.simulator
+        let gates = self.gates.read().unwrap();
+        gates
+            .iter()
+            .any(|gate| matches!(gate.source, Source::Simulator(_)))
+    }
+
+    /// Adds or removes the simulated bank.
+    pub fn set_simulator(self: &Arc<Self>, on: bool) -> Result<()> {
+        if on == self.is_simulator_on() {
+            return Ok(());
+        }
+        let mut config = simulator::config();
+        if on && self.find(&config.name).is_some() {
+            return Err(AppError::conflict(
+                "One of your banks is named test_bank, so the simulator cannot be turned on",
+            ));
+        }
+        config.enabled = on;
+        self.apply(config);
+        Ok(())
     }
 
     /// Adds a fake incoming transfer and publishes it like a real one.
@@ -274,9 +303,7 @@ impl GateManager {
             Source::Bank(_) => None,
         });
         let Some((gate, simulator)) = found else {
-            return Err(AppError::not_found(
-                "Simulator mode is off. Set SIMULATOR=true and restart Mypay.",
-            ));
+            return Err(AppError::not_found("Simulator mode is off, turn it on first"));
         };
         let amount = amount
             .filter(|amount| (1..=MAX_SAFE_INTEGER).contains(amount))
@@ -343,7 +370,8 @@ impl GateManager {
         let mut bank = bank.lock().await;
         gate.require_session()?;
         let result = gate.unless_closed(bank.history(&context)).await;
-        gate.connected.store(bank.has_session(), Ordering::SeqCst);
+        let connected = !gate.needs_owner || bank.has_session();
+        gate.connected.store(connected, Ordering::SeqCst);
         Ok(result?)
     }
 
@@ -401,7 +429,7 @@ impl GateManager {
 
     fn interactive(&self, name: &str) -> Result<Arc<Gate>> {
         self.find(name)
-            .filter(|gate| gate.config.gate_type.is_interactive())
+            .filter(|gate| gate.needs_owner)
             .ok_or_else(|| AppError::not_found("The gateway is off or does not use step-by-step login"))
     }
 
@@ -552,7 +580,8 @@ impl GateManager {
         let name = config.name.clone();
         let gate = config.enabled.then(|| {
             let bank = create_bank(&config);
-            Arc::new(Gate::new(config, bank))
+            let needs_owner = self.needs_owner(config.gate_type);
+            Arc::new(Gate::new(config, bank, needs_owner))
         });
         gates.extend(gate.clone());
         self.statuses
@@ -612,7 +641,8 @@ pub fn check_unique_names(configs: &[GateConfig]) -> Result<()> {
 impl GateManager {
     /// Runs `bank` as a gateway, for tests of this module and of its callers.
     pub fn add_for_test(&self, config: GateConfig, bank: Box<dyn Bank>) {
-        let gate = Gate::new(config, Some(bank));
+        let needs_owner = self.needs_owner(config.gate_type);
+        let gate = Gate::new(config, Some(bank), needs_owner);
         self.gates.write().unwrap().push(Arc::new(gate));
     }
 }
@@ -621,7 +651,6 @@ impl GateManager {
 mod tests {
     use super::super::login::ChallengeKind;
     use super::*;
-    use crate::types::GateType;
     use async_trait::async_trait;
     use std::sync::atomic::AtomicUsize;
 
@@ -880,6 +909,17 @@ mod tests {
         let (real, _) = super::tests::manager(false);
         real.start(vec![]);
         assert!(real.simulate_payment(Some(1), "x").unwrap_err().is_not_found());
+
+        // Turned on and off without a restart.
+        real.set_simulator(true).unwrap();
+        real.simulate_payment(Some(1), "x").unwrap();
+        real.set_simulator(false).unwrap();
+        assert!(!real.is_simulator_on() && real.targets().is_empty());
+        let mut config = GateConfig::for_test(GateType::Vcbbank);
+        config.name = "test_bank".into();
+        real.add_for_test(config, Box::<OtpBank>::default());
+        assert!(real.set_simulator(true).is_err());
+        assert_eq!(real.targets()[0].bank_id, "970436");
     }
 
     #[tokio::test]

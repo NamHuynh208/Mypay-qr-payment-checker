@@ -11,8 +11,8 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/admin.css?v=11" />
-    <script src="/prefs.js?v=2"></script>
+    <link rel="stylesheet" href="/admin.css?v=12" />
+    <script src="/prefs.js?v=3"></script>
   </head>
   <body>
     <div class="app">
@@ -174,10 +174,18 @@
         <main>
           <p class="sim-banner hidden" id="simulator-banner" role="status">
             Simulator mode is on: transactions created here are fake, but webhooks are
-            still sent. Turn off <code>SIMULATOR</code> before selling for real.
+            still sent. Turn it off before selling for real.
+            <button class="btn ghost small" data-simulator="off" type="button">Turn off</button>
           </p>
           <!-- Overview -->
           <section class="page active" id="page-overview">
+            <article class="card start-card hidden" id="start-card">
+              <div class="card-head">
+                <h2>Get started</h2>
+                <button class="link" id="start-hide" type="button">Hide</button>
+              </div>
+              <ol id="start-steps"></ol>
+            </article>
             <div class="grid">
               <article class="card stat">
                 <div>
@@ -452,6 +460,19 @@
             </div>
             <div class="list-grid" id="webhooks-grid"></div>
             <article class="card doc-card">
+              <h2>Let an AI tool connect your website</h2>
+              <p class="muted">
+                Open your website project in Claude, Cursor or Codex and paste this
+                prompt. Your website can be anywhere: it draws the QR code itself and waits
+                for Mypay to call it, so nothing on this computer has to be opened to the
+                internet.
+              </p>
+              <button class="btn primary small" id="prompt-copy" type="button">
+                Copy the prompt
+              </button>
+              <pre class="prompt"><code id="website-prompt"></code></pre>
+            </article>
+            <article class="card doc-card">
               <h2>What a webhook receives</h2>
               <p class="muted">
                 A JSON <code>POST</code> request, tried up to 3 times (with growing
@@ -670,7 +691,16 @@
                   <span>Version</span><strong id="about-version">—</strong>
                 </div>
                 <div class="setting">
-                  <span>Simulator</span><strong id="about-simulator">—</strong>
+                  <label for="setting-simulator">
+                    Simulator
+                    <small class="muted"
+                      >Adds a fake bank, to try orders without real money.</small
+                    >
+                  </label>
+                  <label class="switch">
+                    <input id="setting-simulator" type="checkbox" />
+                    <span></span>
+                  </label>
                 </div>
                 <div class="setting">
                   <div>
@@ -774,8 +804,14 @@
               <input name="userAgent" id="bank-user-agent" autocomplete="off" />
             </label>
           </div>
+          <div class="device-window hidden" id="device-window">
+            <button class="btn primary small" id="device-find" type="button">
+              Get the Device ID for me
+            </button>
+            <p class="muted small" id="device-status" role="status"></p>
+          </div>
           <details class="device-help hidden" id="device-help">
-            <summary>How to get the Device ID</summary>
+            <summary>Or get the Device ID by hand</summary>
             <ol id="device-steps"></ol>
             <pre><code id="device-script"></code></pre>
             <button class="btn ghost small" id="device-copy" type="button">
@@ -1099,6 +1135,6 @@
     </div>
 
     <div class="toast hidden" id="toast" role="status"></div>
-    <script src="/admin.js?v=10" defer></script>
+    <script src="/admin.js?v=11" defer></script>
   </body>
 </html>

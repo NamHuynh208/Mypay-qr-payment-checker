@@ -12,8 +12,8 @@ The easiest way is to press **Add bank** on the dashboard. This page is for peop
 | ----------- | ---------------------- | ------------- | ----- |
 | Vietcombank | Encrypted API          | Encrypted API | `device_id` and `user_agent` from the same browser |
 | TPBank      | API                    | API           | A verified `device_id` |
-| MB Bank     | Chrome + captcha       | API           | Chrome or Chromium and a captcha service |
-| ACB         | Chrome + captcha       | HTTP session  | A captcha service, and a SafeKey for a new device |
+| MB Bank     | Chrome + captcha       | API           | Chrome or Chromium; you type the captcha, or use a captcha service |
+| ACB         | Chrome + captcha       | HTTP session  | You type the captcha, or use a captcha service; a SafeKey for a new device |
 | Techcombank | Chrome session         | Web API       | Approval in the mobile app |
 | VPBank      | Share code + PIN       | API           | No bank password |
 | VietinBank  | API + captcha          | API           | Press **Connect** on the dashboard |
@@ -88,7 +88,9 @@ gateways:
 
 `device_id` and `user_agent` must come from the same browser, verified by Vietcombank. Mypay uses that User-Agent for the captcha, the login and the history.
 
-To get the `device_id`:
+On the dashboard, press **Get the Device ID for me** while adding the bank. Mypay opens a browser window on its computer: log in there, complete the OTP or Safe OTP step and choose to save the browser, then save the bank on the dashboard. Mypay fills in the `device_id` and `user_agent` of that window. This needs a screen, so not with Docker or on a server.
+
+To get the `device_id` by hand:
 
 1. If you change your User-Agent, do it before opening Vietcombank.
 2. Log in at <https://vcbdigibank.vietcombank.com.vn/auth>.
@@ -149,7 +151,7 @@ gateways:
     get_transaction_count_limit: 100
 ```
 
-To get the `device_id`, log in at <https://ebank.tpb.vn/retail/vX/>, open DevTools → Console and run:
+On the dashboard, press **Get the Device ID for me** while adding the bank and log in in the window that opens (not with Docker or on a server). By hand: log in at <https://ebank.tpb.vn/retail/vX/>, open DevTools → Console and run:
 
 ```js
 localStorage.deviceId;
@@ -173,7 +175,9 @@ gateways:
     get_transaction_day_limit: 14
 ```
 
-MB Bank logs in through Chrome or Chromium, which is included in the Docker image or found through `CHROME_PATH`. The captcha image is sent to your captcha service at `CAPTCHA_API_BASE_URL` (with Docker: `CAPTCHA_API_BASE_URL_DOCKER`). The service must answer `POST {url}/resolver` with `OK|<text>`.
+MB Bank logs in through Chrome or Chromium, which is included in the Docker image or found through `CHROME_PATH`. After saving the bank on the dashboard, type the captcha yourself. The session lives in memory: press **Connect** again after a restart, or when MB Bank ends it. Mypay then shows an error and tells you through your [notifications](bots.md).
+
+To log in without you, run a captcha service: the image is then sent to `CAPTCHA_API_BASE_URL` (with Docker: `CAPTCHA_API_BASE_URL_DOCKER`). The service must answer `POST {url}/resolver` with `OK|<text>`.
 
 ## ACB
 
@@ -191,9 +195,9 @@ gateways:
     get_transaction_day_limit: 14
 ```
 
-ACB uses the same captcha service as MB Bank and keeps its browser profile in `.browser-data/acb-<gateway name>`.
+Like MB Bank, you type the captcha on the dashboard, or run a captcha service. The browser profile is kept in `.browser-data/acb-<gateway name>`. When ACB reports a new device, the dashboard also asks for the six SafeKey digits.
 
-When ACB reports a new device or browser:
+With a captcha service, a new device or browser is verified like this:
 
 1. Stop Mypay (with the app: `./mypay uninstall`).
 2. Set `ACB_SAFEKEY_CONSOLE=true` in `.env`.

@@ -25,11 +25,11 @@ MB Bank, ACB và Techcombank cần Chrome, Chromium hoặc Edge. Nếu không d�
 
 ## Sai captcha
 
-Dịch vụ giải captcha đôi khi đọc sai ảnh. MB Bank và ACB cần `CAPTCHA_API_BASE_URL` (với Docker: `CAPTCHA_API_BASE_URL_DOCKER`); captcha của Vietcombank được đọc ngay trên máy. Đừng quét quá dày, vì có thể gây ra nhiều lần đăng nhập.
+Bấm **Kết nối** lại và nhập theo ảnh mới. Dịch vụ giải captcha (`CAPTCHA_API_BASE_URL`, với Docker là `CAPTCHA_API_BASE_URL_DOCKER`) đôi khi đọc sai ảnh. Captcha của Vietcombank được đọc ngay trên máy. Đừng quét quá dày, vì có thể gây ra nhiều lần đăng nhập.
 
 ## Lần đầu không đọc được lịch sử ACB
 
-Kiểm tra SafeKey (`ACB_SAFEKEY_CONSOLE=true`, hoặc `ACB_MANUAL_LOGIN=true` khi chạy ngoài Docker và có màn hình) và `.browser-data`. Khi phiên cũ hết hạn, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần.
+Bấm **Kết nối** rồi nhập captcha và SafeKey. Nếu dùng dịch vụ giải captcha, kiểm tra SafeKey (`ACB_SAFEKEY_CONSOLE=true`, hoặc `ACB_MANUAL_LOGIN=true` khi chạy ngoài Docker và có màn hình) và `.browser-data`. Khi phiên cũ hết hạn, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần.
 
 ## TPBank đã nhận tiền nhưng đơn chưa được xác nhận
 
@@ -38,6 +38,10 @@ Gọi `POST /api/payment-requests/:id/verify`, rồi tìm `PaymentCheck` trong n
 - `payments=0`: API chưa trả về giao dịch, hoặc đang đọc sai tài khoản.
 - `payments` lớn hơn `0` nhưng `matched=false`: kiểm tra số tiền, nội dung `PAY...` và tài khoản nhận.
 - Nếu TPBank trả `401`, Mypay đăng nhập lại và thử thêm một lần.
+
+## Mypay không lấy được Device ID
+
+Cửa sổ mở ra trên máy đang chạy Mypay, nên hãy nhìn ở máy đó, không phải trên điện thoại. Với Docker hoặc máy chủ thì không có cửa sổ: làm theo mục **Hoặc tự lấy Device ID** trong biểu mẫu. Nếu cửa sổ vẫn mở mà không lấy được, có thể ngân hàng đã đổi trang; khi đó cách tự lấy cũng hỏng, hãy [báo lỗi](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues) giúp mình.
 
 ## Vietcombank báo `20231`
 

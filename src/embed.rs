@@ -49,6 +49,9 @@ struct CaptchaFromApp {
 
 #[async_trait]
 impl CaptchaSolver for CaptchaFromApp {
+    fn available(&self) -> bool {
+        self.available
+    }
     async fn solve(&self, base64_image: &str) -> anyhow::Result<String> {
         anyhow::ensure!(self.available, "This bank needs a solveCaptcha function");
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);

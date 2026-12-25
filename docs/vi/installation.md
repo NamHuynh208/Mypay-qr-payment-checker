@@ -8,6 +8,8 @@ Windows (PowerShell):
 irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
 ```
 
+Không muốn gõ lệnh trên Windows? Tải [Mypay-Setup.cmd](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/Mypay-Setup.cmd) rồi bấm đúp; file này chạy đúng lệnh trên. Windows có thể cảnh báo file tải từ internet: chọn **More info** → **Run anyway**, hoặc **Run**.
+
 macOS, Linux:
 
 ```bash
@@ -22,7 +24,7 @@ Lệnh sẽ hỏi bạn muốn dùng bản nào:
 | MB Bank, ACB và Techcombank  | Dùng Chrome, Chromium hoặc Edge trên máy bạn   | Dùng trình duyệt có sẵn trong image |
 | Bộ nhớ khi rảnh              | Khoảng 20 MB                                   | Khoảng 10 MB, chưa tính Docker |
 
-Cả hai đều luôn bật: Mypay tự chạy khi mở máy và tự bật lại nếu bị dừng. Trên Windows và macOS, "mở máy" nghĩa là khi bạn đăng nhập. Máy đang ngủ thì không thấy được tiền về, nên hãy tắt chế độ ngủ trên máy dùng để bán hàng thật.
+Cả hai đều luôn bật: Mypay tự chạy khi mở máy và tự bật lại nếu bị dừng. Trên Windows và macOS, "mở máy" nghĩa là khi bạn đăng nhập. Máy đang ngủ thì không thấy được tiền về. Trên Windows và macOS, bản ứng dụng giữ cho máy không tự ngủ (màn hình vẫn tắt; đặt `KEEP_AWAKE=false` để bỏ). Gập máy tính xách tay thì máy vẫn ngủ, còn với Docker hoặc Linux có màn hình, bạn phải tự tắt chế độ ngủ.
 
 Lệnh cài đặt Mypay vào thư mục `mypay` trong thư mục cá nhân của bạn, khởi động, rồi in ra địa chỉ và mật khẩu dashboard. Muốn cập nhật thì chạy lại đúng lệnh đó. Muốn cài ở chỗ khác, đặt biến `MYPAY_DIR` trước. Muốn bỏ qua câu hỏi, đặt `MYPAY_MODE` là `app` hoặc `docker`. Bạn có thể đọc nội dung trước khi chạy: [install.ps1](../../scripts/install.ps1), [install.sh](../../scripts/install.sh).
 
@@ -101,13 +103,13 @@ Trên Windows và macOS, lệnh cài đặt còn cho Docker Desktop tự chạy 
 
 ## Thử trước khi kết nối ngân hàng
 
-1. Trong `config/mypay.env`, đổi `SIMULATOR=false` thành `SIMULATOR=true`. Trên Linux file này thuộc về root, nên cần `sudo`.
-2. Chạy `./mypay install`, hoặc `docker compose restart app` nếu dùng Docker.
-3. Mở trang **Giao dịch** trên dashboard và tạo một giao dịch giả.
+Trên dashboard, bấm **Thử ngay** trong khung **Bắt đầu**, hoặc bật **Giả lập** trong **Cài đặt**. Sau đó tạo một giao dịch giả ở trang **Giao dịch**.
 
 Nhớ tắt giả lập trước khi bán hàng thật.
 
 ## Cho máy khác truy cập Mypay
+
+Đa số web không cần phần này. Mypay tự gọi tới web khi có tiền về, nên web đặt ở đâu cũng [chỉ cần webhook](api.md#khi-web-không-gọi-được-vào-mypay). Bạn chỉ cần phần này để gọi API từ máy khác, hoặc mở dashboard khi không ở nhà.
 
 Mypay chỉ nghe trên chính máy đang chạy nó (đổi bằng `MYPAY_HOST`). Nếu web của bạn đặt ở nơi khác, hãy đưa Mypay ra ngoài qua HTTPS bằng Cloudflare Tunnel hoặc reverse proxy như Caddy, Nginx. Đừng mở cổng 3001 ra internet: mật khẩu và token sẽ đi qua HTTP không mã hóa.
 

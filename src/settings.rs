@@ -22,6 +22,8 @@ pub struct Settings {
     pub gateway_auto_cron: bool,
     pub gateway_prelogin: bool,
     pub simulator: bool,
+    /// `mypay install` only: do not let this computer go to sleep by itself.
+    pub keep_awake: bool,
     pub techcombank_headless: bool,
     pub techcombank_login_timeout: Duration,
     pub acb_safekey_console: bool,
@@ -126,6 +128,7 @@ impl Settings {
             gateway_auto_cron: flag("GATEWAY_AUTO_CRON", true)?,
             gateway_prelogin: flag("GATEWAY_PRELOGIN", true)?,
             simulator: flag("SIMULATOR", false)?,
+            keep_awake: flag("KEEP_AWAKE", true)?,
             techcombank_headless: flag("TECHCOMBANK_HEADLESS", false)?,
             techcombank_login_timeout: Duration::from_millis(number(
                 "TECHCOMBANK_LOGIN_TIMEOUT_MS",

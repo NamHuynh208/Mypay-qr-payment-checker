@@ -24,6 +24,21 @@ A request expires after 15 minutes (its status becomes `expired`). Requests live
 
 By default each gateway also reads its history every `repeat_interval_in_sec` (10 seconds for banks added on the dashboard), so transfers without a payment request are found too. Choose another interval or turn it off in **Settings** on the dashboard, or with `GATEWAY_AUTO_CRON=false`. Banks that need you to log in are left alone until you do.
 
+### When your website cannot reach Mypay
+
+Mypay on your own computer cannot be called by a website on the internet, but it can call the website. So leave out `POST /api/payment-requests`:
+
+1. Your website makes its own code for the order, for example `PAY7K2M9XQAB1`, and stores it with the amount.
+2. It shows a QR image with both, using your bank's [BIN](banks.md#supported-gateways) and account number:
+
+   ```text
+   https://img.vietqr.io/image/970436-ACCOUNT_NUMBER-compact2.png?amount=50000&addInfo=PAY7K2M9XQAB1
+   ```
+
+3. It waits for the [webhook](#webhooks), and finds the order by the code and the amount.
+
+Keep **Scan all the time** on in **Settings**, because Mypay does not know when an order is waiting. The **Webhooks & API** page of the dashboard has a prompt for AI tools that builds all of this with your account filled in.
+
 ## VietQR
 
 `qrUrl` is a VietQR Quick Link:

@@ -6,7 +6,7 @@ Thank you for helping. Bug reports, bank reports and pull requests are all usefu
 
 1. Install the build tools listed in [Building it yourself](docs/installation.md#building-it-yourself).
 2. Read [CLAUDE.md](CLAUDE.md). It describes the architecture, the rules for each bank and the steps for adding a gateway.
-3. Copy `.env.example` to `.env` and run `cargo run`. Set `SIMULATOR=true` in `config/mypay.env` to work without a bank.
+3. Copy `.env.example` to `.env` and run `cargo run`. Turn on **Simulator** in **Settings** on the dashboard to work without a bank.
 
 ## Checks
 

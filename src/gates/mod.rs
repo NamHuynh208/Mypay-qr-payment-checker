@@ -2,6 +2,7 @@
 #![allow(clippy::new_without_default)]
 
 pub mod config;
+pub mod device;
 #[cfg(test)]
 pub mod golden;
 pub mod login;
@@ -52,13 +53,13 @@ pub trait Bank: Send {
     /// Recent incoming transfers. Logs in first when needed.
     async fn history(&mut self, cx: &GateContext) -> anyhow::Result<Vec<Payment>>;
 
-    /// Interactive banks only (`GateType::is_interactive`): false until the
+    /// Banks that need their owner (`GateManager::needs_owner`): false until the
     /// owner has logged in, and again once the bank drops the session.
     fn has_session(&self) -> bool {
         true
     }
 
-    /// Interactive banks only: logs in with the owner's help. The manager
+    /// The same banks: logs in with the owner's help. The manager
     /// calls it only after the owner presses "Connect".
     async fn login(&mut self, _cx: &GateContext, _owner: &Owner) -> anyhow::Result<()> {
         anyhow::bail!("This bank does not use step-by-step login")

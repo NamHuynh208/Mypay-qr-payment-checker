@@ -48,6 +48,16 @@ Answers 201:
 
 `GET /api/payment-requests/:id` with the same header returns the status `pending`, `checking`, `success`, `failed` or `expired`. Requests expire after 15 minutes, live in memory only and are lost when Mypay restarts. **Your application's database must hold the state of an order**, and the webhook is the main confirmation.
 
+## When the application cannot reach Mypay
+
+Mypay often runs on the owner's computer while the application is hosted elsewhere. Mypay can still call the application, so use the webhook alone and skip `POST /api/payment-requests`, `MYPAY_URL` and `MYPAY_API_TOKEN`:
+
+1. Create the `description` yourself: `PAY` followed by 10 random characters from `A-Z0-9`, unique per order.
+2. Show `https://img.vietqr.io/image/{BANK_BIN}-{ACCOUNT_NUMBER}-compact2.png?amount={amount}&addInfo={description}` as the QR image. Ask the user for the BIN and account number; both are on the Mypay dashboard.
+3. Handle the webhook as below. Expire old orders in your own database.
+
+The "I have paid" button is not available this way.
+
 ## Webhook
 
 The user adds a webhook on the dashboard. Mypay sends every incoming transaction that matches its conditions:
@@ -92,12 +102,12 @@ Returns `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`
 
 ## Test without a bank
 
-1. Set `SIMULATOR=true` in Mypay's `config/mypay.env`, then run `docker compose restart app` (Docker) or `./mypay install` in Mypay's folder (app).
+1. Turn on **Simulator** in **Settings** on the Mypay dashboard.
 2. Create an order with the gateway `test_bank`.
 3. On the **Transactions** page of the Mypay dashboard, create a fake transaction with the order's `description` and exact amount.
 4. The order must become paid. Send the same webhook again; the order must not be handled twice.
 
-Before selling for real, set `SIMULATOR=false` and change `MYPAY_GATEWAY`.
+Before selling for real, turn the simulator off and change `MYPAY_GATEWAY`.
 
 ## Node.js without a Mypay server
 

@@ -24,7 +24,7 @@ services:
         required: false
     environment:
       PORT: "3001"
-      # Only MB Bank and ACB need a captcha resolver.
+      # Optional: lets MB Bank and ACB log in without you typing the captcha.
       CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
       # A container has no screen to show the browser on.
       TECHCOMBANK_HEADLESS: "${TECHCOMBANK_HEADLESS:-true}"

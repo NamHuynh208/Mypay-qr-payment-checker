@@ -121,6 +121,8 @@ async fn rejects_anonymous_visitors_in_every_spelling() {
         ("GET", "/api/admin/settings"),
         ("PUT", "/api/admin/settings/scan"),
         ("POST", "/api/admin/simulate"),
+        ("PUT", "/api/admin/settings/simulator"),
+        ("POST", "/api/admin/device-id"),
         ("POST", "/api/admin/banks"),
         ("DELETE", "/api/admin/webhooks/x"),
         ("POST", "/mcp"),
@@ -243,7 +245,7 @@ async fn without_a_password_cloudflare_access_decides() {
     let me = open.anonymous("GET", "/api/admin/me").await.json();
     assert_eq!(
         me,
-        json!({ "user": "local-dev", "passwordLogin": false, "simulator": true })
+        json!({ "user": "local-dev", "passwordLogin": false, "simulator": true, "captchaService": false })
     );
     assert_eq!(open.anonymous("GET", "/payments").await.status, 401);
 }
@@ -691,6 +693,86 @@ async fn a_bank_that_needs_its_owner() {
         .await;
     assert_eq!(off.json()["enabled"], false);
     assert_eq!(server.get(login).await.status, 404);
+}
+
+#[tokio::test]
+async fn captcha_banks_need_their_owner_without_a_service() {
+    let bank =
+        json!({ "name": "mb_1", "type": "MBBANK", "loginId": "user", "password": "x", "account": "1" });
+    let login = "/api/admin/banks/mb_1/login";
+    for (service, needs_owner) in [("", true), ("http://127.0.0.1:9", false)] {
+        let server = start(&[("CAPTCHA_API_BASE_URL", service), ("GATEWAY_AUTO_CRON", "false")]);
+        let created = server.call("POST", "/api/admin/banks", bank.clone()).await;
+        assert_eq!(created.json()["needsOwner"], needs_owner);
+        assert_eq!(
+            server.get(login).await.status,
+            if needs_owner { 200 } else { 404 }
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_simulator_has_a_switch() {
+    let server = start(&[("SIMULATOR", "")]);
+    let path = "/api/admin/settings/simulator";
+    let transfer = json!({ "amount": 1000, "content": "x" });
+    let simulate = |status: u16| {
+        let (server, transfer) = (&server, transfer.clone());
+        async move {
+            let answer = server.call("POST", "/api/admin/simulate", transfer).await;
+            assert_eq!(answer.status, status, "{}", answer.text);
+        }
+    };
+    simulate(404).await;
+    assert_eq!(
+        server.call("PUT", path, json!({ "enabled": "yes" })).await.status,
+        400
+    );
+    assert_eq!(server.anonymous("PUT", path).await.status, 401);
+    let on = server.call("PUT", path, json!({ "enabled": true })).await;
+    assert_eq!((on.status, &on.json()["simulator"]), (200, &json!(true)));
+    simulate(201).await;
+    // Kept next to the scan settings.
+    let scan =
+        json!({ "order_interval_in_sec": 10, "continuous": false, "continuous_interval_in_sec": null });
+    server.call("PUT", "/api/admin/settings/scan", scan).await;
+    assert!(server.config().contains("enabled: true"));
+    let off = server.call("PUT", path, json!({ "enabled": false })).await;
+    assert_eq!(off.json()["simulator"], false);
+    simulate(404).await;
+
+    // After a restart it wins over the environment.
+    let config = server.folder.path().join("config.yml");
+    let vars = [
+        ("GATEWAY_API_TOKEN", TOKEN),
+        ("ADMIN_PASSWORD", PASSWORD),
+        ("SIMULATOR", "true"),
+        ("PAYMENT_CONFIG_PATH", config.to_str().unwrap()),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    let again = App::start(Settings::from_vars(&vars.into()).unwrap()).unwrap();
+    assert!(!again.gates.is_simulator_on());
+    assert!(!again.gates.scan_settings().continuous);
+}
+
+#[tokio::test]
+async fn the_device_id_window() {
+    let server = start(&[]);
+    let path = "/api/admin/device-id";
+    assert_eq!(server.anonymous("POST", path).await.status, 401);
+    let nothing = json!({ "open": false, "found": false, "error": null });
+    assert_eq!(server.get(path).await.json(), nothing);
+    for bank in ["BIDV", "TEST", "x"] {
+        assert_eq!(
+            server.call("POST", path, json!({ "type": bank })).await.status,
+            400
+        );
+    }
+    let bank = json!({ "name": "vcb_1", "type": "VCBBANK", "loginId": "u", "password": "x", "account": "1", "deviceFromWindow": true });
+    let refused = server.call("POST", "/api/admin/banks", bank).await;
+    assert_eq!(refused.status, 400);
+    assert!(refused.text.contains("no Device ID yet"), "{}", refused.text);
+    assert_eq!(server.call("DELETE", path, json!({})).await.status, 200);
 }
 
 #[tokio::test]

@@ -16,7 +16,13 @@ Will be released as 0.2.0.
 - Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
 - `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
 - The README and all guides are also in Vietnamese, with pictures of the dashboard, and can be built as a documentation site.
-- The installer adds a **Mypay** icon that opens the dashboard in its own window, and uses the next free port if another program already uses 3001.
+- The installer adds a **Mypay** icon that opens the dashboard in its own window, and uses the next free port if another program already uses 3001. On Windows it can also be started with a double click on `Mypay-Setup.cmd`.
+- A **Get started** box for new installations, and a switch for the simulator in **Settings**. It no longer needs a change in `mypay.env` and a restart.
+- Mypay can get the Device ID of Vietcombank and TPBank from a browser window in which you log in, instead of the developer tools.
+- MB Bank and ACB work without a captcha service: you type the captcha (and the ACB SafeKey) on the dashboard.
+- A prompt on the **Webhooks & API** page that lets an AI tool connect a website which cannot reach Mypay, with your account filled in.
+- After `mypay install`, Windows and macOS do not go to sleep by themselves. Turn that off with `KEEP_AWAKE=false`.
+- The documentation site has a demo of the dashboard.
 
 ### Changed
 

@@ -1859,6 +1859,71 @@ html:has(.login-page) {
   overflow: auto;
 }
 
+.device-window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 14px;
+}
+
+.device-window p {
+  flex: 1 1 240px;
+}
+
+/* First steps */
+.start-card {
+  margin-bottom: 18px;
+}
+
+.start-card ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  gap: 14px 36px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.start-card li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.start-card li::before {
+  counter-increment: step;
+  content: counter(step);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.start-card li.done::before {
+  content: '✓' / '';
+}
+
+.start-card li > div {
+  flex: 1;
+}
+
+.prompt {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.prompt code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Settings */
 .settings-card {
   display: flex;

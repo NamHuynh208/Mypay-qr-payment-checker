@@ -1,3 +1,4 @@
+use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
 use super::{Bank, GateContext};
 use crate::{
     browser::{line_with, wait, Tab, ACB_UA},
@@ -107,23 +108,29 @@ async fn safekey() -> Result<String> {
     }
 }
 
-async fn verify(tab: &Tab, cx: &GateContext) -> Result<()> {
-    let console = cx.settings.acb_safekey_console;
-    ensure!(console || cx.settings.acb_manual_login, "{DEVICE_ERROR}");
+async fn verify(tab: &Tab, cx: &GateContext, owner: Option<&Owner>) -> Result<()> {
+    let by_code = cx.settings.acb_safekey_console || owner.is_some();
+    ensure!(by_code || cx.settings.acb_manual_login, "{DEVICE_ERROR}");
     tab.until_visible("#safekey").await?;
     if tab.eval("document.querySelector('#safekey').checked").await? != true {
         tab.click("#safekey").await?;
     }
     tab.click("#button").await?;
-    if console {
+    if by_code {
         tab.until_visible("#digit-1").await?;
-        let code = wait(Duration::from_secs(300), "the ACB SafeKey", safekey()).await?;
+        let code = match owner {
+            Some(owner) => {
+                let message = "Enter the 6-digit ACB SafeKey";
+                owner.ask(ChallengeKind::Otp, message, None).await?
+            }
+            None => wait(Duration::from_secs(300), "the ACB SafeKey", safekey()).await?,
+        };
         submit_code(tab, &code).await?;
     } else {
         tracing::info!("Complete ACB Safekey verification in the opened browser window");
     }
     let approved = wait(
-        if console { WAIT } else { Duration::from_secs(300) },
+        if by_code { WAIT } else { Duration::from_secs(300) },
         "ACB Safekey verification",
         async {
             while !tab.text().await.unwrap_or_default().contains(&cx.config.account) {
@@ -166,7 +173,8 @@ impl Acb {
         }
     }
 
-    async fn sign_in(&self, cx: &GateContext) -> Result<Session> {
+    /// The owner types the captcha and the SafeKey when there is no captcha service.
+    async fn sign_in(&self, cx: &GateContext, owner: Option<&Owner>) -> Result<Session> {
         let tab = Tab::open(cx).await?;
         let mut captcha = tab.response(CAPTCHA, 30).await?;
         tab.goto(&format!("{}Request", self.base), 30).await?;
@@ -178,7 +186,10 @@ impl Acb {
                     e
                 }
             })?;
-            let answer = cx.captcha.solve(&image).await?;
+            let answer = match owner {
+                Some(owner) => owner.ask_captcha(&image).await?,
+                None => cx.captcha.solve(&image).await?,
+            };
             tab.fill("#user-name", cx.config.login_id()).await?;
             tab.fill("#password", cx.config.password()).await?;
             tab.fill("#security-code", &answer).await?;
@@ -214,7 +225,7 @@ impl Acb {
                 break;
             }
             if text.contains("thiết bị hoặc trình duyệt mới") {
-                verify(&tab, cx).await?;
+                verify(&tab, cx, owner).await?;
                 break;
             }
             if text.contains("Sai mã xác thực") {
@@ -369,8 +380,18 @@ fn parse_history(body: &str, account: &str) -> Result<Vec<Payment>> {
 impl Bank for Acb {
     async fn prepare(&mut self, cx: &GateContext) -> Result<()> {
         if self.session.as_ref().is_none_or(|s| s.id.is_empty()) {
-            self.session = Some(self.sign_in(cx).await?);
+            ensure!(cx.captcha.available(), LOGIN_REQUIRED);
+            self.session = Some(self.sign_in(cx, None).await?);
         }
+        Ok(())
+    }
+    fn has_session(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| !s.id.is_empty())
+    }
+    async fn login(&mut self, cx: &GateContext, owner: &Owner) -> Result<()> {
+        self.session = Some(self.sign_in(cx, Some(owner)).await?);
+        ensure!(self.has_session(), SESSION_ERROR);
+        sleep(Duration::from_secs(1)).await;
         Ok(())
     }
     async fn history(&mut self, cx: &GateContext) -> Result<Vec<Payment>> {
@@ -378,8 +399,14 @@ impl Bank for Acb {
             self.prepare(cx).await?;
             sleep(Duration::from_secs(1)).await;
         }
-        if let Ok(payments) = self.fetch(cx).await {
-            return Ok(payments);
+        let result = self.fetch(cx).await;
+        let Err(error) = &result else { return result };
+        if !cx.captcha.available() {
+            // Only the owner can log in again, so not for a bank that is briefly down.
+            if !error.is::<wreq::Error>() {
+                self.session = None;
+            }
+            return result;
         }
         tracing::warn!("ACBBankService history request failed, refreshing session");
         self.session = None;
@@ -396,7 +423,7 @@ impl Bank for Acb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::tests::{context, serve};
+    use crate::browser::tests::{answer, context, serve, NoCaptchaService};
     use axum::{
         http::HeaderMap,
         response::{Html, Redirect},
@@ -493,6 +520,49 @@ mod tests {
         assert_eq!(scans.load(SeqCst), 4);
         assert_eq!(calls.load(SeqCst), 3);
         assert!(bank.session.is_none());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn the_owner_types_the_captcha_and_safekey() -> Result<()> {
+        const NEW_DEVICE: &str = r#"thiết bị hoặc trình duyệt mới<input type=checkbox id=safekey>
+            <div id=digits hidden><input id=digit-1><input id=digit-2><input id=digit-3><input id=digit-4><input id=digit-5><input id=digit-6></div>
+            <button id=button onclick="if(digits.hidden) digits.hidden=!safekey.checked;
+                else if([...digits.children].map(e=>e.value).join('')==='012345') document.body.innerHTML='<a href=detail>123456789</a>'">Tiếp tục</button>"#;
+        let (mut cx, _dir) = context(GateType::Acbbank);
+        cx.captcha = Arc::new(NoCaptchaService);
+        let mut bank = Acb::new();
+        bank.base = serve(
+            router()
+                .route(
+                    "/login",
+                    post(|Form(body): Form<HashMap<String, String>>| async move {
+                        assert_eq!(body["code"], "ab12");
+                        Html(NEW_DEVICE)
+                    }),
+                )
+                .route(
+                    "/detail",
+                    get(|| async {
+                        Html("<input name=dse_sessionId value=new type=hidden><input type=hidden name=dse_processorId value=proc>")
+                    }),
+                )
+                .route("/Request", post(|| async { Html(LOGIN) })),
+        )
+        .await
+            + "/";
+        // A scan never logs in.
+        assert_eq!(bank.history(&cx).await.unwrap_err().to_string(), LOGIN_REQUIRED);
+        let owner = Owner::default();
+        let (login, _) = tokio::join!(bank.login(&cx, &owner), async {
+            let captcha = answer(&owner, ChallengeKind::Captcha, "ab12").await;
+            assert!(captcha.image.unwrap().starts_with("data:image/png;base64,iVBOR"));
+            answer(&owner, ChallengeKind::Otp, "012345").await;
+        });
+        login?;
+        assert!(bank.has_session());
+        // The bank ended the session: back to the owner, without another login.
+        assert!(bank.history(&cx).await.is_err());
+        assert!(!bank.has_session());
         Ok(())
     }
     #[tokio::test]

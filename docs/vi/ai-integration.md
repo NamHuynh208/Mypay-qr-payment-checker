@@ -1,6 +1,10 @@
 # Tích hợp bằng công cụ AI (Claude, Cursor, Codex...)
 
-Bạn không cần biết lập trình. Làm lần lượt các bước:
+Bạn không cần biết lập trình.
+
+Nếu web chạy ở máy khác với Mypay, hãy dùng lời nhắn có sẵn ở trang **Webhook & API** trên dashboard: cách đó chỉ cần webhook.
+
+Còn không, làm lần lượt các bước:
 
 1. [Cài Mypay](installation.md) và bật giả lập.
 2. Mở dự án web của bạn trong công cụ AI.

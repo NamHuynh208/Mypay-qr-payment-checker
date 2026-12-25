@@ -3,6 +3,7 @@ use crate::captcha::HttpCaptchaSolver;
 use crate::checkout::Checkout;
 use crate::db::Db;
 use crate::gates::config::GateConfig;
+use crate::gates::device::DeviceFinder;
 use crate::gates::manager::{Events, GateManager};
 use crate::jobs::Jobs;
 use crate::payment_config::PaymentConfig;
@@ -11,6 +12,7 @@ use crate::proxy::Proxies;
 use crate::settings::{ScanSettings, Settings};
 use crate::types::Payment;
 use crate::webhooks::Webhooks;
+use serde::Deserialize;
 use std::sync::Arc;
 
 /// Everything the HTTP server needs.
@@ -23,13 +25,23 @@ pub struct App {
     pub bots: Arc<Bots>,
     pub gates: Arc<GateManager>,
     pub checkout: Arc<Checkout>,
+    pub devices: DeviceFinder,
+}
+
+/// `settings.simulator` in config.yml, which wins over the environment.
+#[derive(Deserialize)]
+struct SimulatorSetting {
+    enabled: bool,
 }
 
 impl App {
     /// Reads config.yml, opens the database and starts the background work.
-    pub fn start(settings: Settings) -> anyhow::Result<Arc<Self>> {
-        let settings = Arc::new(settings);
+    pub fn start(mut settings: Settings) -> anyhow::Result<Arc<Self>> {
         let config = PaymentConfig::new(&settings.config_path);
+        if let Some(simulator) = config.setting::<SimulatorSetting>("simulator")? {
+            settings.simulator = simulator.enabled;
+        }
+        let settings = Arc::new(settings);
         let gate_configs = config
             .section("gateways")?
             .into_iter()
@@ -53,7 +65,7 @@ impl App {
             base_url: settings.captcha_api_base_url.clone(),
         });
         let gates = GateManager::new(settings.clone(), captcha, proxies, hub.clone());
-        if let Some(scan) = config.typed_section::<ScanSettings>("settings")?.pop() {
+        if let Some(scan) = config.setting::<ScanSettings>("scan")? {
             scan.check()
                 .map_err(|reason| anyhow::anyhow!("config.yml is invalid: {reason} on settings.scan"))?;
             gates.set_scan_settings(scan);
@@ -73,6 +85,7 @@ impl App {
             bots,
             gates,
             checkout,
+            devices: DeviceFinder::default(),
         }))
     }
 }

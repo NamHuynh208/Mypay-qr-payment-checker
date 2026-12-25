@@ -24,8 +24,6 @@ const bankNames = {
   TIMO: ['Timo', 'Timo'],
   TEST: [t('Simulated'), 'TEST'],
 };
-// These banks need their owner at login: captcha, OTP or approval in the app.
-const interactiveBanks = ['VIETINBANK', 'BIDV', 'OCB', 'TIMO'];
 const bankHints = {
   VPBANK:
     t('In the VPBank NEO app, turn on balance-change sharing and get the share code and PIN. No bank password needed.'),
@@ -33,6 +31,11 @@ const bankHints = {
   VIETINBANK: t('After saving, press “Connect” to enter the captcha.'),
   OCB: t('After saving, press “Connect” to enter the OTP or approve in the OCB OMNI app.'),
   TIMO: t('The username is your phone number. After saving, press “Connect” to enter the OTP.'),
+};
+// Only without a captcha service, see loadIdentity().
+const captchaHints = {
+  MBBANK: t('After saving, you type the captcha yourself. Do it again when MB Bank ends the session or Mypay restarts.'),
+  ACBBANK: t('After saving, you type the captcha yourself, and a SafeKey the first time. Do it again when ACB ends the session or Mypay restarts.'),
 };
 // How to read the id of a browser the bank already trusts.
 const deviceHelp = {
@@ -120,8 +123,10 @@ async function refreshAll() {
       api(`/stats?${new URLSearchParams(lastDays(14))}`),
     ]);
     renderOverview(overview, flow, recentDays);
+    renderStart(overview.transactions.total);
     renderBanks();
     renderWebhooks();
+    renderPrompt();
     renderBots();
     if (currentPage() === 'transactions') await loadTransactions();
   } catch (error) {
@@ -251,6 +256,76 @@ function renderOverview(overview, flow, recentDays) {
   renderRecent(overview.recentTransactions);
 }
 
+/** What is left to do on a new installation. */
+function renderStart(transactions) {
+  const steps = [
+    [
+      transactions > 0,
+      t('Try it with fake money'),
+      t('Create a fake transfer and see how Mypay reports it. No bank needed.'),
+      t('Try it'),
+      'data-simulator="try"',
+    ],
+    [
+      banks.length > 0,
+      t('Add your bank'),
+      t('The account that receives money from your customers.'),
+      t('Add bank'),
+      'data-action="add-bank"',
+    ],
+    [
+      webhooks.length > 0,
+      t('Connect your website'),
+      t('Copy a prompt for your AI tool, then add the address of your website.'),
+      t('Open'),
+      'data-open-page="webhooks"',
+    ],
+    [
+      bots.length > 0,
+      t('Get notified'),
+      t('Payments and bank errors on Telegram, Discord or by email.'),
+      t('Open'),
+      'data-open-page="bots"',
+    ],
+  ];
+  const finished = steps.every(([done]) => done);
+  $('#start-card').classList.toggle(
+    'hidden',
+    finished || prefs.get('start') === 'hidden',
+  );
+  $('#start-steps').innerHTML = steps
+    .map(
+      ([done, title, text, button, action]) => `
+      <li class="${done ? 'done' : ''}">
+        <div>
+          <strong>${title}</strong>
+          <p class="muted small">${text}</p>
+        </div>
+        ${
+          done
+            ? `<span class="chip-ok">${t('Done')}</span>`
+            : `<button class="btn ghost small" ${action} type="button">${button}</button>`
+        }
+      </li>`,
+    )
+    .join('');
+}
+
+async function setSimulator(on) {
+  try {
+    renderSettings(
+      await api('/settings/simulator', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: on }),
+      }),
+    );
+    showToast(on ? t('Simulator turned on') : t('Simulator turned off'));
+  } catch (error) {
+    showToast(error.message);
+  }
+  await loadIdentity();
+}
+
 function renderMiniBars(values) {
   const max = Math.max(...values, 1);
   $('#mini-bars').innerHTML = values
@@ -370,7 +445,7 @@ function renderBanks() {
               ${statusBadge(bank.status)}
               <div class="actions">
                 ${
-                  bank.enabled && interactiveBanks.includes(bank.type)
+                  bank.enabled && bank.needsOwner
                     ? `<button class="btn primary small" data-bank-login="${escapeHtml(
                         bank.name,
                       )}" type="button">${t('Connect')}</button>`
@@ -473,8 +548,9 @@ function updateBankFields(setDefaultBankId = true) {
   $('#bank-password-label').textContent = isShare
     ? t('Sharing PIN')
     : t('Bank password');
-  $('#bank-hint').textContent = bankHints[type] || '';
-  $('#bank-hint').classList.toggle('hidden', !bankHints[type]);
+  const hint = bankHints[type] || (ownerTypesCaptcha && captchaHints[type]);
+  $('#bank-hint').textContent = hint || '';
+  $('#bank-hint').classList.toggle('hidden', !hint);
   const help = deviceHelp[type];
   $('#device-help').classList.toggle('hidden', !help);
   if (help) {
@@ -494,7 +570,68 @@ function updateBankFields(setDefaultBankId = true) {
   userAgent.required = requiresUserAgent;
   if (requiresUserAgent && !userAgent.value.trim())
     userAgent.value = defaultVcbUserAgent;
+  $('#device-window').classList.toggle('hidden', !requiresDevice);
+  stopDeviceSearch();
 }
+
+// ---------- Device ID ----------
+// The bank opens in a window of the computer that runs Mypay; the server keeps the id.
+let deviceSearch = null;
+
+function stopDeviceSearch() {
+  if (deviceSearch) api('/device-id', { method: 'DELETE' }).catch(() => {});
+  deviceSearch = null;
+  showDeviceState({});
+}
+
+function showDeviceState({ open, found, error }) {
+  const type = $('#bank-type').value;
+  $('#device-find').disabled = Boolean(open && !found);
+  $('#device-status').textContent = error
+    ? translateMessage(error)
+    : found && type === 'VCBBANK'
+    ? t('Device ID found. Finish logging in in that window and choose to save the browser, then save the bank here.')
+    : found
+    ? t('Device ID found, you can save the bank now.')
+    : open
+    ? t('Log in to your bank in the window that opens. Nothing you type there is stored.')
+    : t('Opens the login page of your bank on the computer that runs Mypay.');
+  const input = $('#device-id');
+  input.disabled = Boolean(found);
+  if (found) input.value = '';
+  input.placeholder = found
+    ? t('Taken from the window')
+    : editingBankName
+    ? t('Leave empty to keep the current Device ID')
+    : '';
+}
+
+async function pollDevice(search, request) {
+  try {
+    const state = await request;
+    if (deviceSearch !== search) return;
+    search.found = state.found;
+    showDeviceState(state);
+    if (state.open)
+      setTimeout(() => {
+        if (deviceSearch === search) pollDevice(search, api('/device-id'));
+      }, 1500);
+  } catch (error) {
+    if (deviceSearch === search) showDeviceState({ error: error.message });
+  }
+}
+
+$('#device-find').addEventListener('click', () => {
+  deviceSearch = { found: false };
+  showDeviceState({ open: true });
+  pollDevice(
+    deviceSearch,
+    api('/device-id', {
+      method: 'POST',
+      body: JSON.stringify({ type: $('#bank-type').value }),
+    }),
+  );
+});
 
 bankForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -513,25 +650,26 @@ bankForm.addEventListener('submit', async (event) => {
     ].map((key) => [key, formData.get(key)]),
   );
   payload.enabled = formData.get('enabled') === 'on';
+  payload.deviceFromWindow = Boolean(deviceSearch?.found);
   const wasEditing = Boolean(editingBankName);
-  await submitForm(bankForm, '#bank-form-error', () =>
-    api(
+  let saved;
+  await submitForm(bankForm, '#bank-form-error', async () => {
+    saved = await api(
       wasEditing ? `/banks/${encodeURIComponent(editingBankName)}` : '/banks',
       {
         method: wasEditing ? 'PATCH' : 'POST',
         body: JSON.stringify(payload),
       },
-    ),
-  );
-  if (bankModal.classList.contains('hidden')) {
+    );
+  });
+  if (!saved) return;
+  if (saved.enabled && saved.needsOwner) openLoginModal(saved.name);
+  else
     showToast(
       wasEditing
         ? t('Updated, logging in again.')
-        : interactiveBanks.includes(payload.type)
-        ? t('Bank added. Press “Connect” to log in.')
         : t('Bank added, logging in in the background.'),
     );
-  }
 });
 
 // ---------- Bank login ----------
@@ -1088,8 +1226,9 @@ function setIntervals(select, seconds, value, first = []) {
   select.value = value ?? '';
 }
 
-function renderSettings({ version, scan }) {
+function renderSettings({ version, scan, simulator }) {
   $('#about-version').textContent = version;
+  $('#setting-simulator').checked = simulator;
   const { order_interval_in_sec, continuous, continuous_interval_in_sec } = scan;
   setIntervals(
     settingsForm.elements.order,
@@ -1200,6 +1339,7 @@ async function submitForm(form, errorSelector, request) {
 }
 
 function closeModals() {
+  stopDeviceSearch();
   bankModal.classList.add('hidden');
   webhookModal.classList.add('hidden');
   botModal.classList.add('hidden');
@@ -1230,13 +1370,14 @@ function setPage(page) {
   window.scrollTo({ top: 0 });
 }
 
+let ownerTypesCaptcha = false;
 async function loadIdentity() {
   try {
-    const { user, passwordLogin, simulator } = await api('/me');
+    const { user, passwordLogin, simulator, captchaService } = await api('/me');
+    ownerTypesCaptcha = !captchaService;
     renderConnectInfo(passwordLogin);
     $('#simulator-banner').classList.toggle('hidden', !simulator);
     $('#simulator-form').classList.toggle('hidden', !simulator);
-    $('#about-simulator').textContent = simulator ? t('On') : t('Off');
     const name = user.includes('@') ? user.split('@')[0] : user;
     $('#greeting').textContent = t('Hello, {}!', name);
     $('#profile-name').textContent = name;
@@ -1246,6 +1387,42 @@ async function loadIdentity() {
     $('#profile-avatar').textContent = name.charAt(0);
   } catch (error) {
     showToast(error.message);
+  }
+}
+
+/** A complete task for an AI tool. The website never has to reach Mypay. */
+function renderPrompt() {
+  const bank = banks.find((item) => item.enabled) || banks[0];
+  const account = bank
+    ? `${bank.bankId}-${encodeURIComponent(bank.account)}`
+    : '<BANK_BIN>-<ACCOUNT_NUMBER>';
+  const name = bank?.accountName ? `&accountName=${encodeURIComponent(bank.accountName)}` : '';
+  const text = [
+    t('Add VietQR bank transfer payments to this website. A program named Mypay watches my bank account and sends a webhook to my website for every incoming transfer. My website cannot call Mypay.'),
+    '',
+    `1. ${t('When a customer orders, calculate the price on the server and store a pending order with a unique code: PAY followed by 10 random letters and digits (A-Z, 0-9).')}`,
+    `2. ${t('Show this QR image with the amount and the code of the order, and also show both as text:')}`,
+    `   https://img.vietqr.io/image/${account}-compact2.png?amount=AMOUNT&addInfo=CODE${name}`,
+    `3. ${t('Create the route POST /api/mypay. Mypay sends this JSON:')}`,
+    '   {"token":"...","payment":{"transaction_id":"...","content":"CK PAY7K2M9XQAB1","amount":50000,"date":"2026-12-25T08:03:00.000Z","gate":"VCBBANK","account_receiver":"0123456789"}}',
+    `4. ${t('Compare token with the environment variable MYPAY_WEBHOOK_TOKEN in constant time. Answer 401 if it is wrong.')}`,
+    `5. ${t('Convert content to upper case, keep only A-Z and 0-9, then find a pending order whose code is in it and whose amount is exactly the same.')}`,
+    `6. ${t('Store transaction_id with a UNIQUE constraint. Mark the order as paid with one UPDATE that also checks that it is still pending, and deliver only if that changed a row. Answer 200 even if no order matches.')}`,
+    `7. ${t('The payment page asks my own server for the status every 3 seconds. Never mark an order as paid because the browser says so.')}`,
+    `8. ${t('Keep the token out of the browser code and out of git.')}`,
+    '',
+    t('When you are done, tell me the full webhook address to enter in Mypay, where to set MYPAY_WEBHOOK_TOKEN, and how to test it with a fake transaction from the Mypay simulator.'),
+  ].join('\n');
+  // Not while the text is being selected: a refresh would drop the selection.
+  if ($('#website-prompt').textContent !== text) $('#website-prompt').textContent = text;
+}
+
+async function copyText(selector) {
+  try {
+    await navigator.clipboard.writeText($(selector).textContent);
+    showToast(t('Copied'));
+  } catch {
+    showToast(t('Could not copy, select the text and press Ctrl+C'));
   }
 }
 
@@ -1308,6 +1485,12 @@ document.addEventListener('click', (event) => {
   if (dataset.page) setPage(dataset.page);
   else if (dataset.openPage) setPage(dataset.openPage);
   else if (dataset.action === 'add-bank') openBankModal();
+  else if (dataset.simulator === 'off') setSimulator(false);
+  else if (dataset.simulator === 'try')
+    setSimulator(true).then(() => {
+      setPage('transactions');
+      $('#simulator-form').elements.content.focus();
+    });
   else if (dataset.bankEdit) openBankModal(dataset.bankEdit);
   else if (dataset.bankLogin) openLoginModal(dataset.bankLogin);
   else if (dataset.webhookEdit) openWebhookModal(dataset.webhookEdit);
@@ -1349,14 +1532,15 @@ $('#simulator-form').addEventListener('submit', async (event) => {
     showToast(error.message);
   }
 });
-$('#device-copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('#device-script').textContent);
-    showToast(t('Command copied'));
-  } catch {
-    showToast(t('Could not copy, select the command and press Ctrl+C'));
-  }
+$('#device-copy').addEventListener('click', () => copyText('#device-script'));
+$('#prompt-copy').addEventListener('click', () => copyText('#website-prompt'));
+$('#start-hide').addEventListener('click', () => {
+  prefs.set('start', 'hidden');
+  $('#start-card').classList.add('hidden');
 });
+$('#setting-simulator').addEventListener('change', (event) =>
+  setSimulator(event.target.checked).then(loadSettings),
+);
 $('#add-webhook-button').addEventListener('click', () => openWebhookModal());
 $('#webhook-token-generate').addEventListener('click', generateToken);
 $('#refresh-button').addEventListener('click', refreshAll);

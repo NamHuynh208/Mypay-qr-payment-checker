@@ -1,6 +1,10 @@
 # Integrate with an AI coding tool (Claude, Cursor, Codex...)
 
-You do not need to know how to code. Follow these steps in order:
+You do not need to know how to code.
+
+If your website runs on another machine than Mypay, use the prompt on the **Webhooks & API** page of the dashboard instead: it only needs a webhook.
+
+Otherwise, follow these steps in order:
 
 1. [Install Mypay](installation.md) and turn on the simulator.
 2. Open your website project in your AI tool.

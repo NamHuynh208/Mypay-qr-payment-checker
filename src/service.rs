@@ -43,9 +43,15 @@ pub fn install(prepare: impl FnOnce() -> Result<SocketAddrV4>) -> Result<()> {
             folder.join(LOG).display()
         );
     }
+    let awake = if cfg!(any(windows, target_os = "macos")) {
+        ". It will not go to sleep by itself, but closing a laptop still does it"
+    } else {
+        " and not asleep"
+    };
     println!(
         "Mypay is running: http://localhost:{port}
 It starts with this computer and again if it stops.
+Transfers are only seen while this computer is on{awake}.
 
   Data and password  {}
   Log                {}
@@ -86,6 +92,33 @@ pub fn enter() -> Result<File> {
     Ok(options.open(LOG)?)
 }
 const PID: &str = "mypay.pid";
+
+/// Keeps this computer from going to sleep by itself while Mypay runs. The screen still turns off.
+pub fn keep_awake() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadExecutionState(flags: u32) -> u32;
+        }
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 1;
+        // Lasts as long as the calling thread, so call it from the main one.
+        // SAFETY: takes a number and returns a number.
+        if unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) } == 0 {
+            tracing::warn!("Windows may put this computer to sleep, and Mypay with it");
+        }
+    }
+    // Ends together with this process.
+    #[cfg(target_os = "macos")]
+    if let Err(error) = Command::new("/usr/bin/caffeinate")
+        .args(["-i", "-w", &std::process::id().to_string()])
+        .spawn()
+    {
+        tracing::warn!("This Mac may go to sleep, and Mypay with it: {error}");
+    }
+    // Linux servers do not sleep, and a service may not stop a desktop from doing so.
+}
 
 /// Whether Mypay answers on this address.
 pub fn answers(address: SocketAddrV4) -> Result<()> {

@@ -1,3 +1,4 @@
+use super::login::{Owner, LOGIN_REQUIRED};
 use super::{Bank, GateContext};
 use crate::{
     browser::{wait, Tab},
@@ -34,21 +35,21 @@ impl MbBank {
         }
     }
 
-    async fn sign_in(&mut self, cx: &GateContext) -> Result<()> {
+    /// The owner types the captcha when there is no captcha service.
+    async fn sign_in(&mut self, cx: &GateContext, owner: Option<&Owner>) -> Result<()> {
         let tab = Tab::open(cx).await?;
         let captcha = tab.response("/getCaptchaImage", 60).await?;
         tab.goto(&format!("{}/pl/login", self.base), 60).await?;
         let image: Value = serde_json::from_str(&captcha.await?)
             .map_err(|_| anyhow!("MBBank captcha response is invalid"))?;
-        let answer = cx
-            .captcha
-            .solve(
-                image["imageString"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .context("MBBank captcha image is missing")?,
-            )
-            .await?;
+        let image = image["imageString"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("MBBank captcha image is missing")?;
+        let answer = match owner {
+            Some(owner) => owner.ask_captcha(image).await?,
+            None => cx.captcha.solve(image).await?,
+        };
         tab.click("#form1 img, #form1 [role=img]").await?;
         tab.click(USER).await?;
         tab.fill(USER, cx.config.login_id()).await?;
@@ -145,22 +146,30 @@ fn payments(data: &Value) -> Result<Vec<Payment>> {
 impl Bank for MbBank {
     async fn prepare(&mut self, cx: &GateContext) -> Result<()> {
         if self.session.is_none() {
-            self.sign_in(cx).await?;
+            ensure!(cx.captcha.available(), LOGIN_REQUIRED);
+            self.sign_in(cx, None).await?;
         }
         Ok(())
+    }
+    fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+    async fn login(&mut self, cx: &GateContext, owner: &Owner) -> Result<()> {
+        self.sign_in(cx, Some(owner)).await
     }
     async fn history(&mut self, cx: &GateContext) -> Result<Vec<Payment>> {
         self.prepare(cx).await?;
         let result = self.fetch(cx).await;
         if let Err(error) = &result {
-            if error
-                .downcast_ref::<wreq::Error>()
-                .is_some_and(wreq::Error::is_connect)
-            {
+            let network = error.downcast_ref::<wreq::Error>();
+            if network.is_some_and(wreq::Error::is_connect) {
                 sleep(Duration::from_secs(10)).await;
-            } else {
+            } else if cx.captcha.available() {
                 // MB refreshes for the next scan, never retries the failed request.
-                let _ = self.sign_in(cx).await;
+                let _ = self.sign_in(cx, None).await;
+            } else if network.is_none_or(|e| e.status().is_some_and(|s| [401, 403].contains(&s.as_u16()))) {
+                // Only the owner can log in again, so not for a bank that is briefly down.
+                self.session = None;
             }
         }
         result
@@ -170,7 +179,8 @@ impl Bank for MbBank {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::tests::{context, serve};
+    use crate::browser::tests::{answer, context, serve, NoCaptchaService};
+    use crate::gates::login::ChallengeKind;
     use axum::{
         http::HeaderMap,
         response::Html,
@@ -216,7 +226,7 @@ mod tests {
 
     #[tokio::test]
     async fn login_and_expired_session() -> Result<()> {
-        let (cx, _dir) = context(GateType::Mbbank);
+        let (mut cx, _dir) = context(GateType::Mbbank);
         let calls = Arc::new(AtomicUsize::new(0));
         let logins = calls.clone();
         let mut bank = MbBank::new();
@@ -254,11 +264,29 @@ mod tests {
                 amount: 11000,
                 content: "PAY".into(),
                 gate: GateType::Mbbank,
-                account_receiver: cx.config.account,
+                account_receiver: cx.config.account.clone(),
                 date: "2023-12-13T21:29:00Z".parse()?
             }]
         );
         assert_eq!(calls.load(SeqCst), 1);
+
+        // Without a captcha service only the owner logs in, never a scan.
+        cx.captcha = Arc::new(NoCaptchaService);
+        bank.session = Some(("expired".into(), "dev".into()));
+        for expected in ["Session expired", LOGIN_REQUIRED] {
+            assert_eq!(bank.history(&cx).await.unwrap_err().to_string(), expected);
+            assert!(!bank.has_session());
+        }
+        assert_eq!(calls.load(SeqCst), 1);
+        let owner = Owner::default();
+        let (login, challenge) = tokio::join!(
+            bank.login(&cx, &owner),
+            answer(&owner, ChallengeKind::Captcha, "1234")
+        );
+        login?;
+        assert_eq!(challenge.image.as_deref(), Some("data:image/png;base64,YWJj"));
+        assert_eq!(bank.history(&cx).await?.len(), 1);
+        assert_eq!(calls.load(SeqCst), 2);
         Ok(())
     }
 }

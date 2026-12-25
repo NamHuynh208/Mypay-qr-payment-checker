@@ -1,6 +1,7 @@
 use super::Web;
 use crate::error::{AppError, Result};
 use crate::gates::config::{GateConfig, DEFAULT_VCB_USER_AGENT};
+use crate::gates::device::DeviceState;
 use crate::gates::login::LoginState;
 use crate::gates::manager::{GateState, GateStatus};
 use crate::settings::ScanSettings;
@@ -26,6 +27,8 @@ pub struct Bank {
     /// Shown in full: it is not a credential.
     user_agent: String,
     password_configured: bool,
+    /// The owner logs in with the "Connect" button.
+    needs_owner: bool,
     status: GateStatus,
 }
 
@@ -43,6 +46,8 @@ pub struct BankInput {
     bank_id: Option<String>,
     device_id: Option<String>,
     user_agent: Option<String>,
+    /// Take both from the window of `DeviceFinder` instead.
+    device_from_window: bool,
 }
 
 impl Web {
@@ -50,6 +55,7 @@ impl Web {
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "scan": self.app.gates.scan_settings(),
+            "simulator": self.app.gates.is_simulator_on(),
         })
     }
 
@@ -62,6 +68,22 @@ impl Web {
         self.app.config.set("settings", "scan", Some(entry)).await?;
         self.app.gates.set_scan_settings(scan);
         Ok(self.settings())
+    }
+
+    pub async fn save_simulator(&self, body: &Value) -> Result<Value> {
+        let on = body["enabled"]
+            .as_bool()
+            .ok_or_else(|| AppError::bad_request("enabled must be true or false"))?;
+        self.app.gates.set_simulator(on)?;
+        let entry = Mapping::from_iter([("enabled".into(), on.into())]);
+        self.app.config.set("settings", "simulator", Some(entry)).await?;
+        Ok(self.settings())
+    }
+
+    /// Opens the login page of a bank to find the id of a browser it trusts.
+    pub fn find_device(&self, body: &Value) -> Result<DeviceState> {
+        let gate_type = body["type"].as_str().and_then(admin_type);
+        self.app.devices.start(gate_type.ok_or_else(unsupported)?)
     }
 
     pub fn overview(&self) -> Result<Value> {
@@ -109,6 +131,7 @@ impl Web {
                     device_id_configured: filled("device_id").is_some(),
                     user_agent: text("user_agent"),
                     password_configured: filled("password").is_some(),
+                    needs_owner: self.app.gates.needs_owner(gate_type),
                     status: self.app.gates.status(&name),
                     gate_type,
                     name,
@@ -173,9 +196,15 @@ impl Web {
         &self,
         name: &str,
         gate_type: GateType,
-        input: BankInput,
+        mut input: BankInput,
         mut entry: Mapping,
     ) -> Result<Bank> {
+        if input.device_from_window {
+            let device = self.app.devices.found(gate_type)?;
+            input.device_id = Some(device.id);
+            // The bank ties the id to the browser it came from.
+            input.user_agent = (gate_type == GateType::Vcbbank).then_some(device.user_agent);
+        }
         let mut set = |key: &str, value: Option<String>| {
             if let Some(value) = value {
                 entry.insert(key.into(), value.into());
@@ -211,7 +240,11 @@ impl Web {
         if let Some(enabled) = input.enabled {
             entry.insert("enabled".into(), enabled.into());
         }
-        self.store_bank(name, entry).await
+        let bank = self.store_bank(name, entry).await?;
+        if input.device_from_window {
+            self.app.devices.close();
+        }
+        Ok(bank)
     }
 
     async fn store_bank(&self, name: &str, mut entry: Mapping) -> Result<Bank> {

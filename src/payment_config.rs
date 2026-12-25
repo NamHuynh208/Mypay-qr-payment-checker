@@ -54,19 +54,17 @@ impl PaymentConfig {
     }
 
     pub fn typed_section<T: DeserializeOwned>(&self, key: &str) -> Result<Vec<T>> {
-        self.section(key)?
+        let entries = self.section(key)?;
+        entries.into_iter().map(|entry| typed(key, entry)).collect()
+    }
+
+    /// An entry of `settings`, which the dashboard writes.
+    pub fn setting<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let entries = self.section("settings")?;
+        let entry = entries
             .into_iter()
-            .map(|entry| {
-                let name = entry
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?")
-                    .to_string();
-                serde_norway::from_value(entry).map_err(|error| {
-                    AppError::internal(format!("config.yml is invalid: {error} on {key}.{name}"))
-                })
-            })
-            .collect()
+            .find(|entry| entry.get("name").and_then(Value::as_str) == Some(name));
+        entry.map(|entry| typed("settings", entry)).transpose()
     }
 
     pub fn gateway(&self, name: &str) -> Result<Option<Value>> {
@@ -110,6 +108,16 @@ impl PaymentConfig {
         write_private(&temporary, text.as_bytes()).map_err(fail)?;
         std::fs::rename(&temporary, &self.path).map_err(fail)
     }
+}
+
+fn typed<T: DeserializeOwned>(section: &str, entry: Value) -> Result<T> {
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("?")
+        .to_string();
+    serde_norway::from_value(entry)
+        .map_err(|error| AppError::internal(format!("config.yml is invalid: {error} on {section}.{name}")))
 }
 
 /// Writes a file only its owner can read (on Unix).

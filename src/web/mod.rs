@@ -6,7 +6,7 @@ mod mcp;
 use crate::app::App;
 use crate::error::{AppError, Result};
 use crate::jobs::JobKind;
-use crate::types::{integer, js_string, vn_now};
+use crate::types::{integer, js_string, vn_now, GateType};
 use auth::AdminAuth;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
@@ -239,10 +239,24 @@ impl Web {
                 "user": user,
                 "passwordLogin": self.auth.uses_password(),
                 "simulator": app.gates.is_simulator_on(),
+                "captchaService": !app.gates.needs_owner(GateType::Mbbank),
             })),
             ("GET", ["api", "admin", "settings"]) => ok(self.settings()),
             ("PUT", ["api", "admin", "settings", "scan"]) => {
                 ok(self.save_scan_settings(read(headers, body).await?).await?)
+            }
+            ("PUT", ["api", "admin", "settings", "simulator"]) => {
+                let body: Value = read(headers, body).await?;
+                ok(self.save_simulator(&body).await?)
+            }
+            ("POST", ["api", "admin", "device-id"]) => {
+                let body: Value = read(headers, body).await?;
+                created(self.find_device(&body)?)
+            }
+            ("GET", ["api", "admin", "device-id"]) => ok(app.devices.state()),
+            ("DELETE", ["api", "admin", "device-id"]) => {
+                app.devices.close();
+                ok(json!({ "closed": true }))
             }
             ("GET", ["api", "admin", "overview"]) => ok(self.overview()?),
             ("GET", ["api", "admin", "stats"]) => {

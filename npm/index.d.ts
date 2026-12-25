@@ -79,7 +79,7 @@ export type MypayOptions = {
   gateways: GatewayOptions[];
   /** Called once per new incoming transfer. */
   onPayment?: (payment: Payment) => unknown;
-  /** Reads a base64 captcha image. Needed by MB Bank and ACB. */
+  /** Reads a base64 captcha image, so MB Bank and ACB can log in by themselves. Without it, use `startLogin()`. */
   solveCaptcha?: (base64: string) => Promise<string> | string;
   /** Remembers reported transfers across restarts. An ioredis client fits. */
   store?: {

@@ -4,6 +4,10 @@ use async_trait::async_trait;
 /// Reads captcha images of MB Bank and ACB. VCB uses its built-in model.
 #[async_trait]
 pub trait CaptchaSolver: Send + Sync {
+    /// False when nothing is set up, so the owner types the captchas.
+    fn available(&self) -> bool {
+        true
+    }
     async fn solve(&self, base64_image: &str) -> Result<String>;
 }
 
@@ -14,6 +18,9 @@ pub struct HttpCaptchaSolver {
 
 #[async_trait]
 impl CaptchaSolver for HttpCaptchaSolver {
+    fn available(&self) -> bool {
+        self.base_url.is_some()
+    }
     async fn solve(&self, base64_image: &str) -> Result<String> {
         let base_url = self
             .base_url

@@ -3,7 +3,10 @@ use crate::{gates::GateContext, proxy::ProxyConfig, types::GateType};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use chromiumoxide::{
     auth::Credentials,
-    cdp::browser_protocol::{emulation, fetch, input, network},
+    cdp::{
+        browser_protocol::{emulation, fetch, input, network},
+        js_protocol::runtime,
+    },
     handler::viewport::Viewport,
     Browser, BrowserConfig, Page,
 };
@@ -61,6 +64,10 @@ fn executable() -> Result<PathBuf> {
 /// Profiles in use: Chrome cannot share one, and a replaced gateway needs a moment to close its own.
 static IN_USE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+fn temporary_folder() -> PathBuf {
+    env::temp_dir().join(format!("mypay-{}", uuid::Uuid::new_v4()))
+}
+
 struct Profile {
     path: PathBuf,
     temporary: bool,
@@ -79,11 +86,12 @@ impl Profile {
                 cx.settings.browser_data_dir.join(format!("techcombank-{name}")),
                 false,
             ),
-            _ => (
-                env::temp_dir().join(format!("mypay-{}", uuid::Uuid::new_v4())),
-                true,
-            ),
+            _ => (temporary_folder(), true),
         };
+        Self::claim(path, temporary)
+    }
+
+    fn claim(path: PathBuf, temporary: bool) -> Result<Option<Self>> {
         if !IN_USE.lock().unwrap().insert(path.clone()) {
             return Ok(None);
         }
@@ -193,7 +201,6 @@ pub(crate) fn line_with(text: &str, words: &[&str]) -> Option<String> {
 
 impl Tab {
     pub async fn open(cx: &GateContext) -> Result<Self> {
-        let chrome = executable()?;
         let profile = wait(WAIT, "the previous browser to close", async {
             loop {
                 match Profile::new(cx)? {
@@ -212,6 +219,64 @@ impl Tab {
             GateType::Techcombank => (cx.settings.techcombank_headless, 1365, 768),
             _ => (true, 1280, 720),
         };
+        let viewport = Viewport {
+            width,
+            height,
+            ..Default::default()
+        };
+        let (tab, version) = Self::launch(
+            profile,
+            headless,
+            (width, height),
+            Some(viewport),
+            cx.proxy.as_ref(),
+        )
+        .await?;
+        let ua = match cx.config.gate_type {
+            GateType::Acbbank => ACB_UA.to_string(),
+            GateType::Mbbank => format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",version.rsplit('/').next().unwrap_or_default()),
+            // Empty keeps the browser's own.
+            _ => cx.config.user_agent.as_deref().unwrap_or_default().trim().to_owned(),
+        };
+        tab.page
+            .execute(emulation::SetUserAgentOverrideParams {
+                // Without it Chrome stops sending sec-ch-ua, which gives the override away.
+                user_agent_metadata: (!ua.is_empty()).then(|| platform(&ua)),
+                user_agent: ua,
+                accept_language: Some("vi-VN,vi".into()),
+                platform: None,
+            })
+            .await
+            .map_err(|_| anyhow!("Could not set the User-Agent"))?;
+        tab.page
+            .execute(emulation::SetLocaleOverrideParams {
+                locale: Some("vi_VN".into()),
+            })
+            .await?;
+        tab.page
+            .execute(emulation::SetTimezoneOverrideParams::new("Asia/Ho_Chi_Minh"))
+            .await?;
+        if let Some(proxy) = &cx.proxy {
+            tab.proxy(proxy.clone()).await?;
+        }
+        Ok(tab)
+    }
+
+    /// A plain browser window on this computer, in which the owner logs in by hand.
+    pub async fn window(headless: bool) -> Result<Self> {
+        let profile = Profile::claim(temporary_folder(), true)?.context("Invalid browser folder")?;
+        let (tab, _) = Self::launch(profile, headless, (1100, 800), None, None).await?;
+        Ok(tab)
+    }
+
+    async fn launch(
+        profile: Profile,
+        headless: bool,
+        (width, height): (u32, u32),
+        viewport: Option<Viewport>,
+        proxy: Option<&ProxyConfig>,
+    ) -> Result<(Self, String)> {
+        let chrome = executable()?;
         let mut config = BrowserConfig::builder()
             .chrome_executable(chrome)
             .disable_default_args()
@@ -221,11 +286,7 @@ impl Tab {
             // The default of 30 s would cut the longer waits given to goto() short.
             .request_timeout(Duration::from_secs(60))
             .window_size(width, height)
-            .viewport(Viewport {
-                width,
-                height,
-                ..Default::default()
-            })
+            .viewport(viewport)
             .args([
                 "disable-blink-features=AutomationControlled",
                 "lang=vi-VN",
@@ -245,7 +306,7 @@ impl Tab {
         {
             config = config.no_sandbox();
         }
-        if let Some(proxy) = &cx.proxy {
+        if let Some(proxy) = proxy {
             // "https" in config.yml has always meant a plain HTTP proxy for the browser.
             let server = proxy.server().replacen("https://", "http://", 1);
             config = config
@@ -304,34 +365,7 @@ impl Tab {
             page,
             _driver: driver,
         };
-        let ua = match cx.config.gate_type {
-            GateType::Acbbank => ACB_UA.to_string(),
-            GateType::Mbbank => format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",version.rsplit('/').next().unwrap_or_default()),
-            // Empty keeps the browser's own.
-            _ => cx.config.user_agent.as_deref().unwrap_or_default().trim().to_owned(),
-        };
-        tab.page
-            .execute(emulation::SetUserAgentOverrideParams {
-                // Without it Chrome stops sending sec-ch-ua, which gives the override away.
-                user_agent_metadata: (!ua.is_empty()).then(|| platform(&ua)),
-                user_agent: ua,
-                accept_language: Some("vi-VN,vi".into()),
-                platform: None,
-            })
-            .await
-            .map_err(|_| anyhow!("Could not set the User-Agent"))?;
-        tab.page
-            .execute(emulation::SetLocaleOverrideParams {
-                locale: Some("vi_VN".into()),
-            })
-            .await?;
-        tab.page
-            .execute(emulation::SetTimezoneOverrideParams::new("Asia/Ho_Chi_Minh"))
-            .await?;
-        if let Some(proxy) = &cx.proxy {
-            tab.proxy(proxy.clone()).await?;
-        }
-        Ok(tab)
+        Ok((tab, version))
     }
 
     async fn proxy(&self, proxy: ProxyConfig) -> Result<()> {
@@ -389,6 +423,22 @@ impl Tab {
             .map_err(|_| anyhow!("Could not run a script on the bank page"))?
             .into_value()
             .map_err(|_| anyhow!("Could not read the result from the bank page"))
+    }
+    /// Like `eval`, and waits for the promise the script returns.
+    pub async fn eval_async(&self, js: &str) -> Result<Value> {
+        let mut params = runtime::EvaluateParams::new(js);
+        params.await_promise = Some(true);
+        params.return_by_value = Some(true);
+        let answer = self
+            .page
+            .execute(params)
+            .await
+            .map_err(|_| anyhow!("Could not run a script on the bank page"))?;
+        answer
+            .result
+            .result
+            .value
+            .context("Could not read the result from the bank page")
     }
     pub async fn visible(&self, selector: &str) -> bool {
         matches!(
@@ -511,7 +561,12 @@ impl Tab {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{captcha::CaptchaSolver, gates::config::GateConfig, settings::Settings};
+    use crate::{
+        captcha::CaptchaSolver,
+        gates::config::GateConfig,
+        gates::login::{ChallengeKind, LoginChallenge, Owner},
+        settings::Settings,
+    };
     use std::sync::Arc;
     struct Captcha;
     #[async_trait::async_trait]
@@ -519,6 +574,27 @@ pub(crate) mod tests {
         async fn solve(&self, image: &str) -> Result<String> {
             ensure!(image == "YWJj" || image.starts_with("iVBOR"), "wrong image");
             Ok("1234".into())
+        }
+    }
+    /// Without a captcha service the owner types the captcha.
+    pub struct NoCaptchaService;
+    #[async_trait::async_trait]
+    impl CaptchaSolver for NoCaptchaService {
+        fn available(&self) -> bool {
+            false
+        }
+        async fn solve(&self, _: &str) -> Result<String> {
+            bail!("no captcha service")
+        }
+    }
+    /// The owner at the dashboard: answers the next question of this kind.
+    pub async fn answer(owner: &Owner, kind: ChallengeKind, value: &str) -> LoginChallenge {
+        loop {
+            if let Some(challenge) = owner.challenge().filter(|challenge| challenge.kind == kind) {
+                assert!(owner.answer(&challenge.id, value));
+                return challenge;
+            }
+            sleep(Duration::from_millis(50)).await;
         }
     }
     pub fn context(bank: GateType) -> (GateContext, tempfile::TempDir) {

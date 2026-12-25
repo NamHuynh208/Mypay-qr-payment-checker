@@ -8,6 +8,8 @@ Windows (PowerShell):
 irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
 ```
 
+Prefer not to type a command on Windows? Download [Mypay-Setup.cmd](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/Mypay-Setup.cmd) and double-click it; it runs the same command. Windows may warn about a file from the internet: choose **More info** → **Run anyway**, or **Run**.
+
 macOS, Linux:
 
 ```bash
@@ -22,7 +24,7 @@ The script asks which version you want:
 | MB Bank, ACB and Techcombank   | Use the Chrome, Chromium or Edge on your computer         | Use the browser in the image |
 | Memory when idle               | About 20 MB                                               | About 10 MB, plus Docker itself |
 
-Both are always on: Mypay starts with your computer and again if it stops. On Windows and macOS that means when you log in. A sleeping computer cannot see payments, so turn off sleep on a computer that sells for real.
+Both are always on: Mypay starts with your computer and again if it stops. On Windows and macOS that means when you log in. A sleeping computer cannot see payments. On Windows and macOS the app version keeps the computer from going to sleep by itself (the screen still turns off; `KEEP_AWAKE=false` undoes this). Closing the lid of a laptop still puts it to sleep, and with Docker or a Linux desktop you have to turn off sleep yourself.
 
 The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
 
@@ -101,13 +103,13 @@ On Windows and macOS the script also makes Docker Desktop start when you log in.
 
 ## Try it before connecting a bank
 
-1. In `config/mypay.env`, change `SIMULATOR=false` to `SIMULATOR=true`. On Linux the file belongs to root, so use `sudo`.
-2. Run `./mypay install`, or `docker compose restart app` with Docker.
-3. Open **Transactions** on the dashboard and create a fake transaction.
+On the dashboard, press **Try it** in the **Get started** box, or turn on **Simulator** in **Settings**. Then create a fake transaction on the **Transactions** page.
 
 Turn the simulator off again before selling for real.
 
 ## Let another machine reach Mypay
+
+Most websites do not need this. Mypay calls your website when money arrives, so a website anywhere can use [webhooks only](api.md#when-your-website-cannot-reach-mypay). You need it to call the API from another machine, or to open the dashboard away from home.
 
 Mypay only listens on the machine it runs on (`MYPAY_HOST` changes that). If your website is hosted elsewhere, expose Mypay over HTTPS with Cloudflare Tunnel or a reverse proxy such as Caddy or Nginx. Do not open port 3001 to the internet: the password and tokens would travel over unencrypted HTTP.
 
