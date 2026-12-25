@@ -2,6 +2,10 @@
 
 The easiest way is to press **Add bank** on the dashboard. This page is for people who edit `config/config.yml` directly or need details about one bank.
 
+![The Banks page](images/banks.png)
+
+![The Add bank dialog](images/add-bank.png)
+
 ## Supported gateways
 
 | Gateway     | Login                  | History       | Needs |

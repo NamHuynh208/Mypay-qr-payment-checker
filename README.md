@@ -11,7 +11,7 @@
 [![CI](https://github.com/NamHuynh208/Mypay-qr-payment-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/NamHuynh208/Mypay-qr-payment-checker/actions/workflows/ci.yml)
 [![Giấy phép: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-2563c4)](LICENSE)
 [![Viết bằng Rust](https://img.shields.io/badge/built_with-Rust-2563c4?logo=rust)](https://www.rust-lang.org)
-[![Docker: amd64 và arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-2563c4?logo=docker&logoColor=white)](docs/installation.md)
+[![Docker: amd64 và arm64](https://img.shields.io/badge/docker-amd64_%7C_arm64-2563c4?logo=docker&logoColor=white)](docs/vi/installation.md)
 
 [Cài đặt](#cài-đặt) · [Kết nối web của bạn](#kết-nối-web-của-bạn) · [Ngân hàng](#ngân-hàng-hỗ-trợ) · [Tài liệu](#tài-liệu) · [Đóng góp](CONTRIBUTING.md)
 
@@ -19,7 +19,7 @@
 
 Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận các khoản chuyển [VietQR](https://vietqr.net) vào tài khoản ngân hàng của chính bạn. Mypay hiện mã QR cho khách, đọc lịch sử giao dịch của bạn để tìm khoản chuyển đó, rồi báo cho web qua webhook. Tiền vào thẳng tài khoản của bạn, Mypay không giữ và không chuyển tiền.
 
-![Dashboard Mypay bằng tiếng Việt, dùng dữ liệu mẫu](docs/dashboard.vi.png)
+![Dashboard Mypay bằng tiếng Việt, dùng dữ liệu mẫu](docs/images/overview.vi.png)
 
 > [!WARNING]
 > **Đọc phần này trước khi dùng**
@@ -35,11 +35,58 @@ Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận 
 - **Mười ngân hàng Việt Nam**, mỗi ngân hàng có [tình trạng kiểm thử](#ngân-hàng-hỗ-trợ) riêng.
 - **Một chương trình nhỏ gọn.** Viết bằng Rust, có sẵn cơ sở dữ liệu SQLite. Không cần Redis, hàng đợi hay dịch vụ nào khác.
 - **Webhook tự gửi lại.** Mỗi lần gửi đều được lưu, thử tối đa ba lần, và gửi lại được từ dashboard.
-- **Dashboard** quản lý ngân hàng, giao dịch và webhook, bảo vệ bằng mật khẩu hoặc Cloudflare Access. Mặc định là tiếng Việt, có tiếng Anh và chế độ tối trong **Cài đặt**.
+- **Dashboard** quản lý ngân hàng, giao dịch và webhook, mặc định bảo vệ bằng mật khẩu tự tạo khi cài (Cloudflare Access là tùy chọn). Mặc định là tiếng Việt, có tiếng Anh và chế độ tối trong **Cài đặt**.
 - **Giả lập** với một ngân hàng giả, để bạn làm và thử mọi thứ trước khi kết nối ngân hàng thật.
 - **Thông báo qua Telegram, Discord và email** khi có tiền về hoặc ngân hàng gặp lỗi, kèm báo cáo hằng ngày, cài ngay trên dashboard.
 - **MCP server**, để Claude và các công cụ AI khác đọc giao dịch và tạo yêu cầu thanh toán.
 - **Nhúng được** vào ứng dụng Node.js mà không cần chạy server riêng.
+
+## Hình ảnh
+
+Ảnh chụp dashboard với dữ liệu mẫu. Bấm vào ảnh để xem lớn. Sau khi cài, bạn xem thử được ngay ở <http://localhost:3001/demo>.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/banks.vi.png"><img src="docs/images/banks.vi.png" alt="Ngân hàng"></a>
+      <p><b>Ngân hàng</b><br>Bật, tắt, sửa và xem trạng thái từng tài khoản nhận tiền.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/transactions.vi.png"><img src="docs/images/transactions.vi.png" alt="Giao dịch"></a>
+      <p><b>Giao dịch</b><br>Tìm và lọc theo ngân hàng, khoảng thời gian, kèm tổng tiền.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/webhooks.vi.png"><img src="docs/images/webhooks.vi.png" alt="Webhook &amp; API"></a>
+      <p><b>Webhook &amp; API</b><br>Thêm webhook, gửi thử, có sẵn lệnh gọi API.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/notifications.vi.png"><img src="docs/images/notifications.vi.png" alt="Thông báo"></a>
+      <p><b>Thông báo</b><br>Telegram, Discord và email, kèm báo cáo hằng ngày.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/settings.vi.png"><img src="docs/images/settings.vi.png" alt="Cài đặt"></a>
+      <p><b>Cài đặt</b><br>Ngôn ngữ, sáng/tối và tần suất quét ngân hàng.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/mcp.vi.png"><img src="docs/images/mcp.vi.png" alt="MCP"></a>
+      <p><b>MCP</b><br>Cho Claude và công cụ AI khác đọc giao dịch, tạo mã QR.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/dark.vi.png"><img src="docs/images/dark.vi.png" alt="Chế độ tối"></a>
+      <p><b>Chế độ tối</b><br>Chọn trong Cài đặt hoặc theo máy.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/login.vi.png"><img src="docs/images/login.vi.png" alt="Đăng nhập"></a>
+      <p><b>Đăng nhập</b><br>Bằng mật khẩu tự tạo khi cài. Cloudflare Access là tùy chọn.</p>
+    </td>
+  </tr>
+</table>
 
 ## Cách hoạt động
 
@@ -77,11 +124,13 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Mở <http://localhost:3001>, đăng nhập rồi thêm ngân hàng. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
+Sau đó cửa sổ lệnh hiện địa chỉ và mật khẩu dashboard. Mở <http://localhost:3001>, đăng nhập rồi bấm **Thêm ngân hàng**. Dữ liệu nằm trong thư mục `mypay` ở thư mục cá nhân của bạn. Muốn cập nhật thì chạy lại đúng lệnh đó.
 
-Bạn cũng có thể [tự build từ mã nguồn](docs/installation.md#from-source).
+![Hộp thoại Thêm ngân hàng](docs/images/add-bank.vi.png)
 
-**Chưa muốn kết nối ngân hàng?** Mở <http://localhost:3001/demo> để xem thử với dữ liệu mẫu, hoặc [bật giả lập](docs/installation.md#try-it-before-connecting-a-bank) để thử toàn bộ quy trình bằng khoản chuyển giả.
+Bạn cũng có thể [tự build từ mã nguồn](docs/vi/installation.md#cài-từ-mã-nguồn).
+
+**Chưa muốn kết nối ngân hàng?** Mở <http://localhost:3001/demo> để xem thử với dữ liệu mẫu, hoặc [bật giả lập](docs/vi/installation.md#thử-trước-khi-kết-nối-ngân-hàng) để thử toàn bộ quy trình bằng khoản chuyển giả.
 
 ## Kết nối web của bạn
 
@@ -98,9 +147,9 @@ Khi tiền về, Mypay gọi webhook của bạn.
 
 | Bạn là                      | Bắt đầu từ                                                                                                                    |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Người làm web bằng AI       | [Câu lệnh soạn sẵn cho Claude, Cursor và công cụ khác](docs/ai-integration.md)                                                |
-| Lập trình viên              | [API và webhook](docs/api.md), shop mẫu cho [Express](examples/express), [Next.js](examples/nextjs), [PHP](examples/php)      |
-| Người không muốn chạy server | [Nhúng vào ứng dụng Node.js](docs/embedding-nodejs.md)                                                                        |
+| Người làm web bằng AI       | [Câu lệnh soạn sẵn cho Claude, Cursor và công cụ khác](docs/vi/ai-integration.md)                                                |
+| Lập trình viên              | [API và webhook](docs/vi/api.md), shop mẫu cho [Express](examples/express), [Next.js](examples/nextjs), [PHP](examples/php)      |
+| Người không muốn chạy server | [Nhúng vào ứng dụng Node.js](docs/vi/embedding-nodejs.md)                                                                        |
 
 ## Ngân hàng hỗ trợ
 
@@ -117,24 +166,22 @@ Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật 
 | VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |
 | Timo                  | Chỉ với dữ liệu mẫu                          | OTP lần đầu; chặn IP của một số server nước ngoài     |
 
-Ngân hàng nào chạy được hoặc bị lỗi, bạn hãy gửi [báo cáo ngân hàng](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) để bảng này luôn đúng. Chi tiết từng ngân hàng ở [Ngân hàng](docs/banks.md).
+Ngân hàng nào chạy được hoặc bị lỗi, bạn hãy gửi [báo cáo ngân hàng](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) để bảng này luôn đúng. Chi tiết từng ngân hàng ở [Ngân hàng](docs/vi/banks.md).
 
 ## Tài liệu
 
-Các trang hướng dẫn hiện chỉ có tiếng Anh.
-
 | Hướng dẫn                                             | Nội dung                                               |
 | ----------------------------------------------------- | ------------------------------------------------------ |
-| [Cài đặt](docs/installation.md)                       | Cài, build từ mã nguồn, các lệnh thường dùng           |
-| [Nâng cấp](docs/upgrading.md)                         | Lên phiên bản mới, gồm cả từ 0.1 lên 0.2               |
-| [Cấu hình](docs/configuration.md)                     | Biến môi trường                                        |
-| [Ngân hàng](docs/banks.md)                            | Cài đặt từng ngân hàng và proxy                        |
-| [API và webhook](docs/api.md)                         | Yêu cầu thanh toán, webhook, nút "Đã thanh toán"       |
-| [Dashboard và MCP](docs/dashboard.md)                 | Đăng nhập, Cloudflare Access, giả lập, hàng đợi gửi    |
-| [Thông báo](docs/bots.md)                             | Telegram, Discord, Gmail hoặc máy chủ mail riêng       |
-| [Nhúng vào Node.js](docs/embedding-nodejs.md)         | `createMypay()`                                        |
-| [Tích hợp bằng AI](docs/ai-integration.md)            | Câu lệnh cho các công cụ lập trình AI                  |
-| [Xử lý sự cố](docs/troubleshooting.md)                | Các lỗi thường gặp                                     |
+| [Cài đặt](docs/vi/installation.md)                       | Cài, build từ mã nguồn, các lệnh thường dùng           |
+| [Nâng cấp](docs/vi/upgrading.md)                         | Lên phiên bản mới, gồm cả từ 0.1 lên 0.2               |
+| [Cấu hình](docs/vi/configuration.md)                     | Biến môi trường                                        |
+| [Ngân hàng](docs/vi/banks.md)                            | Cài đặt từng ngân hàng và proxy                        |
+| [API và webhook](docs/vi/api.md)                         | Yêu cầu thanh toán, webhook, nút "Đã thanh toán"       |
+| [Dashboard và MCP](docs/vi/dashboard.md)                 | Đăng nhập, Cloudflare Access, giả lập, hàng đợi gửi    |
+| [Thông báo](docs/vi/bots.md)                             | Telegram, Discord, Gmail hoặc máy chủ mail riêng       |
+| [Nhúng vào Node.js](docs/vi/embedding-nodejs.md)         | `createMypay()`                                        |
+| [Tích hợp bằng AI](docs/vi/ai-integration.md)            | Câu lệnh cho các công cụ lập trình AI                  |
+| [Xử lý sự cố](docs/vi/troubleshooting.md)                | Các lỗi thường gặp                                     |
 
 ## Lịch sử dự án
 

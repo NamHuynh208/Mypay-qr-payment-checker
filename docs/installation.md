@@ -26,6 +26,8 @@ Both are always on: Mypay starts with your computer and again if it stops. On Wi
 
 The script puts Mypay in a `mypay` folder in your home directory, starts it, then prints the dashboard address and password. Run the same command again to update. To install somewhere else, set `MYPAY_DIR` first. To skip the question, set `MYPAY_MODE` to `app` or `docker`. You can read the scripts before running them: [install.ps1](../scripts/install.ps1), [install.sh](../scripts/install.sh).
 
+![The Mypay login page](images/login.png)
+
 ## From source
 
 ### With Docker

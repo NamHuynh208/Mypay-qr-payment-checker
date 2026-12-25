@@ -2,6 +2,8 @@
 
 Open **Notifications** (**Thông báo**) on the dashboard and choose Telegram, Discord or Email. Changes apply at once, and Mypay sends a test message after you add one. Add as many as you like, for example one Telegram group for the staff and one mailbox for yourself.
 
+![The Notifications page](images/notifications.png)
+
 Each of them can tell you about:
 
 - **New payments**, all of them or only from an amount, or only those matching a description or account regex.
@@ -11,6 +13,8 @@ Each of them can tell you about:
 Messages are in Vietnamese or English.
 
 ## Telegram
+
+![The Connect Telegram dialog](images/add-telegram.png)
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name.
 2. Paste the token it gives you into Mypay.

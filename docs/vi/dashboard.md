@@ -1,0 +1,88 @@
+# Dashboard và MCP
+
+![Trang Tổng quan, dùng dữ liệu mẫu](../images/overview.vi.png)
+
+## Đăng nhập
+
+Mặc định dashboard dùng mật khẩu `ADMIN_PASSWORD` trong `config/mypay.env`. Mỗi phiên kéo dài 7 ngày, và đổi mật khẩu sẽ đăng xuất mọi người. Sau 5 lần sai mật khẩu trong một phút, mọi người phải chờ một phút.
+
+### Cloudflare Access thay cho mật khẩu
+
+Phần này là tùy chọn, không cần cho cách dùng thông thường.
+
+Khi đặt cả `CF_ACCESS_TEAM_DOMAIN` và `CF_ACCESS_AUD`, mật khẩu bị tắt. Mọi yêu cầu tới `/`, `/api/admin/*`, `/mcp` và `/admin/queues` phải có header `Cf-Access-Jwt-Assertion` hợp lệ. Mypay tự kiểm tra chữ ký, nơi phát hành, audience và hạn dùng, nên vào thẳng cổng vẫn bị trả 401.
+
+1. Trong Zero Trust, mở **Access → Applications → Add → Self-hosted** và nhập tên miền của Mypay.
+2. Thêm chính sách `Allow` cho email của bạn, và chính sách `Service Auth` nếu dùng MCP hoặc API.
+3. Chép **Application Audience (AUD) Tag** vào `CF_ACCESS_AUD` và tên miền nhóm vào `CF_ACCESS_TEAM_DOMAIN`.
+
+## Dashboard làm được gì
+
+- Xem dòng tiền hôm nay, 7, 30 hoặc 90 ngày, theo tháng hoặc khoảng ngày tùy chọn, trạng thái từng ngân hàng và giao dịch mới nhất.
+- Thêm, sửa, bật và tắt ngân hàng, gồm cả `device_id` cho TPBank, Vietcombank và `user_agent` cho Vietcombank.
+- Hướng dẫn bạn qua các bước captcha, OTP và duyệt trong ứng dụng của VietinBank, BIDV, OCB và Timo.
+- Tìm và lọc giao dịch theo ngân hàng và thời gian, kèm tổng tiền. Giao dịch được giữ 180 ngày, mỗi danh sách hiện tối đa 500.
+- Báo tiền về, lỗi ngân hàng và báo cáo hằng ngày qua [Telegram, Discord hoặc email](bots.md).
+- Trang **Webhook & API** có sẵn lệnh gọi [API](api.md), và cho thêm, sửa, xóa, gửi thử webhook. Token webhook đã lưu không bao giờ gửi lại cho trình duyệt; khi sửa, để trống ô này là giữ token cũ.
+
+![Trang Giao dịch với bộ lọc ngân hàng và thời gian](../images/transactions.vi.png)
+
+Trạng thái ngân hàng gồm `idle`, `connecting`, `ready`, `scanning`, `error` và `disabled`. Mở `/demo` để xem thử với dữ liệu mẫu.
+
+## Cài đặt
+
+Biểu tượng bánh răng mở trang **Cài đặt**. Dashboard mặc định là tiếng Việt; chọn **English** ở đây hoặc trên trang đăng nhập.
+
+![Trang Cài đặt](../images/settings.vi.png)
+
+| Cài đặt | Lưu ở | Ý nghĩa |
+| ------- | ----- | ------- |
+| Ngôn ngữ | Trình duyệt này | Tiếng Việt (mặc định) hoặc tiếng Anh. |
+| Chế độ hiển thị | Trình duyệt này | Sáng, tối, hoặc theo máy (mặc định). |
+| Tự làm mới dashboard | Trình duyệt này | Bao lâu trang tải dữ liệu mới từ Mypay một lần, mặc định 5 giây. Việc này không quét ngân hàng. |
+| Khi có đơn đang chờ trả | `config.yml` | Bao lâu quét ngân hàng một lần khi còn yêu cầu chưa trả, từ 3 đến 60 giây. |
+| Quét liên tục | `config.yml` | Quét mọi ngân hàng kể cả khi không chờ thanh toán, để thấy cả khoản chuyển không có yêu cầu. Mặc định bật. |
+| Tần suất quét liên tục | `config.yml` | Dùng chung cho mọi ngân hàng. **Mặc định** lấy `repeat_interval_in_sec` của từng ngân hàng trong `config.yml`, là 10 giây với ngân hàng thêm trên dashboard. |
+
+Cài đặt quét có hiệu lực ngay, không cần khởi động lại, và được ưu tiên hơn `PAYMENT_FAST_SCAN_INTERVAL_SEC` và `GATEWAY_AUTO_CRON`. Quét quá dày có thể khiến ngân hàng khóa phiên. Trang này còn hiện phiên bản và đường dẫn tới hàng đợi gửi.
+
+![Trang Tổng quan ở chế độ tối](../images/dark.vi.png)
+
+API và thông báo lỗi của API luôn bằng tiếng Anh; dashboard dịch phần nó hiển thị.
+
+## Giả lập
+
+`SIMULATOR=true` thêm ngân hàng giả `test_bank` và một biểu mẫu ở trang **Giao dịch** để tạo khoản tiền vào giả. Webhook và việc khớp đơn chạy như thật, còn mã QR chỉ là hình ảnh không quét được. Tắt trước khi bán hàng thật, vì ai mở được dashboard đều tạo được giao dịch giả.
+
+## Hàng đợi gửi
+
+`/admin/queues` liệt kê mọi lần gửi tới webhook và bot. Lọc theo trạng thái (**Tất cả**, **Lỗi**, **Đang chờ**, **Đã gửi**) và bấm **Gửi lại** ở lần bị lỗi. Trang này dùng chung đăng nhập với dashboard.
+
+## MCP server
+
+![Trang MCP với lệnh kết nối và danh sách công cụ](../images/mcp.vi.png)
+
+`POST /mcp` là endpoint MCP Streamable HTTP không giữ trạng thái, dùng chung đăng nhập với dashboard. Khi dùng mật khẩu:
+
+```bash
+claude mcp add --transport http mypay http://localhost:3001/mcp \
+  --header "Authorization: Bearer <ADMIN_PASSWORD>"
+```
+
+Khi dùng Cloudflare Access, ứng dụng gửi service token của Access:
+
+```bash
+claude mcp add --transport http mypay https://<domain>/mcp \
+  --header "CF-Access-Client-Id: <client-id>" \
+  --header "CF-Access-Client-Secret: <client-secret>"
+```
+
+Trên Windows, `scripts/add-mcp.ps1` làm giúp việc này và hỏi mã bí mật trong ô nhập ẩn.
+
+| Công cụ | |
+| ------- | --- |
+| Đọc     | `get_overview`, `list_banks`, `list_transactions`, `list_webhooks`, `get_payment_request` |
+| Ghi     | `create_payment_request`, `verify_payment_request`, `create_webhook`, `update_webhook`, `delete_webhook`, `test_webhook`, `set_bank_enabled`, `scan_gateway` |
+| Chỉ khi giả lập | `simulate_payment` |
+
+Mypay cố ý không có công cụ thêm ngân hàng, để mật khẩu ngân hàng không bao giờ đi qua AI. Hãy thêm ngân hàng trên dashboard.

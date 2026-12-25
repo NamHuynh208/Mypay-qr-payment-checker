@@ -1,10 +1,14 @@
 # Dashboard and MCP
 
+![The overview page, with sample data](images/overview.png)
+
 ## Logging in
 
 By default the dashboard uses the password `ADMIN_PASSWORD` from `config/mypay.env`. A session lasts 7 days, and changing the password logs everyone out. After 5 wrong passwords within a minute, everyone has to wait one minute.
 
 ### Cloudflare Access instead of the password
+
+This is optional; most people do not need it.
 
 When both `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set, the password is turned off. Every request to `/`, `/api/admin/*`, `/mcp` and `/admin/queues` must carry a valid `Cf-Access-Jwt-Assertion` header. Mypay checks the signature, issuer, audience and expiry itself, so reaching the port directly still gives 401.
 
@@ -21,11 +25,15 @@ When both `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set, the password is t
 - Sends payments, bank errors and a daily report to [Telegram, Discord or email](bots.md).
 - **Webhooks & API** (**Webhook & API**) shows how to call the [API](api.md) with ready-made commands, and adds, edits, deletes and tests webhooks. A stored webhook token is never sent back to the browser; leave the field empty while editing to keep it.
 
+![The Transactions page with its bank and period filters](images/transactions.png)
+
 Gateway states are `idle`, `connecting`, `ready`, `scanning`, `error` and `disabled`. Open `/demo` to look around with sample data.
 
 ## Settings
 
 The gear icon opens **Settings** (**Cài đặt**). The dashboard starts in Vietnamese; choose **English** here, or press **English** on the login page.
+
+![The Settings page](images/settings.png)
 
 | Setting | Saved in | Meaning |
 | ------- | -------- | ------- |
@@ -38,6 +46,8 @@ The gear icon opens **Settings** (**Cài đặt**). The dashboard starts in Viet
 
 Scan settings take effect at once, without a restart, and then win over `PAYMENT_FAST_SCAN_INTERVAL_SEC` and `GATEWAY_AUTO_CRON`. Scanning very often can make a bank lock your session. The page also shows the version and links to the delivery queue.
 
+![The overview page in dark mode](images/dark.png)
+
 The API and its error messages are always in English; the dashboard translates what it shows.
 
 ## Simulator
@@ -49,6 +59,8 @@ The API and its error messages are always in English; the dashboard translates w
 `/admin/queues` lists every webhook and bot delivery. Filter by status (**All**, **Failed**, **Waiting**, **Sent**) and press **Send again** on a failed one. It uses the same login as the dashboard.
 
 ## MCP server
+
+![The MCP page with the connection command and the tools](images/mcp.png)
 
 `POST /mcp` is a stateless MCP Streamable HTTP endpoint with the same login as the dashboard. With the password:
 

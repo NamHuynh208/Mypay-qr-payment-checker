@@ -1,0 +1,43 @@
+name: Documentation site
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'site/**', '.github/workflows/docs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docs
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - run: bash site/build.sh
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/out
+
+  publish:
+    name: Publish
+    needs: build
+    # The site is public even when the repository is private, so the owner turns it on:
+    # Settings > Pages > Source: GitHub Actions.
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

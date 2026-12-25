@@ -21,7 +21,8 @@ The structure of Mypay and the technical rules to know before changing it.
 ## Language
 
 Code, comments, messages and docs are in English, except `README.md`, which is in Vietnamese.
-`README.en.md` is the same page in English: change both together. The dashboard is written in English and
+`README.en.md` is the same page in English, and `docs/vi/*.md` are the guides of `docs/*.md` in
+Vietnamese, with the same file names and code blocks: change both languages together. The dashboard is written in English and
 shown in Vietnamese by default: `public/vi.json` maps each English text (`{}` for a value)
 to Vietnamese. Use `t('...')` in scripts and add the translation, `tests/web.rs` fails
 without it. Server messages shown on the dashboard go through `translateMessage()`; add
@@ -187,6 +188,9 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
   before the page is drawn. The server puts `public/vi.json` in front of it.
 - `admin-ui/*`, `public/*`: the dashboard, the login page and the queue page
   `/admin/queues` (uses `GET /api/admin/jobs` and `POST /api/admin/jobs/:kind/:id/retry`).
+- `site/`: the documentation site. `bash site/build.sh` builds `docs/` with mdBook into `site/out`
+  (`/vi/` is the default, `/en/`). New guides go into both `SUMMARY.md` files. The pictures in
+  `docs/images/` show the demo page: `name.vi.png` in Vietnamese, `name.png` in English.
 
 The admin supports ACB, MB Bank, TPBank, VCB, Techcombank, VPBank, VietinBank, BIDV,
 OCB and Timo (`GateType::is_admin_managed()`). Never return a raw password, `device_id`

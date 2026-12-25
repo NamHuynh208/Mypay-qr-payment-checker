@@ -1,0 +1,110 @@
+# Cài đặt
+
+## Cài bằng một lệnh (nên dùng)
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.ps1 | iex
+```
+
+macOS, Linux:
+
+```bash
+curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
+```
+
+Lệnh sẽ hỏi bạn muốn dùng bản nào:
+
+|                              | Ứng dụng                                       | Docker |
+| ---------------------------- | ---------------------------------------------- | ------ |
+| Cần có sẵn                   | Không cần gì                                   | [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows, macOS) hoặc Docker Engine với Compose 2.24 trở lên (Linux), đang chạy |
+| MB Bank, ACB và Techcombank  | Dùng Chrome, Chromium hoặc Edge trên máy bạn   | Dùng trình duyệt có sẵn trong image |
+| Bộ nhớ khi rảnh              | Khoảng 20 MB                                   | Khoảng 10 MB, chưa tính Docker |
+
+Cả hai đều luôn bật: Mypay tự chạy khi mở máy và tự bật lại nếu bị dừng. Trên Windows và macOS, "mở máy" nghĩa là khi bạn đăng nhập. Máy đang ngủ thì không thấy được tiền về, nên hãy tắt chế độ ngủ trên máy dùng để bán hàng thật.
+
+Lệnh cài đặt Mypay vào thư mục `mypay` trong thư mục cá nhân của bạn, khởi động, rồi in ra địa chỉ và mật khẩu dashboard. Muốn cập nhật thì chạy lại đúng lệnh đó. Muốn cài ở chỗ khác, đặt biến `MYPAY_DIR` trước. Muốn bỏ qua câu hỏi, đặt `MYPAY_MODE` là `app` hoặc `docker`. Bạn có thể đọc nội dung trước khi chạy: [install.ps1](../../scripts/install.ps1), [install.sh](../../scripts/install.sh).
+
+![Trang đăng nhập của Mypay](../images/login.vi.png)
+
+## Cài từ mã nguồn
+
+### Bằng Docker
+
+1. Tải mã nguồn (**Code → Download ZIP** trên GitHub, hoặc `git clone`) rồi mở cửa sổ lệnh trong thư mục đó.
+2. Chạy:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Lần build đầu có thể mất vài phút.
+
+3. Đọc mật khẩu dashboard ở dòng `ADMIN_PASSWORD`:
+
+   ```bash
+   docker compose exec app cat config/mypay.env
+   ```
+
+4. Mở <http://localhost:3001> và đăng nhập.
+
+### Tự build
+
+Để chạy Mypay không cần Docker, bạn cần:
+
+- Rust stable
+- CMake, trình biên dịch C/C++ và `clang` (`libclang`)
+- Trên Windows, thêm [NASM](https://www.nasm.us/)
+- Chrome, Chromium hoặc Edge, nếu dùng MB Bank, ACB hoặc Techcombank
+
+```bash
+cp .env.example .env
+cargo run --release
+```
+
+Mở <http://localhost:3001> và đăng nhập. Mật khẩu dashboard nằm trong `config/mypay.env`. Toàn bộ cài đặt có trong [config.example.yml](../../config/config.example.yml).
+
+Muốn Mypay chạy mà không cần mở cửa sổ lệnh, hãy dừng nó rồi chạy `cargo run --release -- install`.
+
+## Dữ liệu và các lệnh thường dùng
+
+Dữ liệu nằm trong thư mục `mypay`: `config/` (`config.yml`, `mypay.env`, `mypay.db`) và `.browser-data/`. Hãy giữ kín cả hai, vì chúng chứa mật khẩu, lịch sử giao dịch và phiên đăng nhập ngân hàng. Chạy các lệnh dưới đây trong thư mục đó.
+
+### Bản ứng dụng
+
+| Việc cần làm                               | Lệnh                  |
+| ------------------------------------------ | --------------------- |
+| Áp dụng thay đổi trong `config/` hoặc `.env` | `./mypay install`   |
+| Tắt, và không tự chạy nữa                  | `./mypay uninstall`   |
+| Bật lại                                    | `./mypay install`     |
+
+Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; muốn xóa hết thì xóa cả thư mục. Mypay tự đăng ký với systemd (Linux), launchd (macOS) hoặc Task Scheduler (Windows), không cần quyền quản trị. Trên Linux, nếu Mypay báo sẽ dừng khi bạn đăng xuất, hãy chạy lệnh `sudo loginctl enable-linger` mà nó hiện ra. Lệnh `install` không hỗ trợ Linux không có systemd. Mypay chỉ đọc cài đặt từ `.env` và `config/`, không đọc biến trong cửa sổ lệnh của bạn.
+
+### Bản Docker
+
+| Việc cần làm                                  | Lệnh                                          |
+| --------------------------------------------- | --------------------------------------------- |
+| Xem nhật ký                                   | `docker compose logs -f app`                  |
+| Áp dụng thay đổi trong `config/`              | `docker compose restart app`                  |
+| Áp dụng thay đổi trong `.env`                 | `docker compose up -d`                        |
+| Tắt, và không tự chạy nữa                     | `docker compose down`                         |
+| Nhập SafeKey của ACB (thoát: Ctrl+P, Ctrl+Q)  | `docker attach "$(docker compose ps -q app)"` |
+
+Sau khi sửa mã nguồn, chạy `docker compose up -d --build` để dùng bản mới.
+
+Trên Windows và macOS, lệnh cài đặt còn cho Docker Desktop tự chạy khi bạn đăng nhập. Muốn bỏ, tắt **Docker Desktop for Mypay** trong Task Manager > Startup apps, hoặc trên macOS xóa `~/Library/LaunchAgents/io.github.namhuynh208.mypay.docker.plist`.
+
+## Thử trước khi kết nối ngân hàng
+
+1. Trong `config/mypay.env`, đổi `SIMULATOR=false` thành `SIMULATOR=true`. Trên Linux file này thuộc về root, nên cần `sudo`.
+2. Chạy `./mypay install`, hoặc `docker compose restart app` nếu dùng Docker.
+3. Mở trang **Giao dịch** trên dashboard và tạo một giao dịch giả.
+
+Nhớ tắt giả lập trước khi bán hàng thật.
+
+## Cho máy khác truy cập Mypay
+
+Mypay chỉ nghe trên chính máy đang chạy nó (đổi bằng `MYPAY_HOST`). Nếu web của bạn đặt ở nơi khác, hãy đưa Mypay ra ngoài qua HTTPS bằng Cloudflare Tunnel hoặc reverse proxy như Caddy, Nginx. Đừng mở cổng 3001 ra internet: mật khẩu và token sẽ đi qua HTTP không mã hóa.
+
+Muốn bảo vệ chặt hơn, dùng [Cloudflare Access thay cho mật khẩu](dashboard.md#cloudflare-access-thay-cho-mật-khẩu).

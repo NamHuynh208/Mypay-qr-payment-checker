@@ -15,6 +15,7 @@ Will be released as 0.2.0.
 - The cash flow and the transactions can be shown for a day, a week, a month or any dates.
 - Program files for Linux, macOS and Windows, so Docker is optional. The one-command installer asks which one you want.
 - `mypay install` keeps Mypay running: it starts with the computer and again after a crash, on Windows, macOS and Linux, without administrator rights. `mypay uninstall` turns that off. The Docker version is always on too.
+- The README and all guides are also in Vietnamese, with pictures of the dashboard, and can be built as a documentation site.
 
 ### Changed
 

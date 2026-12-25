@@ -19,7 +19,7 @@
 
 Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers to your own bank account. It shows your customer a QR code, reads your own bank history to find the transfer, and tells your website through a webhook. The money goes straight to your bank account; Mypay never holds or moves it.
 
-![Mypay dashboard in English, with sample data](docs/dashboard.png)
+![Mypay dashboard in English, with sample data](docs/images/overview.png)
 
 > [!WARNING]
 > **Read this before you use it**
@@ -35,11 +35,58 @@ Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers
 - **Ten Vietnamese banks**, each with its own [status](#supported-banks).
 - **One small program.** Written in Rust with a built-in SQLite database. No Redis, no message queue, no extra services.
 - **Webhooks with retries.** Deliveries are stored, tried up to three times, and can be sent again from the dashboard.
-- **Dashboard** for banks, transactions and webhooks, protected by a password or Cloudflare Access. In Vietnamese by default, with English and dark mode in **Settings**.
+- **Dashboard** for banks, transactions and webhooks, protected by a password created during installation (Cloudflare Access is optional). In Vietnamese by default, with English and dark mode in **Settings**.
 - **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
 - **Telegram, Discord and email** notifications for payments and bank errors, with a daily report, set up on the dashboard.
 - **MCP server**, so Claude and other AI tools can read transactions and create payment requests.
 - **Embeddable** in a Node.js app, without running a server.
+
+## Screenshots
+
+The dashboard with sample data. Click a picture to enlarge it. Once installed, look around at <http://localhost:3001/demo>.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/banks.png"><img src="docs/images/banks.png" alt="Banks"></a>
+      <p><b>Banks</b><br>Turn on, turn off, edit and check each receiving account.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/transactions.png"><img src="docs/images/transactions.png" alt="Transactions"></a>
+      <p><b>Transactions</b><br>Search and filter by bank and period, with the total.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/webhooks.png"><img src="docs/images/webhooks.png" alt="Webhooks &amp; API"></a>
+      <p><b>Webhooks &amp; API</b><br>Add and test webhooks, with ready-made API commands.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/notifications.png"><img src="docs/images/notifications.png" alt="Notifications"></a>
+      <p><b>Notifications</b><br>Telegram, Discord and email, with a daily report.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/settings.png"><img src="docs/images/settings.png" alt="Settings"></a>
+      <p><b>Settings</b><br>Language, light or dark, and how often banks are scanned.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/mcp.png"><img src="docs/images/mcp.png" alt="MCP"></a>
+      <p><b>MCP</b><br>Let Claude and other AI tools read transactions and create QR codes.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/dark.png"><img src="docs/images/dark.png" alt="Dark mode"></a>
+      <p><b>Dark mode</b><br>Choose it in Settings or follow the device.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/login.png"><img src="docs/images/login.png" alt="Login"></a>
+      <p><b>Login</b><br>With the password created during installation. Cloudflare Access is optional.</p>
+    </td>
+  </tr>
+</table>
 
 ## How it works
 
@@ -77,7 +124,9 @@ macOS, Linux:
 curl -fsSL https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/latest/download/install.sh | sh
 ```
 
-The terminal then shows the dashboard address and password. Open <http://localhost:3001>, log in and add a bank. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+The terminal then shows the dashboard address and password. Open <http://localhost:3001>, log in and press **Add bank**. Your data is in the `mypay` folder of your home directory. Run the same command again to update.
+
+![The Add bank dialog](docs/images/add-bank.png)
 
 You can also [build from source](docs/installation.md#from-source).
 

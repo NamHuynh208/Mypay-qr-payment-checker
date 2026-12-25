@@ -88,6 +88,8 @@ It returns `{"payments":[...]}`, 400 without a name, 404 for an unknown gateway,
 
 ## Webhooks
 
+![The Webhooks & API page](images/webhooks.png)
+
 Add webhooks on the dashboard or in `config/config.yml`:
 
 ```yml
