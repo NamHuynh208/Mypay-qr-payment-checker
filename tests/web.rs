@@ -198,7 +198,7 @@ async fn login_opens_the_dashboard() {
         "Secure",
         "SameSite=Strict",
         "Path=/",
-        "Max-Age=604800",
+        "Max-Age=31536000",
     ] {
         assert!(cookie.contains(part), "{cookie}");
     }
@@ -224,6 +224,29 @@ async fn login_opens_the_dashboard() {
     let logout = server.anonymous("GET", "/logout").await;
     assert_eq!((logout.status, logout.header("location")), (302, "/login"));
     assert!(logout.header("set-cookie").starts_with("mypay_session=;"));
+
+    // Strangers use up all attempts, but a browser that was logged in before can still log in.
+    let logout = server.send("GET", "/logout", &cookie, "").await;
+    let known = logout.header("set-cookie").split(';').next().unwrap();
+    assert_eq!(
+        server
+            .send("GET", "/api/admin/me", &[("cookie", known)], "")
+            .await
+            .status,
+        401
+    );
+    for _ in 0..5 {
+        server.call("POST", "/api/login", json!({})).await;
+    }
+    let body = json!({ "password": PASSWORD }).to_string();
+    let answer = server.send("POST", "/api/login", &headers[..1], body).await;
+    assert_eq!(answer.status, 429);
+    let headers = [headers[0], ("cookie", known)];
+    for (password, status) in [("wrong", 401), (PASSWORD, 200)] {
+        let body = json!({ "password": password }).to_string();
+        let answer = server.send("POST", "/api/login", &headers, body).await;
+        assert_eq!(answer.status, status);
+    }
 }
 
 #[tokio::test]

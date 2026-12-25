@@ -19,6 +19,9 @@ use tokio::time::Instant;
 
 const SESSION_COOKIE: &str = "mypay_session";
 const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
+/// The browser keeps the cookie longer than the session: it shows that the owner has used this
+/// browser before, see `AdminAuth::failures`.
+const COOKIE_SECONDS: i64 = 365 * 24 * 60 * 60;
 const MAX_FAILURES: usize = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 
@@ -26,8 +29,9 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 /// configured, otherwise with ADMIN_PASSWORD (session cookie for browsers, Bearer for MCP).
 pub struct AdminAuth {
     settings: Arc<Settings>,
-    /// Shared by all clients: behind a tunnel every request has the same IP.
-    failures: Mutex<Vec<Instant>>,
+    /// Shared by all clients, because behind a tunnel every request has the same IP. Browsers the
+    /// owner has logged in with count on their own, so strangers cannot lock the owner out.
+    failures: [Mutex<Vec<Instant>>; 2],
     access: CfAccess,
 }
 
@@ -36,7 +40,7 @@ impl AdminAuth {
         Self {
             access: CfAccess::new(settings.cf_access_team_domain.as_deref().unwrap_or_default()),
             settings,
-            failures: Mutex::default(),
+            failures: Default::default(),
         }
     }
 
@@ -70,17 +74,12 @@ impl AdminAuth {
             .ok_or_else(unauthorized);
         }
 
-        let cookie = headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|cookies| cookies.to_str().ok())
-            .flat_map(|cookies| cookies.split(';'))
-            .find_map(|cookie| cookie.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='));
-        if cookie.is_some_and(|session| self.is_valid(session, Utc::now().timestamp_millis())) {
+        let expires_at = self.session(headers);
+        if expires_at.is_some_and(|at| at > Utc::now().timestamp_millis()) {
             return Ok("admin".into());
         }
         let password = bearer(headers).ok_or_else(unauthorized)?;
-        self.check_password(Some(password))?;
+        self.check_password(Some(password), headers)?;
         Ok("admin".into())
     }
 
@@ -89,20 +88,32 @@ impl AdminAuth {
         if !self.uses_password() {
             return Err(unauthorized());
         }
-        self.check_password(password)?;
-        let expires_at = (Utc::now().timestamp_millis() + SESSION_SECONDS * 1000).to_string();
-        let signature = self.sign(&expires_at);
+        self.check_password(password, headers)?;
+        Ok(self.cookie(Utc::now().timestamp_millis() + SESSION_SECONDS * 1000, headers))
+    }
+
+    /// The Set-Cookie value that ends the session. A browser that had one stays known.
+    pub fn logout(&self, headers: &HeaderMap) -> String {
+        match self.session(headers) {
+            Some(_) => self.cookie(0, headers),
+            None => format!("{SESSION_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"),
+        }
+    }
+
+    fn cookie(&self, expires_at: i64, headers: &HeaderMap) -> String {
+        let signature = self.sign(&expires_at.to_string());
         let https = headers
             .get("x-forwarded-proto")
             .is_some_and(|proto| proto == "https");
         let secure = if https { " Secure;" } else { "" };
-        Ok(format!(
-            "{SESSION_COOKIE}={expires_at}.{signature}; Max-Age={SESSION_SECONDS}; Path=/; HttpOnly;{secure} SameSite=Strict"
-        ))
+        format!(
+            "{SESSION_COOKIE}={expires_at}.{signature}; Max-Age={COOKIE_SECONDS}; Path=/; HttpOnly;{secure} SameSite=Strict"
+        )
     }
 
-    fn check_password(&self, password: Option<&str>) -> Result<()> {
-        let mut failures = self.failures.lock().unwrap();
+    fn check_password(&self, password: Option<&str>, headers: &HeaderMap) -> Result<()> {
+        let known = usize::from(self.session(headers).is_some());
+        let mut failures = self.failures[known].lock().unwrap();
         failures.retain(|at| at.elapsed() < FAILURE_WINDOW);
         if failures.len() >= MAX_FAILURES {
             return Err(AppError::new(
@@ -119,11 +130,18 @@ impl AdminAuth {
         }
     }
 
-    fn is_valid(&self, session: &str, now: i64) -> bool {
-        let Some((expires_at, signature)) = session.split_once('.') else {
-            return false;
-        };
-        expires_at.parse::<i64>().is_ok_and(|at| at > now) && equal(signature, &self.sign(expires_at))
+    /// When the session in the cookies ends or ended; None without one that this server signed.
+    fn session(&self, headers: &HeaderMap) -> Option<i64> {
+        let session = headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|cookies| cookies.to_str().ok())
+            .flat_map(|cookies| cookies.split(';'))
+            .find_map(|cookie| cookie.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))?;
+        let (expires_at, signature) = session.split_once('.')?;
+        equal(signature, &self.sign(expires_at))
+            .then(|| expires_at.parse().ok())
+            .flatten()
     }
 
     /// Changing either secret signs everyone out.
@@ -137,10 +155,6 @@ impl AdminAuth {
         mac.update(expires_at.as_bytes());
         hex::encode(mac.finalize().into_bytes())
     }
-}
-
-pub fn clear_cookie() -> String {
-    format!("{SESSION_COOKIE}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 }
 
 fn unauthorized() -> AppError {
@@ -290,8 +304,8 @@ mod tests {
         let auth = auth(|_| {});
         let session = session(&auth);
         assert!(opens(&auth, &session).await);
-        let now = Utc::now().timestamp_millis();
-        assert!(!auth.is_valid(&session, now + SESSION_SECONDS * 1000 + 1));
+        let past = Utc::now().timestamp_millis() - 1;
+        assert!(!opens(&auth, &format!("{past}.{}", auth.sign(&past.to_string()))).await);
 
         let (expires_at, signature) = session.split_once('.').unwrap();
         let later = expires_at.parse::<i64>().unwrap() + 1;

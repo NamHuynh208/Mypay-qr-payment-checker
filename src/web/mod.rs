@@ -140,7 +140,7 @@ impl Web {
                 } else {
                     "/cdn-cgi/access/logout"
                 });
-                set_cookie(&mut response, auth::clear_cookie());
+                set_cookie(&mut response, self.auth.logout(headers));
                 response
             }
             ("POST", ["api", "login"]) => {
