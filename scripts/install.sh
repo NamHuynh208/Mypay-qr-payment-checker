@@ -27,6 +27,7 @@ main() {
     fail "$dir contains source code. Set MYPAY_DIR to another folder and run this command again."
   choose
   trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM # sh skips the EXIT trap when a signal ends it
   case "$mode" in
     app) install_app ;;
     docker) install_docker ;;
@@ -144,6 +145,10 @@ install_app() {
     Darwin-x86_64) file=mypay-darwin-x64 ;;
     *) fail 'There is no app for this system. Run this command again and choose Docker.' ;;
   esac
+  # An update, or a root who asked for the app by name, goes on.
+  if [ "$(id -u)" -eq 0 ] && [ -z "${MYPAY_MODE:-}" ] && [ ! -e "$dir/mypay" ]; then
+    fail 'You are root, so the browser that opens your bank would run without its sandbox. Log in with a normal account and run this command again, or choose Docker. To use root anyway, set MYPAY_MODE=app.'
+  fi
   mkdir -p "$dir"
   set_free_port
   echo 'Downloading Mypay...'
@@ -204,7 +209,12 @@ install_docker() {
   if [ -f "$dir/docker-compose.yml" ] && [ ! -e "$dir/config/mypay.db" ] &&
     compose config --services | grep -qx redis; then
     echo 'Moving the transaction history from Redis to the new version...'
-    { compose up -d redis && sleep 2 && compose exec -T redis redis-cli --raw get payments >"$payments_file"; } ||
+    # Only for this account: the file holds descriptions and amounts.
+    { compose up -d redis && sleep 2 && (
+      umask 077
+      rm -f "$payments_file"
+      compose exec -T redis redis-cli --raw get payments >"$payments_file"
+    ); } ||
       fail 'Could not read the transaction history from Redis. Your old data is untouched, run this command again.'
     docker compose -f "$new_compose" run --rm -T app mypay import-payments <"$payments_file" ||
       fail 'Could not move the transaction history to the new version. Your old data is untouched, run this command again.'
@@ -216,7 +226,7 @@ install_docker() {
 
   url="http://$(compose port app 3001)"
   tries=0
-  until curl -s -o /dev/null "$url"; do
+  until curl -s -o /dev/null -m 2 --noproxy '*' "$url"; do
     tries=$((tries + 1))
     [ "$tries" -lt 60 ] ||
       fail "Mypay did not start. To see why: docker compose -f \"$dir/docker-compose.yml\" logs --tail 50 app"
