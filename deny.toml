@@ -10,6 +10,7 @@ ignore = [
 version = 2
 # Permissive licenses, and MPL-2.0, which only covers the files of that library.
 allow = [
+    "0BSD",
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
