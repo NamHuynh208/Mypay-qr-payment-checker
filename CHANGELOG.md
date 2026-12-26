@@ -2,6 +2,33 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
+## [0.2.1] - 2026-12-26
+
+If you use a proxy, check its `schema` in `config/config.yml` before you update: with a wrong one the bank is no longer called.
+
+### Changed
+
+- The SafeKey that ACB asks for on a new device is typed on the dashboard with a captcha service too: press **Connect**.
+- The library that talks to the banks is now a stable version (`wreq` 0.16) instead of a release candidate. The banks see the same browser as before.
+- With `SERVICE_DOMAIN`, Telegram calls `/bot/telegram`. The address held the token of the bot before, which some proxies write to their logs.
+- The log of the container says so when Chromium runs without its sandbox.
+
+### Fixed
+
+- A proxy with a blank or misspelled `schema` was left out without a word, so the bank saw the address of this computer. The bank is no longer called then, and the dashboard says why.
+- A refusal that names both the password and the captcha ("wrong password or code") no longer makes every scan send the password again. Mypay waits before the next login.
+- IPv6 addresses and a password without a username work for proxies, and the log says why the address of a proxy could not be changed.
+- The embedded library no longer ends the whole app when the program writes a line that is not JSON.
+- Logins of 5 to 7 characters are hidden completely on the dashboard.
+- Vietcombank gets the right browser details with the User-Agent of a phone.
+- OCB renews a refused session once before it asks you to log in again, and Timo no longer takes an answer without a session for a login.
+- A bank named `TEST_BANK` in any spelling keeps the simulator off.
+- The types of the embedded library say which banks `startLogin()` is for, and name every state of a gateway.
+
+### Removed
+
+- `ACB_SAFEKEY_CONSOLE`, which asked for the SafeKey in the terminal, and `docker attach` for it.
+
 ## [0.2.0] - 2026-12-26
 
 The first public release.
@@ -151,4 +178,5 @@ The first version, written in NestJS. It ran on the author's own server before t
 - The MCP server at `POST /mcp`.
 - Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
+[0.2.1]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.1
 [0.2.0]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.0

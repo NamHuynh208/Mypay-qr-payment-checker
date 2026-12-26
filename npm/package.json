@@ -1,6 +1,6 @@
 {
   "name": "mypay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Confirm VietQR transfers to your own bank account from a Node.js app.",
   "keywords": ["vietqr", "payment", "vietnam", "bank-transfer"],
   "license": "Apache-2.0",
