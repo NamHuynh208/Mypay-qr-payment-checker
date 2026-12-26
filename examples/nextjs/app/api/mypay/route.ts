@@ -10,7 +10,7 @@ const normalize = (value: unknown) =>
     .replace(/[^A-Z0-9]/g, '');
 
 export async function POST(request: Request) {
-  const { token, payment } = await request.json();
+  const { token, payment } = (await request.json().catch(() => null)) ?? {};
   const secret = process.env.MYPAY_WEBHOOK_TOKEN;
   if (!secret || !payment || !timingSafeEqual(digest(token), digest(secret))) {
     return new Response(null, { status: 401 });

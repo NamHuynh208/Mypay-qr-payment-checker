@@ -155,7 +155,10 @@ impl Vcb {
                     "sec-ch-ua",
                     format!(r#""Chromium";v="{chromium}", "Not.A/Brand";v="99", "{brand}";v="{major}""#),
                 )
-                .header("sec-ch-ua-mobile", "?0")
+                .header(
+                    "sec-ch-ua-mobile",
+                    if ua.contains("Mobile") { "?1" } else { "?0" },
+                )
                 .header("sec-ch-ua-platform", format!("\"{platform}\""));
         }
         let response = request.json(&encrypted).send().await?;
@@ -671,16 +674,21 @@ mod tests {
     #[tokio::test]
     async fn custom_browser_metadata_and_hints() {
         let empty = json!({"code":"00", "transactions":[]});
-        let (mut bank, mut cx, server) = setup(vec![login(), empty.clone(), empty]).await;
+        let (mut bank, mut cx, server) = setup(vec![login(), empty.clone(), empty.clone(), empty]).await;
         bank.prepare(&cx).await.unwrap();
         cx.config.user_agent = Some(" Linux Chrome/140.1 Edg/141.2 ".into());
         bank.history(&cx).await.unwrap();
         cx.config.user_agent = Some("Macintosh Firefox/129.2".into());
         bank.history(&cx).await.unwrap();
+        cx.config.user_agent = Some("Linux; Android 15 Chrome/140.1 Mobile Safari/537.36".into());
+        bank.history(&cx).await.unwrap();
         let calls = server.calls.lock().unwrap();
         let (edge, body) = &calls[1];
         assert_eq!(edge["user-agent"], "Linux Chrome/140.1 Edg/141.2");
         assert_eq!(edge["sec-ch-ua-platform"], "\"Linux\"");
+        assert_eq!(edge["sec-ch-ua-mobile"], "?0");
+        assert_eq!(calls[3].0["sec-ch-ua-platform"], "\"Android\"");
+        assert_eq!(calls[3].0["sec-ch-ua-mobile"], "?1");
         assert!(edge["sec-ch-ua"]
             .to_str()
             .unwrap()

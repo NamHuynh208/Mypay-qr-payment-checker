@@ -351,7 +351,8 @@ fn mask(login_id: &str) -> String {
     let chars: Vec<char> = login_id.chars().collect();
     match chars.len() {
         0 => String::new(),
-        1..=4 => "***".into(),
+        // The four letters below would be most of a short one.
+        1..=7 => "***".into(),
         length => {
             let text = |part: &[char]| part.iter().collect::<String>();
             format!("{}***{}", text(&chars[..2]), text(&chars[length - 2..]))

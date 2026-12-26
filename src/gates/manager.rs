@@ -291,7 +291,10 @@ impl GateManager {
     pub fn start(self: &Arc<Self>, mut configs: Vec<GateConfig>) {
         if self.settings.simulator {
             let simulator = simulator::config();
-            if configs.iter().any(|config| config.name == simulator.name) {
+            if configs
+                .iter()
+                .any(|config| config.name.eq_ignore_ascii_case(&simulator.name))
+            {
                 tracing::error!("One of your banks is named test_bank, so the simulator stays off");
             } else {
                 configs.push(simulator);
@@ -426,7 +429,8 @@ impl GateManager {
             return Ok(());
         }
         let mut config = simulator::config();
-        if on && self.find(&config.name).is_some() {
+        let taken = |gate: &Arc<Gate>| gate.config.name.eq_ignore_ascii_case(&config.name);
+        if on && self.gates.read().unwrap().iter().any(taken) {
             return Err(AppError::conflict(
                 "One of your banks is named test_bank, so the simulator cannot be turned on",
             ));
@@ -1196,10 +1200,6 @@ mod tests {
         assert!(manager.scan("gate_1").await.is_ok());
     }
 
-    struct BrokenBank;
-    #[async_trait]
-    impl Bank for BrokenBank {
-        async fn prepare(&mut self, _: &GateContext) -> anyhow::Result<()> {
     /// ACB with a captcha service: scans log in, but the SafeKey of a new device needs the owner.
     #[derive(Default)]
     struct NewDevice {
@@ -1283,6 +1283,10 @@ mod tests {
         assert!(manager.start_login("gate_1").unwrap_err().is_not_found());
     }
 
+    struct BrokenBank;
+    #[async_trait]
+    impl Bank for BrokenBank {
+        async fn prepare(&mut self, _: &GateContext) -> anyhow::Result<()> {
             panic!("a bug")
         }
         async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {
@@ -1438,7 +1442,7 @@ mod tests {
         // A real bank keeps its name; the simulator stays off.
         let (both, _) = super::tests::manager(true);
         let mut config = GateConfig::for_test(GateType::Vcbbank);
-        config.name = "test_bank".into();
+        config.name = "TEST_BANK".into();
         both.start(vec![config]);
         assert_eq!(
             (both.targets().len(), &both.targets()[0].bank_id[..]),
@@ -1456,7 +1460,7 @@ mod tests {
         real.set_simulator(false).unwrap();
         assert!(!real.is_simulator_on() && real.targets().is_empty());
         let mut config = GateConfig::for_test(GateType::Vcbbank);
-        config.name = "test_bank".into();
+        config.name = "TEST_BANK".into();
         real.add_for_test(config, Box::<OtpBank>::default());
         assert!(real.set_simulator(true).is_err());
         assert_eq!(real.targets()[0].bank_id, "970436");

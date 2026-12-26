@@ -31,7 +31,7 @@
 
   const maskValue = (value) => {
     if (!value) return '';
-    if (value.length <= 4) return '***';
+    if (value.length <= 7) return '***';
     return `${value.slice(0, 2)}***${value.slice(-2)}`;
   };
 

@@ -25,5 +25,8 @@ if ! as_user test -w config || ! as_user test -w .browser-data; then
 fi
 export HOME=/tmp
 # The same namespaces that Chromium's sandbox needs; Docker's default seccomp profile forbids them.
-as_user unshare --map-root-user --pid --net --fork true 2>/dev/null || export CHROME_SANDBOX=false
+if ! as_user unshare --map-root-user --pid --net --fork true 2>/dev/null; then
+  echo 'Chromium runs without its sandbox, because Docker does not allow it here (see security_opt in docker-compose.yml)' >&2
+  export CHROME_SANDBOX=false
+fi
 exec setpriv --reuid "$user" --regid "$group" --clear-groups --bounding-set -all --no-new-privs "$@"
