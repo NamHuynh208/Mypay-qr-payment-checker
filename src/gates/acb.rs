@@ -126,13 +126,14 @@ impl Acb {
             let answered = wait(WAIT, "the ACB login result", async {
                 loop {
                     // Asked before reading the text, or it could still be the old page's.
-                    let loaded = tab
-                        .eval("!window.__acbForm && document.readyState !== 'loading'")
-                        .await
-                        .is_ok_and(|loaded| loaded == true);
+                    // Chrome forgets the fields found in a page that still loads.
+                    let js =
+                        "document.readyState === 'loading' ? 'loading' : window.__acbForm ? 'old' : 'new'";
+                    let page = tab.eval(js).await.unwrap_or_default();
                     if let Ok(text) = tab.text().await {
-                        if !text.is_empty()
-                            && (loaded
+                        if (page == "new" || page == "old")
+                            && !text.is_empty()
+                            && (page == "new"
                                 || text.contains(&cx.config.account)
                                 || text.contains("thiết bị hoặc trình duyệt mới"))
                         {
@@ -511,14 +512,15 @@ mod tests {
         let error = bank.history(&cx).await.unwrap_err().to_string();
         assert_eq!(error, if service { DEVICE_ERROR } else { LOGIN_REQUIRED });
         let owner = Owner::default();
-        let (login, _) = tokio::join!(bank.login(&cx, &owner), async {
+        // A login that fails ends the test, instead of a wait for its next question.
+        tokio::try_join!(bank.login(&cx, &owner), async {
             if !service {
                 let question = answer(&owner, ChallengeKind::Captcha, captcha).await;
                 assert!(question.image.unwrap().starts_with("data:image/png;base64,iVBOR"));
             }
             answer(&owner, ChallengeKind::Otp, "012345").await;
-        });
-        login?;
+            Ok(())
+        })?;
         assert!(bank.has_session());
         if service {
             // Nothing to do, so nobody is asked again.

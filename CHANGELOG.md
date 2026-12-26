@@ -2,6 +2,12 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- The first login to ACB on a new device could fail when Mypay pressed a button while the bank's page was still loading.
+
 ## [0.2.1] - 2026-12-26
 
 If you use a proxy, check its `schema` in `config/config.yml` before you update: with a wrong one the bank is no longer called.

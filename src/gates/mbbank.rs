@@ -314,11 +314,9 @@ mod tests {
         }
         assert_eq!(calls.load(SeqCst), 1);
         let owner = Owner::default();
-        let (login, challenge) = tokio::join!(
-            bank.login(&cx, &owner),
-            answer(&owner, ChallengeKind::Captcha, "1234")
-        );
-        login?;
+        let (_, challenge) = tokio::try_join!(bank.login(&cx, &owner), async {
+            Ok(answer(&owner, ChallengeKind::Captcha, "1234").await)
+        })?;
         assert_eq!(challenge.image.as_deref(), Some("data:image/png;base64,YWJj"));
         assert_eq!(bank.history(&cx).await?.len(), 1);
         assert_eq!(calls.load(SeqCst), 2);

@@ -6,8 +6,18 @@ use std::time::Duration;
 pub use wreq::{header, Client, ClientBuilder, Response, StatusCode};
 use wreq_util::{Emulation, Platform, Profile};
 
+/// Not in the unit tests: their paused clock jumps to the next timer while a connection is still on its way.
+fn with_timeouts(builder: ClientBuilder) -> ClientBuilder {
+    if cfg!(test) {
+        return builder;
+    }
+    builder
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(60))
+}
+
 pub fn builder(proxy: Option<&ProxyConfig>) -> Result<ClientBuilder> {
-    let builder = Client::builder()
+    let builder = with_timeouts(Client::builder())
         .emulation(
             Emulation::builder()
                 .profile(Profile::Chrome147)
@@ -15,8 +25,6 @@ pub fn builder(proxy: Option<&ProxyConfig>) -> Result<ClientBuilder> {
                 .headers(false)
                 .build(),
         )
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60))
         .redirect(wreq::redirect::Policy::limited(5));
     Ok(match proxy {
         Some(proxy) => {
@@ -36,11 +44,7 @@ pub fn client(proxy: Option<&ProxyConfig>) -> Result<Client> {
 
 /// Without imitating Chrome: Discord answers 403 (code 40333) to programs that do.
 pub fn plain_client() -> Result<Client> {
-    Ok(Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60))
-        .no_proxy()
-        .build()?)
+    Ok(with_timeouts(Client::builder()).no_proxy().build()?)
 }
 
 /// An answer other than 2xx, with the message axios used.
