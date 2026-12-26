@@ -57,32 +57,33 @@ impl std::fmt::Display for LoginRefused {
 }
 impl std::error::Error for LoginRefused {}
 
-/// The error for a refused login. A captcha that was read wrong is not a refusal.
+/// The error for a refused login. A captcha that was read wrong is not a refusal. A bank that does
+/// not say whether that or the password was wrong gets a pause, or every scan would send the
+/// password again.
 pub fn refused(message: String) -> anyhow::Error {
     let text = message.to_lowercase();
     let mentions = |words: &[&str]| words.iter().any(|word| text.contains(word));
-    if mentions(&[
+    let captcha = mentions(&[
         "captcha",
         "mã kiểm tra",
         "mã xác thực",
         "mã xác nhận",
         "mã bảo mật",
-    ]) {
-        return anyhow::anyhow!(message);
-    }
-    let for_good = mentions(&[
+    ]);
+    let details = mentions(&[
         "mật khẩu",
         "password",
         "tên đăng nhập",
         "tên truy cập",
         "username",
-        "không đúng",
-        "không chính xác",
-        "incorrect",
         "khóa",
         "khoá",
         "locked",
     ]);
+    if captcha && !details {
+        return anyhow::anyhow!(message);
+    }
+    let for_good = !captcha && (details || mentions(&["không đúng", "không chính xác", "incorrect"]));
     LoginRefused { message, for_good }.into()
 }
 
@@ -159,6 +160,10 @@ mod tests {
         assert_eq!(
             kind("MBBank login failed (GW283): Mã kiểm tra không chính xác"),
             None
+        );
+        assert_eq!(
+            kind("ACB login failed: Mật khẩu hoặc mã xác thực không đúng"),
+            Some(false)
         );
     }
 
