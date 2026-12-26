@@ -143,8 +143,8 @@ A bank that refuses a login must answer with `refused()` (`src/gates/mod.rs`), w
 details are wrong (`for_good`), otherwise for `LOGIN_PAUSES`. Never repeat a refused password.
 Details that are wrong for good are remembered over a restart as an HMAC (`refused_logins` in
 `mypay.db`, `Events::login_refused`).
-`Gate::check_ready()` checks this again after waiting for the bank, and `start_login()` for the
-owner. After a failed scan everyone gets the same error for `ERROR_PAUSE`.
+`Gate::check_ready()` checks this again after waiting for the bank. `start_login()` only stops at
+`for_good`: during a pause the owner may try at once. After a failed scan everyone gets the same error for `ERROR_PAUSE`.
 
 A bank that is down says nothing about the session: `http::is_outage()` recognizes it, and
 `session_ended()` (`src/gates/mod.rs`) keeps the session for one scan. Where only the owner can log
@@ -314,6 +314,10 @@ is not a credential.
   owner to log in. With `true` (or on a server) both are required.
 - When the API answers `401`, it reloads the dashboard once to refresh the token, without
   entering the password again. `ended` holds the token that was refused, which the page may keep.
+- The page logs out after 5 minutes without a hand on it (ng2-idle), whatever is requested, so
+  `fetch()` sends it a scroll event. It also loads itself again after a login: `eval_again()`.
+- The history stays old until `refresh()` asks the bank to look for new transfers (`REFRESH`), as
+  its own page does before it reads.
 
 ### VPBank (`src/gates/vpbank.rs`)
 

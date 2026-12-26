@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
 use tokio::time::sleep;
 
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "không đúng",
     "không hợp lệ",
     "bị khóa",
@@ -18,9 +18,12 @@ const REFUSED: [&str; 7] = [
     "hết hạn",
     "invalid",
     "incorrect",
+    // No request goes to the phone: the login is not registered in the app.
+    "đăng ký techcombank mobile và đăng nhập lại",
 ];
 const USER: &str = "#username, input[name=username]";
 const ARRANGEMENTS:&str = "/api/arrangement-manager/client-api/v2/productsummary/context/arrangements?businessFunction=Product+Summary&resourceName=Product+Summary&privilege=view&productKindName=Current+Account&from=0&size=1000000";
+const REFRESH: &str = "/api/sync-dis/client-api/v1/transactions/refresh/arrangements";
 
 /// The bank's page renews the session by itself, so its tab stays open between scans:
 /// closing it would cost the owner another approval on the phone.
@@ -43,7 +46,7 @@ impl Techcombank {
     /// The open tab, or a new one when Chrome was closed or crashed. Put it back after use.
     async fn take_tab(&mut self, cx: &GateContext) -> Result<Tab> {
         if let Some(tab) = self.tab.take() {
-            if tab.eval("1").await.is_ok() {
+            if eval_again(&tab, "1").await.is_ok() {
                 return Ok(tab);
             }
         }
@@ -134,25 +137,51 @@ impl Techcombank {
         Ok(true)
     }
 
+    /// Scrolls too: the page logs out after 5 minutes without a hand on it, and requests do not count.
     async fn fetch(&self, tab: &Tab, path: &str) -> Result<Value> {
         let js = format!(
             r#"(async()=>{{
             if(location.origin !== {}) return {{status:0}};
             const token = sessionStorage.getItem('access_token');
             if (!token) return {{status:0}};
+            document.documentElement.dispatchEvent(new Event('scroll', {{bubbles:true}}));
             const response = await fetch({}, {{credentials:'include',headers:{{Accept:'application/json',Authorization:'Bearer '+token}}}});
             return {{status:response.status,token,data:response.ok ? await response.json() : null}};
         }})()"#,
             json!(self.base),
             json!(path)
         );
-        wait(Duration::from_secs(30), "API Techcombank", tab.eval(&js)).await
+        wait(Duration::from_secs(30), "API Techcombank", eval_again(tab, &js)).await
+    }
+
+    /// The history stays as it was, for minutes or days, until someone asks the bank to look for new
+    /// transfers. Its own page does that first too, and goes on when it fails.
+    async fn refresh(&self, tab: &Tab, account: &str) {
+        let account: String = account.chars().filter(char::is_ascii_digit).collect();
+        let js = format!(
+            r#"(async()=>{{
+            const token = sessionStorage.getItem('access_token');
+            if (location.origin !== {} || !token) return 0;
+            const response = await fetch({}, {{method:'POST',credentials:'include',headers:{{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+token}},body:{}}});
+            return response.status;
+        }})()"#,
+            json!(self.base),
+            json!(REFRESH),
+            json!(json!({ "externalArrangementIds": [account] }).to_string())
+        );
+        match wait(Duration::from_secs(30), "API Techcombank", eval_again(tab, &js)).await {
+            // The history answers 401 as well, which is dealt with there.
+            Ok(status) if matches!(status.as_u64(), Some(200..=299 | 401)) => {}
+            Ok(status) => tracing::warn!("Techcombank did not look for new transfers ({status})"),
+            Err(error) => tracing::warn!("Techcombank did not look for new transfers: {error:#}"),
+        }
     }
 
     async fn read(&mut self, tab: &Tab, cx: &GateContext) -> Result<Vec<Payment>> {
         if !self.has_token(tab).await {
             self.dashboard(tab, cx, false).await?;
         }
+        self.refresh(tab, &cx.config.account).await;
         let now = vn_now();
         let from = now - Days::new(cx.config.get_transaction_day_limit.into());
         let path = format!("/api/transaction-manager/client-api/v3/transactions?bookingDateGreaterThan={}&bookingDateLessThan={}&from=0&size={}&orderBy=bookingDate&direction=DESC",from.date_naive(),now.date_naive(),cx.config.get_transaction_count_limit);
@@ -186,6 +215,15 @@ impl Techcombank {
             &cx.config.account,
         ))
     }
+}
+
+/// For scripts that may run twice: the page loads itself again after a login, which ends them.
+async fn eval_again(tab: &Tab, js: &str) -> Result<Value> {
+    if let Ok(value) = tab.eval(js).await {
+        return Ok(value);
+    }
+    sleep(Duration::from_secs(1)).await;
+    tab.eval(js).await
 }
 
 fn rows(result: &Value) -> Result<&[Value]> {
@@ -300,7 +338,7 @@ mod tests {
     use axum::{
         http::{HeaderMap, StatusCode},
         response::Html,
-        routing::get,
+        routing::{get, post},
         Json, Router,
     };
     use std::sync::{
@@ -423,7 +461,7 @@ mod tests {
         bank.ended = None;
         let renew = "sessionStorage.access_token='old'; const plain = window.fetch;
             window.fetch = (path, options) => {
-                if (path.includes('/transactions')) sessionStorage.access_token='two';
+                if (path.includes('v3/transactions')) sessionStorage.access_token='two';
                 return plain(path, options);
             }; true";
         tab.eval(renew).await?;
@@ -440,6 +478,67 @@ mod tests {
         bank.tab = Some(tab);
         bank.prepare(&cx).await?;
         assert_eq!(pages.load(SeqCst), 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_again_when_the_page_loads_itself_again() -> Result<()> {
+        let (cx, _dir) = context(GateType::Techcombank);
+        // As the bank does right after a login, here in the middle of the first request.
+        const PAGE: &str = "<script>sessionStorage.access_token = 'one'; const plain = window.fetch;
+            document.documentElement.addEventListener('scroll', () => sessionStorage.active = 1);
+            window.fetch = (...all) => {
+                if (!sessionStorage.again) { sessionStorage.again = 1; location.reload(); }
+                return plain(...all);
+            }</script>";
+        let slow = || async {
+            sleep(Duration::from_millis(400)).await;
+            Json(json!([]))
+        };
+        let mut bank = Techcombank::new();
+        bank.base = serve(
+            Router::new()
+                .route("/dashboard", get(|| async { Html(PAGE) }))
+                .route(
+                    "/api/arrangement-manager/client-api/v2/productsummary/context/arrangements",
+                    get(slow),
+                )
+                .route("/api/transaction-manager/client-api/v3/transactions", get(slow)),
+        )
+        .await;
+        assert!(bank.history(&cx).await?.is_empty());
+        // Or the bank logs out after 5 minutes.
+        let tab = bank.tab.take().unwrap();
+        assert_eq!(tab.eval("sessionStorage.active").await?, "1");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn asks_the_bank_for_new_transfers_first() -> Result<()> {
+        let (mut cx, _dir) = context(GateType::Techcombank);
+        cx.config.account = "123 456".into();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let seen = asked.clone();
+        let mut bank = Techcombank::new();
+        bank.base = serve(
+            Router::new()
+                .route("/dashboard", get(|| async { Html("<script>sessionStorage.access_token='one'</script>") }))
+                .route(REFRESH, post(move |Json(body): Json<Value>| async move {
+                    assert_eq!(body, json!({"externalArrangementIds":["123456"]}));
+                    seen.fetch_add(1, SeqCst);
+                }))
+                .route("/api/arrangement-manager/client-api/v2/productsummary/context/arrangements", get(|| async {
+                    Json(json!([{"id":"a","BBAN":"123456"}]))
+                }))
+                .route("/api/transaction-manager/client-api/v3/transactions", get(move || async move {
+                    // As old as the last time someone asked.
+                    let rows = asked.load(SeqCst);
+                    Json(json!(vec![json!({"id":"t","type":"CRDT","arrangementId":"a","creationTime":"2026-06-13T03:15:00","transactionAmountCurrency":{"amount":1}}); rows]))
+                })),
+        )
+        .await;
+        assert_eq!(bank.history(&cx).await?.len(), 1);
+        assert_eq!(bank.history(&cx).await?.len(), 2);
         Ok(())
     }
 
@@ -476,6 +575,22 @@ mod tests {
         bank.base = serve(Router::new().route("/dashboard", get(|| async { Html(PAGE) }))).await;
         let error = bank.prepare(&cx).await.unwrap_err();
         assert!(error.is::<LoginRefused>(), "{error:#}");
+
+        let unregistered = PAGE.replace(
+            "Tên đăng nhập hoặc mật khẩu không đúng",
+            "Vui lòng tải xuống, đăng ký Techcombank Mobile và đăng nhập lại.",
+        );
+        let page = get(move || async move { Html(unregistered) });
+        let (cx, _dir) = context(GateType::Techcombank);
+        let mut other = Techcombank::new();
+        other.base = serve(Router::new().route("/dashboard", page)).await;
+        let error = other.prepare(&cx).await.unwrap_err();
+        assert!(
+            error.to_string().contains("đăng ký Techcombank Mobile"),
+            "{error:#}"
+        );
+        // The password was right, so this only makes a pause.
+        assert!(!error.downcast_ref::<LoginRefused>().unwrap().for_good);
 
         // The owner, who types it in the window, may try again there.
         let (mut cx, _dir) = context(GateType::Techcombank);
