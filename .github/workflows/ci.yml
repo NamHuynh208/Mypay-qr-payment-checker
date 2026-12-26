@@ -144,7 +144,7 @@ jobs:
           if (Test-Path 'C:\Program Files\LLVM\bin') {
             echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
           }
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - run: cargo build --locked --bin mypay
       - name: npm package
         run: npm test

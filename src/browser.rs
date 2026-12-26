@@ -698,7 +698,16 @@ pub(crate) mod tests {
             let path = temp.path().join(name);
             fs::create_dir(&path).unwrap();
             if is_old {
-                fs::File::open(&path).unwrap().set_modified(old).unwrap();
+                let mut options = fs::File::options();
+                options.read(true);
+                // Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS, and lets its time be
+                // changed only with FILE_WRITE_ATTRIBUTES.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    options.custom_flags(0x0200_0000).access_mode(0x0100);
+                }
+                options.open(&path).unwrap().set_modified(old).unwrap();
             }
             path
         };
