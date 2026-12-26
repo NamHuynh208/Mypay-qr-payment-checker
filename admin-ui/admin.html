@@ -765,6 +765,11 @@
                 <option value="TIMO">Timo</option>
               </select>
             </label>
+            <p class="wide muted small hidden" id="bank-hint"></p>
+            <details class="wide bank-guide hidden" id="bank-guide">
+              <summary>Show me step by step, with pictures</summary>
+              <ol id="guide-steps"></ol>
+            </details>
             <label
               ><span id="bank-login-id-label">Username</span>
               <input
@@ -823,7 +828,6 @@
               a stranger into a bank page.
             </p>
           </details>
-          <p class="muted small hidden" id="bank-hint"></p>
           <label class="check">
             <input name="enabled" type="checkbox" checked />
             <span id="bank-enabled-label"

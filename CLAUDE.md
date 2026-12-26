@@ -216,6 +216,9 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
   `POST /mcp`.
 - `public/prefs.js`: language, theme and refresh interval, kept in `localStorage` and applied
   before the page is drawn. The server puts `public/vi.json` in front of it.
+- `public/guide/*.svg`: the pictures of the step by step guides in the **Add bank** dialog (`bankGuides` in
+  `public/admin.js`), also used by `docs/banks.md`. One sheet per bank, 3 x 2 pictures of 280 x 210, drawn
+  with made-up data: no screenshots of a real account.
 - `admin-ui/*`, `public/*`: the dashboard, the login page and the queue page
   `/admin/queues` (uses `GET /api/admin/jobs` and `POST /api/admin/jobs/:kind/:id/retry`).
 - `site/`: the documentation site. `bash site/build.sh` builds `docs/` with mdBook into `site/out`

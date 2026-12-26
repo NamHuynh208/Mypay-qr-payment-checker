@@ -163,7 +163,7 @@ Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật 
 | TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, dashboard lấy giúp được                    |
 | ACB                   | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
 | MB Bank               | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
-| Techcombank           | Chỉ với dữ liệu mẫu                          | Duyệt đăng nhập trong ứng dụng điện thoại             |
+| Techcombank           | Đăng nhập thật và nhận khoản chuyển thật     | Duyệt đăng nhập trong ứng dụng điện thoại             |
 | VPBank                | Chỉ với dữ liệu mẫu                          | Mã chia sẻ biến động số dư, không cần mật khẩu        |
 | VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |
 | Timo                  | Chỉ với dữ liệu mẫu                          | OTP lần đầu; chặn IP của một số server nước ngoài     |

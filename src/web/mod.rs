@@ -40,6 +40,7 @@ const ADMIN_HTML: &str = include_str!("../../admin-ui/admin.html");
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml; charset=utf-8";
 
 struct Web {
     app: Arc<App>,
@@ -176,6 +177,12 @@ impl Web {
                 file(headers, JS, include_str!("../../public/admin.js"))
             }
             ("GET", ["prefs.js"] | ["demo", "prefs.js"]) => file(headers, JS, PREFS_JS),
+            ("GET", ["guide", "techcombank.svg"] | ["demo", "guide", "techcombank.svg"]) => {
+                file(headers, SVG, include_str!("../../public/guide/techcombank.svg"))
+            }
+            ("GET", ["guide", "vietcombank.svg"] | ["demo", "guide", "vietcombank.svg"]) => {
+                file(headers, SVG, include_str!("../../public/guide/vietcombank.svg"))
+            }
             ("GET", ["login.js"]) => file(headers, JS, include_str!("../../public/login.js")),
             ("GET", ["queues.js"]) => file(headers, JS, include_str!("../../public/queues.js")),
             ("GET", ["demo", "kit.js"]) => file(headers, JS, include_str!("../../public/demo/kit.js")),

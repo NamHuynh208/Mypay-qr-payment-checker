@@ -68,7 +68,8 @@ Check that:
 - `login_id` and `password` are correct if Mypay runs headless or on a server.
 - `account` is the receiving account in Techcombank.
 - `TECHCOMBANK_LOGIN_TIMEOUT_MS` gives you enough time to approve on your phone.
-- After a session expires, you approve the new login request in Techcombank Mobile. Mypay sends it by itself when `login_id` and `password` are set.
+- If no request reaches your phone, log in at `onlinebanking.techcombank.com.vn` yourself. When the page asks you to download and register Techcombank Mobile, this login is not registered in the app on your phone. Most often `login_id` is the phone number instead of the **Tên tài khoản** (account name): see [where to find it](banks.md#techcombank).
+- After a session expires, you approve the new login request in Techcombank Mobile. Mypay sends it by itself when `login_id` and `password` are set. Update the app to its newest version and open it first: the request ends after about 2 minutes. If you missed it, save the bank again to get a new one at once.
 
 ## A transaction does not show up
 

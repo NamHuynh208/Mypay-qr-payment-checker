@@ -86,9 +86,20 @@ gateways:
     get_transaction_count_limit: 100
 ```
 
-`device_id` and `user_agent` must come from the same browser, verified by Vietcombank. Mypay uses that User-Agent for the captcha, the login and the history.
+`login_id` is the phone number you registered with VCB Digibank. `device_id` and `user_agent` must come from the same browser, verified by Vietcombank. Mypay uses that User-Agent for the captcha, the login and the history.
 
-On the dashboard, press **Get the Device ID for me** while adding the bank. Mypay opens a browser window on its computer: log in there, complete the OTP or Safe OTP step and choose to save the browser, then save the bank on the dashboard. Mypay fills in the `device_id` and `user_agent` of that window. This needs a screen, so not with Docker or on a server.
+On the dashboard, the **Add bank** dialog shows these steps when you press **Show me step by step, with pictures**:
+
+![Six steps: open the window, log in, enter the OTP, save the browser, save the bank, or use the Console on a server](../public/guide/vietcombank.svg)
+
+1. Press **Get the Device ID for me**. Mypay opens a browser window on its computer. This needs a screen, so with Docker or on a server open <https://vcbdigibank.vietcombank.com.vn/auth> in your own browser instead.
+2. Log in there with your registered phone number.
+3. Enter the OTP if Vietcombank asks for it. If it comes from the VCB Digibank app, update that app to its newest version first.
+4. When asked to save the browser, press **Lưu** (Save).
+5. Save the bank on the dashboard. Mypay fills in the `device_id` and `user_agent` of that window.
+6. Only with Docker or on a server: get the `device_id` by hand, as described below.
+
+If Vietcombank says that web logins are off, turn them on in the VCB Digibank app first.
 
 To get the `device_id` by hand:
 
@@ -219,6 +230,21 @@ gateways:
 ```
 
 Mypay opens the Techcombank login in Chrome or Chromium, fills in the username and password, then waits for you to approve the request in Techcombank Mobile. It then reads the history through the bank's web API and keeps the incoming (`CRDT`) transactions of the configured account. The browser profile is kept in `.browser-data/techcombank-<gateway name>`.
+
+Your `login_id` is not your phone number. The **Add bank** dialog shows how to find it and how to approve the login when you press **Show me step by step, with pictures**:
+
+![Six steps in the Techcombank Mobile app: from the menu to the account name, then allowing the login](../public/guide/techcombank.svg)
+
+1. Update the Techcombank Mobile app to its newest version, open it and tap the circle with your initials.
+2. Choose **Cài đặt** (Settings).
+3. Choose **Thông tin cá nhân** (Personal information).
+4. Use **Tên tài khoản** (account name) as `login_id`. `password` is the one of the app.
+5. Keep the app open and save the bank in Mypay. Tap the message that appears in the app.
+6. Press **Cho phép đăng nhập** (allow the login).
+
+The request ends after about 2 minutes. Mypay then waits 5 minutes before it sends a new one, and longer each time you miss it; save the bank again to get one at once. You approve a login each time Mypay restarts or you save this bank.
+
+The bank's page logs out after 5 minutes without a hand on it, so Mypay scrolls it a little at every scan. Keep **Scan all the time** on, with an interval under 5 minutes, or you have to approve a new login again and again. The session then stays open on this machine: whoever controls the machine can look into your account.
 
 If you do not want to store the password, run Mypay outside Docker on a machine with a display (`TECHCOMBANK_HEADLESS=false`) and remove the `login_id` and `password` lines completely, rather than leaving them as `''`. Mypay then opens the browser and you log in yourself.
 

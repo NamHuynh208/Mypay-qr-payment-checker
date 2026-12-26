@@ -86,9 +86,20 @@ gateways:
     get_transaction_count_limit: 100
 ```
 
-`device_id` và `user_agent` phải lấy từ cùng một trình duyệt đã được Vietcombank xác thực. Mypay dùng User-Agent đó cho captcha, đăng nhập và lịch sử.
+`login_id` là số điện thoại bạn đăng ký VCB Digibank. `device_id` và `user_agent` phải lấy từ cùng một trình duyệt đã được Vietcombank xác thực. Mypay dùng User-Agent đó cho captcha, đăng nhập và lịch sử.
 
-Trên dashboard, khi thêm ngân hàng hãy bấm **Lấy Device ID giúp tôi**. Mypay mở một cửa sổ trình duyệt trên máy đang chạy nó: đăng nhập ở đó, hoàn tất bước OTP hoặc Safe OTP và chọn lưu trình duyệt, rồi bấm lưu ngân hàng trên dashboard. Mypay tự điền `device_id` và `user_agent` của cửa sổ đó. Cách này cần máy có màn hình, nên không dùng được với Docker hay máy chủ.
+Trên dashboard, hộp thoại **Thêm ngân hàng** hiện các bước này khi bạn bấm **Xem hướng dẫn từng bước có hình**:
+
+![Sáu bước: mở cửa sổ, đăng nhập, nhập OTP, lưu trình duyệt, lưu ngân hàng, hoặc dùng Console khi chạy trên server](../../public/guide/vietcombank.svg)
+
+1. Bấm **Lấy Device ID giúp tôi**. Mypay mở một cửa sổ trình duyệt trên máy đang chạy nó. Cách này cần máy có màn hình, nên với Docker hoặc server, hãy tự mở <https://vcbdigibank.vietcombank.com.vn/auth> bằng trình duyệt của bạn.
+2. Đăng nhập ở đó bằng số điện thoại bạn đã đăng ký.
+3. Nhập mã OTP nếu Vietcombank hỏi. Nếu lấy mã từ app VCB Digibank, hãy cập nhật app đó lên bản mới nhất trước.
+4. Khi được hỏi lưu trình duyệt, bấm **Lưu**.
+5. Lưu ngân hàng trên dashboard. Mypay tự điền `device_id` và `user_agent` của cửa sổ đó.
+6. Chỉ khi dùng Docker hoặc server: tự lấy `device_id` theo hướng dẫn bên dưới.
+
+Nếu Vietcombank báo đăng nhập trên web đang tắt, hãy bật mục đó trong ứng dụng VCB Digibank trước.
 
 Cách tự lấy `device_id`:
 
@@ -219,6 +230,21 @@ gateways:
 ```
 
 Mypay mở trang đăng nhập Techcombank trong Chrome hoặc Chromium, điền tên đăng nhập và mật khẩu, rồi chờ bạn duyệt trong Techcombank Mobile. Sau đó Mypay đọc lịch sử qua API web của ngân hàng và giữ lại các giao dịch tiền vào (`CRDT`) của tài khoản đã cài. Hồ sơ trình duyệt được lưu trong `.browser-data/techcombank-<tên gateway>`.
+
+`login_id` không phải số điện thoại. Hộp thoại **Thêm ngân hàng** chỉ cách lấy và cách duyệt đăng nhập khi bạn bấm **Xem hướng dẫn từng bước có hình**:
+
+![Sáu bước trong ứng dụng Techcombank Mobile: từ menu tới tên tài khoản, rồi cho phép đăng nhập](../../public/guide/techcombank.svg)
+
+1. Cập nhật ứng dụng Techcombank Mobile lên bản mới nhất, mở ứng dụng rồi bấm vào vòng tròn có chữ viết tắt tên bạn.
+2. Chọn **Cài đặt**.
+3. Chọn **Thông tin cá nhân**.
+4. Dùng **Tên tài khoản** làm `login_id`. `password` là mật khẩu của ứng dụng.
+5. Để ứng dụng mở sẵn rồi lưu ngân hàng trong Mypay. Bấm vào thông báo hiện trong ứng dụng.
+6. Bấm **Cho phép đăng nhập**.
+
+Yêu cầu hết hạn sau khoảng 2 phút. Khi đó Mypay chờ 5 phút mới gửi yêu cầu mới, và mỗi lần bạn lỡ thì chờ lâu hơn; lưu lại ngân hàng để nhận yêu cầu mới ngay. Mỗi lần Mypay khởi động lại hoặc bạn lưu ngân hàng này, bạn phải duyệt lại.
+
+Trang của ngân hàng tự đăng xuất sau 5 phút không có ai thao tác, nên Mypay cuộn nhẹ trang ở mỗi lần quét. Hãy bật **Quét liên tục** với tần suất dưới 5 phút, nếu không bạn sẽ phải duyệt đăng nhập lại nhiều lần. Khi đó phiên đăng nhập luôn mở trên máy này: ai điều khiển được máy thì xem được tài khoản của bạn.
 
 Nếu không muốn lưu mật khẩu, hãy chạy Mypay ngoài Docker trên máy có màn hình (`TECHCOMBANK_HEADLESS=false`) và xóa hẳn dòng `login_id` và `password`, đừng để `''`. Mypay sẽ mở trình duyệt để bạn tự đăng nhập.
 

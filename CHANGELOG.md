@@ -4,6 +4,10 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+### Added
+
+- The **Add bank** dialog shows step by step, with pictures, how to connect Vietcombank and Techcombank. The guides have the same steps.
+
 ### Fixed
 
 - When Techcombank says that the login is not registered in Techcombank Mobile, the dashboard shows that at once. Mypay used to wait for an approval that could not come.

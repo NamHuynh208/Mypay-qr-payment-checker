@@ -105,7 +105,7 @@ gateways:
   techcombank_1:
     type: 'TECHCOMBANK'
     enabled: true
-    login_id: 'USERNAME'
+    login_id: 'USERNAME' # "Tên tài khoản" in the app, not your phone number
     password: 'PASSWORD'
     account: 'ACCOUNT_NUMBER'
     account_name: 'ACCOUNT HOLDER'

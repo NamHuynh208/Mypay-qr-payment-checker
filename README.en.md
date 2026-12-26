@@ -163,7 +163,7 @@ No bank has been tested from a real transfer all the way to a webhook yet. Send 
 | TPBank                | Sample data only                              | Device ID, which the dashboard can get for you         |
 | ACB                   | Sample data only                              | You type the captcha, or your own captcha service      |
 | MB Bank               | Sample data only                              | You type the captcha, or your own captcha service      |
-| Techcombank           | Sample data only                              | Login approval in the mobile app                       |
+| Techcombank           | Real login and a real incoming transfer       | Login approval in the mobile app                       |
 | VPBank                | Sample data only                              | Balance-change share code, no bank password            |
 | VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |
 | Timo                  | Sample data only                              | OTP the first time; blocks some foreign server IPs     |

@@ -68,7 +68,8 @@ Kiểm tra:
 - `login_id` và `password` đúng, nếu Mypay chạy ẩn hoặc trên server.
 - `account` là tài khoản nhận tiền ở Techcombank.
 - `TECHCOMBANK_LOGIN_TIMEOUT_MS` đủ thời gian để bạn duyệt trên điện thoại.
-- Khi phiên hết hạn, bạn duyệt yêu cầu đăng nhập mới trong Techcombank Mobile. Mypay tự gửi yêu cầu này nếu đã đặt `login_id` và `password`.
+- Nếu điện thoại không nhận được yêu cầu nào, hãy tự đăng nhập ở `onlinebanking.techcombank.com.vn`. Trang bảo tải xuống và đăng ký Techcombank Mobile nghĩa là tài khoản này chưa được đăng ký trong ứng dụng trên điện thoại. Thường là do `login_id` đang là số điện thoại thay vì **Tên tài khoản**: xem [cách lấy](banks.md#techcombank).
+- Khi phiên hết hạn, bạn duyệt yêu cầu đăng nhập mới trong Techcombank Mobile. Mypay tự gửi yêu cầu này nếu đã đặt `login_id` và `password`. Hãy cập nhật ứng dụng lên bản mới nhất và mở sẵn, vì yêu cầu hết hạn sau khoảng 2 phút. Nếu lỡ, hãy lưu lại ngân hàng để nhận yêu cầu mới ngay.
 
 ## Không thấy giao dịch
 

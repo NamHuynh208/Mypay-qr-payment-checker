@@ -25,6 +25,8 @@ const bankNames = {
   TEST: [t('Simulated'), 'TEST'],
 };
 const bankHints = {
+  VCBBANK: t('The username is the phone number you registered with VCB Digibank. Mypay also needs the Device ID of a browser you have saved at Vietcombank.'),
+  TECHCOMBANK: t('The username is not your phone number. Keep “Scan all the time” on in Settings, or Techcombank logs out after 5 minutes.'),
   VPBANK:
     t('In the VPBank NEO app, turn on balance-change sharing and get the share code and PIN. No bank password needed.'),
   BIDV: t('The username is your phone number. After saving, press “Connect”. Opening the BIDV app on your phone ends this session.'),
@@ -36,6 +38,31 @@ const bankHints = {
 const captchaHints = {
   MBBANK: t('After saving, you type the captcha yourself. Do it again when MB Bank ends the session or Mypay restarts.'),
   ACBBANK: t('After saving, you type the captcha yourself, and a SafeKey the first time. Do it again when ACB ends the session or Mypay restarts.'),
+};
+// Each sheet in public/guide/ holds the pictures of its steps, 3 in a row and 2 rows.
+const bankGuides = {
+  VCBBANK: {
+    pictures: 'vietcombank',
+    steps: [
+      t('Press “Get the Device ID for me” below. A Vietcombank window opens on the computer that runs Mypay. With Docker or on a server, open vcbdigibank.vietcombank.com.vn in your own browser instead.'),
+      t('Log in there. The username is your registered phone number.'),
+      t('Enter the OTP if Vietcombank asks for it. If it comes from the VCB Digibank app, update that app to its newest version first.'),
+      t('When asked to save the browser, press “Lưu” (Save).'),
+      t('Come back here. Mypay has taken the Device ID and User-Agent from that window. Fill in the other fields and save.'),
+      t('Only with Docker or on a server: on the Vietcombank page, press F12, open Console and paste the command from “Or get the Device ID by hand” below. Copy the code it shows into the Device ID field.'),
+    ],
+  },
+  TECHCOMBANK: {
+    pictures: 'techcombank',
+    steps: [
+      t('Update the Techcombank Mobile app to its newest version, open it and tap the circle with your initials.'),
+      t('Choose “Cài đặt” (Settings).'),
+      t('Choose “Thông tin cá nhân” (Personal information).'),
+      t('Enter the “Tên tài khoản” (account name) shown there as the username here. The password is the one of the app.'),
+      t('Keep the app open and save the bank here. Then tap the message that appears in the app.'),
+      t('Press “Cho phép đăng nhập” (Allow the login) within 2 minutes. You do this again each time Mypay restarts or you save this bank.'),
+    ],
+  },
 };
 // How to read the id of a browser the bank already trusts.
 const deviceHelp = {
@@ -595,6 +622,16 @@ function updateBankFields(setDefaultBankId = true) {
   const hint = bankHints[type] || (ownerTypesCaptcha && captchaHints[type]);
   $('#bank-hint').textContent = hint || '';
   $('#bank-hint').classList.toggle('hidden', !hint);
+  const guide = bankGuides[type];
+  $('#bank-guide').open = false;
+  $('#bank-guide').classList.toggle('hidden', !guide);
+  if (guide)
+    $('#guide-steps').innerHTML = guide.steps
+      .map(
+        (step, index) =>
+          `<li><div class="guide-picture" style="background-image: url(guide/${guide.pictures}.svg); background-position: ${(index % 3) * 50}% ${Math.floor(index / 3) * 100}%"></div>${escapeHtml(step)}</li>`,
+      )
+      .join('');
   const help = deviceHelp[type];
   $('#device-help').classList.toggle('hidden', !help);
   if (help) {

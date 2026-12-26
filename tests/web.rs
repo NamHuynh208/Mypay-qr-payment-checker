@@ -346,6 +346,10 @@ async fn pages_and_files() {
         ("/demo/admin.js", "text/javascript"),
         ("/demo/kit.js", "text/javascript"),
         ("/demo/demo.js", "text/javascript"),
+        ("/guide/techcombank.svg", "image/svg+xml"),
+        ("/guide/vietcombank.svg", "image/svg+xml"),
+        ("/demo/guide/techcombank.svg", "image/svg+xml"),
+        ("/demo/guide/vietcombank.svg", "image/svg+xml"),
     ] {
         let file = server.anonymous("GET", path).await;
         assert_eq!(file.status, 200, "{path}");
