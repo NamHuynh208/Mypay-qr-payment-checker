@@ -9,7 +9,8 @@ The structure of Mypay and the technical rules to know before changing it.
 - HTTP client with Chrome's TLS fingerprint: `wreq` (`src/http.rs`). Bots use
   `plain_client()` without it, because Discord rejects it.
 - Browser automation (MB Bank, ACB, Techcombank): `chromiumoxide` (`src/browser.rs`)
-  with an installed Chrome, Chromium or Edge (or `CHROME_PATH`).
+  with an installed Chrome, Chromium or Edge (or `CHROME_PATH`). `turn_off_leak_check()` keeps Google
+  Chrome from checking the password: its warning takes every click on the page.
 - VCB captcha: `tract-onnx` with the model `assets/vcb_captcha.onnx`, embedded in the binary.
 - Storage and queue: SQLite through `rusqlite` (`config/mypay.db`, `src/db.rs`).
 - Web assets (`admin-ui/`, `public/`) and `mcp_tools.json` are embedded in the

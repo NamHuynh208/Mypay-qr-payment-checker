@@ -103,6 +103,25 @@ pub(crate) fn create_private(folder: &Path, recursive: bool) -> std::io::Result<
     builder.recursive(recursive).create(folder)
 }
 
+/// Google Chrome asks Google whether a password it saw has leaked. If so, a box of its own opens,
+/// and the page no longer gets any click.
+fn turn_off_leak_check(profile: &Path) -> std::io::Result<()> {
+    let folder = profile.join("Default");
+    let file = folder.join("Preferences");
+    let mut settings: Value = fs::read(&file)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .filter(|settings: &Value| settings["profile"].is_object())
+        .unwrap_or_else(|| json!({ "profile": {} }));
+    let leak_check = &mut settings["profile"]["password_manager_leak_detection"];
+    if *leak_check == false {
+        return Ok(());
+    }
+    *leak_check = false.into();
+    fs::create_dir_all(&folder)?;
+    fs::write(file, settings.to_string())
+}
+
 impl Profile {
     /// None while another browser uses the profile.
     fn new(cx: &GateContext) -> Result<Option<Self>> {
@@ -130,6 +149,7 @@ impl Profile {
         let path = &profile.path;
         create_private(path, !temporary)?;
         ensure!(!path.is_symlink(), "Invalid browser folder");
+        turn_off_leak_check(path)?;
         #[cfg(target_os = "linux")]
         {
             let lock = path.join("SingletonLock");
@@ -684,6 +704,28 @@ pub(crate) mod tests {
         sleep(Duration::from_millis(1500)).await;
         tab.goto(&format!("{base}/late"), 30).await.unwrap();
         assert_eq!(answer.await.unwrap(), "here");
+    }
+
+    #[test]
+    fn chrome_does_not_check_passwords_for_leaks() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("Default/Preferences");
+        let settings = || -> Value {
+            drop(Profile::claim(temp.path().into(), false).unwrap().unwrap());
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap()
+        };
+        let off = json!({ "profile": { "password_manager_leak_detection": false } });
+        assert_eq!(settings(), off);
+        // Chrome keeps its own settings in the same file.
+        fs::write(
+            &file,
+            r#"{"a":1,"profile":{"name":"x","password_manager_leak_detection":true}}"#,
+        )
+        .unwrap();
+        let kept = json!({ "a": 1, "profile": { "name": "x", "password_manager_leak_detection": false } });
+        assert_eq!(settings(), kept);
+        fs::write(&file, "{").unwrap();
+        assert_eq!(settings(), off);
     }
 
     #[test]

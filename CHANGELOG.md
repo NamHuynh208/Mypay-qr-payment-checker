@@ -2,12 +2,6 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
-
-### Fixed
-
-- The tab of the browser shows the logo of Mypay.
-
 ## [0.2.2] - 2026-12-26
 
 ### Changed
@@ -17,6 +11,8 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 ### Fixed
 
 - The first login to ACB on a new device could fail when Mypay pressed a button while the bank's page was still loading.
+- The login to ACB on a new device failed when Google Chrome found the password in a list of leaked ones: Chrome opened a box of its own, which took every click on the page. The browser of Mypay no longer asks Google about the passwords of the banks.
+- The tab of the browser shows the logo of Mypay.
 
 ## [0.2.1] - 2026-12-26
 
