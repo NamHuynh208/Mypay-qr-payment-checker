@@ -22,13 +22,17 @@ pub mod vcb_crypto;
 pub mod vietinbank;
 pub mod vpbank;
 
+use crate::browser::create_private;
 use crate::captcha::CaptchaSolver;
+use crate::payment_config::write_private;
 use crate::proxy::ProxyConfig;
 use crate::settings::Settings;
 use crate::types::{GateType, Payment};
 use async_trait::async_trait;
 use config::GateConfig;
 use login::Owner;
+use serde::{de::DeserializeOwned, Serialize};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// What a bank gets for one operation.
@@ -120,6 +124,26 @@ pub trait Bank: Send {
     }
 }
 
+fn device_file(cx: &GateContext, bank: &str) -> PathBuf {
+    // Names written by hand may hold these. They must lead neither to another folder nor to
+    // the file of another gateway.
+    let name = cx.config.name.replace('%', "%25").replace('/', "%2F");
+    let name = name.replace('\\', "%5C").replace(':', "%3A");
+    cx.settings.browser_data_dir.join(format!("{bank}-{name}.json"))
+}
+
+/// What the bank knows this device by. None when nothing usable is saved: the bank then asks the
+/// owner again.
+fn load_device<T: DeserializeOwned>(cx: &GateContext, bank: &str) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(device_file(cx, bank)).ok()?).ok()
+}
+
+fn save_device(cx: &GateContext, bank: &str, device: &impl Serialize) -> anyhow::Result<()> {
+    create_private(&cx.settings.browser_data_dir, true)?;
+    write_private(&device_file(cx, bank), &serde_json::to_vec(device)?)?;
+    Ok(())
+}
+
 /// None for the simulator, which the manager handles itself.
 pub fn create_bank(config: &GateConfig) -> Option<Box<dyn Bank>> {
     Some(match config.gate_type {
@@ -132,7 +156,7 @@ pub fn create_bank(config: &GateConfig) -> Option<Box<dyn Bank>> {
         GateType::Vietinbank => Box::new(vietinbank::VietinBank::new()),
         GateType::Bidv => Box::new(bidv::Bidv::new()),
         GateType::Ocb => Box::new(ocb::Ocb::new()),
-        GateType::Timo => Box::new(timo::Timo::new(config)),
+        GateType::Timo => Box::new(timo::Timo::new()),
         GateType::Test => return None,
     })
 }

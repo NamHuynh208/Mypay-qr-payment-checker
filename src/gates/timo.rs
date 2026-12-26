@@ -1,7 +1,7 @@
-use super::config::GateConfig;
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{refused, Bank, GateContext};
+use super::{load_device, refused, save_device, Bank, GateContext};
 use crate::http;
+use crate::settings::random_hex;
 use crate::types::{js_string, parse_vn_strict, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Result};
 use async_trait::async_trait;
@@ -27,7 +27,7 @@ struct Session {
 
 pub struct Timo {
     base: String,
-    /// Stable, so Timo keeps trusting this device after the first OTP.
+    /// Empty before the first login. Whoever knows it and the password needs no OTP.
     device_id: String,
     context_id: String,
     session: Option<Session>,
@@ -46,16 +46,36 @@ fn reason(result: &Value) -> String {
 }
 
 impl Timo {
-    pub fn new(config: &GateConfig) -> Self {
-        let login_id = config.login_id.as_deref().unwrap_or_default();
-        let device_id = sha256(&format!("mypay:{}:{login_id}", config.name))[..32].to_string();
-        let context = sha256(&format!("WEB.{device_id}.{APP_VERSION}"));
+    pub fn new() -> Self {
         Self {
             base: "https://app2.timo.vn".into(),
-            context_id: format!("{context}.{}", uuid::Uuid::new_v4()),
-            device_id,
+            device_id: String::new(),
+            context_id: String::new(),
             session: None,
         }
+    }
+
+    fn set_device(&mut self, device_id: String) {
+        let context = sha256(&format!("WEB.{device_id}.{APP_VERSION}"));
+        self.context_id = format!("{context}.{}", uuid::Uuid::new_v4());
+        self.device_id = device_id;
+    }
+
+    /// The same for every login, so Timo keeps trusting this device after the first OTP.
+    fn prepare_device(&mut self, cx: &GateContext) -> Result<()> {
+        if self.device_id.is_empty() {
+            let saved = load_device(cx, "timo").filter(|id: &String| !id.is_empty());
+            let device_id = match saved {
+                Some(device_id) => device_id,
+                None => {
+                    let device_id = random_hex(16);
+                    save_device(cx, "timo", &device_id)?;
+                    device_id
+                }
+            };
+            self.set_device(device_id);
+        }
+        Ok(())
     }
 
     async fn post(
@@ -90,6 +110,7 @@ impl Timo {
     }
 
     async fn sign_in(&mut self, cx: &GateContext, owner: Option<&Owner>) -> Result<()> {
+        self.prepare_device(cx)?;
         let device = format!("{}{SIGNATURE}", self.device_id);
         let device = ("x-timo-devicereg", device.as_str());
         let password = cx.config.password.as_deref().unwrap_or_default();
@@ -248,10 +269,11 @@ mod tests {
     #[tokio::test]
     async fn behaves_like_node() {
         golden::replay("timo", None, |base, config| {
-            Box::new(Timo {
-                base,
-                ..Timo::new(config)
-            })
+            let mut bank = Timo { base, ..Timo::new() };
+            // Node computed the id from these two.
+            let login_id = config.login_id.as_deref().unwrap();
+            bank.set_device(sha256(&format!("mypay:{}:{login_id}", config.name))[..32].into());
+            Box::new(bank)
         })
         .await;
     }
@@ -275,10 +297,34 @@ mod tests {
                 token: "token".into(),
                 device_key: "key".into(),
             }),
-            ..Timo::new(&cx.config)
+            ..Timo::new()
         };
         assert!(bank.history(&cx).await.is_err());
         assert!(bank.has_session());
+    }
+
+    #[test]
+    fn every_gateway_keeps_a_random_device() {
+        let device = |cx: &GateContext| {
+            let mut bank = Timo::new();
+            bank.prepare_device(cx).unwrap();
+            bank.device_id
+        };
+        let (mut cx, dir) = crate::browser::tests::context(GateType::Timo);
+        let first = device(&cx);
+        assert!(first.len() == 32 && first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(device(&cx), first);
+
+        // As after a crash while it was written.
+        let file = dir.path().join(format!("timo-{}.json", cx.config.name));
+        std::fs::write(file, "").unwrap();
+        let second = device(&cx);
+        assert_ne!(second, first);
+        assert_eq!(device(&cx), second);
+
+        cx.config.name = "../other".into();
+        assert_ne!(device(&cx), second);
+        assert!(dir.path().join("timo-..%2Fother.json").exists());
     }
 
     #[tokio::test]
@@ -288,7 +334,7 @@ mod tests {
         let answer = || async { Json(json!({"code": 200, "data": {"timoDeviceId": "key"}})) };
         let mut bank = Timo {
             base: crate::browser::tests::serve(Router::new().route("/login", post(answer))).await,
-            ..Timo::new(&cx.config)
+            ..Timo::new()
         };
         assert!(bank.login(&cx, &Owner::default()).await.is_err());
         assert!(!bank.has_session());

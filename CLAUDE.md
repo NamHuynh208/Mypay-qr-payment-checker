@@ -341,7 +341,7 @@ is not a credential.
   parallel. The approved device is stored in `.browser-data/bidv-<name>.json`. The captcha
   request must send `Accept: image/*`.
 - Timo (`src/gates/timo.rs`): `APP_VERSION` must match the Timo web app, otherwise it
-  answers code 6777.
+  answers code 6777. The random id of the trusted device is stored in `.browser-data/timo-<name>.json`.
 
 ## Configuration invariants
 
@@ -393,7 +393,8 @@ When adding a field:
 
 - Never commit `config/config.yml`, `config/mypay.env`, `config/mypay.db` or `.browser-data`.
 - Never log passwords, tokens, cookies, SafeKeys, OTPs, the full configuration or URLs that
-  contain secrets (use `error.without_uri()` on `wreq` errors).
+  contain secrets (use `error.without_uri()` on `wreq` errors). `may_log()` (`src/main.rs`) keeps
+  the messages to Chrome out of the log.
 - The server listens on `127.0.0.1` unless `MYPAY_HOST` is set (the Docker image sets `0.0.0.0`).
 - `scripts/docker-entrypoint.sh` starts the container as root, gives `config/` and `.browser-data/`
   to a normal user and runs Mypay as that user. It sets `CHROME_SANDBOX=false` where Docker does

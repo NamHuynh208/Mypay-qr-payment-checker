@@ -265,7 +265,7 @@ Các gateway này làm theo API web của ngân hàng và chưa được thử v
 - **VietinBank, BIDV, OCB, Timo:** lưu ngân hàng, bấm **Kết nối**, rồi nhập captcha hoặc OTP hay duyệt trong ứng dụng. Các gateway này không tự đăng nhập khi quét, nên không thể làm khóa tài khoản vì đăng nhập sai. Riêng Timo tự đăng nhập lại đúng một lần khi phiên kết thúc và thiết bị đã được tin cậy. Nếu lúc đó chính Timo không trả lời, Mypay thử lại ở lần quét sau.
 - Sau khi kết nối, Mypay quét mỗi 2 phút để giữ phiên. Phiên nằm trong bộ nhớ: bấm **Kết nối** lại sau khi khởi động lại hoặc sửa gateway.
 - **BIDV:** `login_id` là số điện thoại của bạn. Mở ứng dụng BIDV sẽ kết thúc phiên web. Trình duyệt đã duyệt được nhớ trong `.browser-data/bidv-<tên>.json`.
-- **Timo:** chặn IP của một số nhà cung cấp đám mây (Oracle Cloud bị HTTP 403), nên Mypay phải chạy ở mạng không bị chặn.
+- **Timo:** chặn IP của một số nhà cung cấp đám mây (Oracle Cloud bị HTTP 403), nên Mypay phải chạy ở mạng không bị chặn. Thiết bị đã tin cậy được nhớ trong `.browser-data/timo-<tên>.json`.
 
 ## Proxy
 

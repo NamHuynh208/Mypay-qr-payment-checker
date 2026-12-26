@@ -77,6 +77,8 @@ To keep it running without a terminal, stop it and run `cargo run --release -- i
 
 Your data is in the `mypay` folder: `config/` (`config.yml`, `mypay.env`, `mypay.db`) and `.browser-data/`. Keep both private: they hold passwords, transaction history and bank sessions. Run the commands below in that folder.
 
+If other people also have an account on this computer, use Docker for MB Bank, ACB and Techcombank. Without Docker, their programs can reach the Chrome that Mypay controls while it is open.
+
 ### App
 
 | Task                                       | Command               |

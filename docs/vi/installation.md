@@ -77,6 +77,8 @@ Muốn Mypay chạy mà không cần mở cửa sổ lệnh, hãy dừng nó r�
 
 Dữ liệu nằm trong thư mục `mypay`: `config/` (`config.yml`, `mypay.env`, `mypay.db`) và `.browser-data/`. Hãy giữ kín cả hai, vì chúng chứa mật khẩu, lịch sử giao dịch và phiên đăng nhập ngân hàng. Chạy các lệnh dưới đây trong thư mục đó.
 
+Nếu máy này còn có tài khoản của người khác, hãy dùng bản Docker cho MB Bank, ACB và Techcombank. Khi không dùng Docker, chương trình của họ có thể truy cập vào Chrome mà Mypay đang điều khiển trong lúc nó mở.
+
 ### Bản ứng dụng
 
 | Việc cần làm                               | Lệnh                  |

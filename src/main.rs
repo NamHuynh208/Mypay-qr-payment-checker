@@ -2,6 +2,7 @@ use anyhow::{bail, Context};
 use mypay::{app::App, db::Db, embed, payments::Payments, settings, settings::Settings, types::Payment, web};
 use std::process::ExitCode;
 use std::sync::Arc;
+use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 mod service;
 
@@ -69,18 +70,29 @@ fn load_settings() -> anyhow::Result<Settings> {
         .context("Check the .env file (sample: .env.example) and config/mypay.env, then try again")
 }
 
-fn log_to<W>(writer: W, colors: bool)
+/// Mypay types the bank passwords into Chrome, so no RUST_LOG may log what it sends there.
+fn may_log(event: &tracing::Metadata) -> bool {
+    !event.target().starts_with("chromiumoxide") && !event.target().starts_with("tungstenite")
+}
+
+fn logger<W>(filter: EnvFilter, writer: W, colors: bool) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
 {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,chromiumoxide=off,tract=warn".into()),
-        )
+        .with_env_filter(filter)
         .with_writer(writer)
         .with_ansi(colors)
-        .init();
+        .finish()
+        .with(filter_fn(may_log))
+}
+
+fn log_to<W>(writer: W, colors: bool)
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tract=warn".into());
+    logger(filter, writer, colors).init();
 }
 
 fn block_on(future: impl std::future::Future<Output = anyhow::Result<()>>) -> anyhow::Result<()> {
@@ -105,6 +117,11 @@ fn serve(in_background: bool) -> anyhow::Result<()> {
         if app.gates.is_simulator_on() {
             tracing::warn!(
                 "The simulator is on: anyone who can open the dashboard can create fake transactions. Turn it off before selling for real."
+            );
+        }
+        if app.settings.admin_auth_disabled {
+            tracing::warn!(
+                "The dashboard has no login (ADMIN_AUTH_DISABLED=true): anyone who can open it controls your banks. Never let other people reach it."
             );
         }
         let access = &app.settings;
@@ -209,4 +226,25 @@ fn background() -> anyhow::Result<()> {
         tracing::error!("Mypay could not start: {error:#}");
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_logs_what_chrome_is_told() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = std::sync::Mutex::new(file.reopen().unwrap());
+        tracing::subscriber::with_default(
+            logger("trace,chromiumoxide::conn=trace".into(), writer, false),
+            || {
+                tracing::error!(target: "chromiumoxide::conn", "secret");
+                tracing::trace!(target: "tungstenite::protocol", "secret");
+                tracing::trace!("shown");
+            },
+        );
+        let log = std::fs::read_to_string(file.path()).unwrap();
+        assert!(log.contains("shown") && !log.contains("secret"), "{log}");
+    }
 }

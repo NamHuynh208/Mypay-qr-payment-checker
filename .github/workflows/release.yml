@@ -64,8 +64,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           provenance: false
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=docker-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+          # No cache-from: what other workflows leave in one must not end up in a release.
       - env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |

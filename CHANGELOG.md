@@ -4,6 +4,15 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+If you use Timo, press **Connect** after the update and enter one more OTP.
+
+### Security
+
+- Timo: the id by which the bank knows this device is now random. Before, it could be computed from the name of the gateway and the login, so someone who also had the password could log in without an OTP.
+- The log never holds what Mypay sends to Chrome, whatever `RUST_LOG` asks for. With `RUST_LOG=trace` the bank passwords could end up in it.
+- Mypay warns when it starts with `ADMIN_AUTH_DISABLED=true`.
+- The published Docker image is built without a cache that other workflows can write to.
+
 ### Fixed
 
 - On the **Overview** page, large amounts no longer run into the little charts beside them on windows of 1180 to 1440 pixels and on phones.

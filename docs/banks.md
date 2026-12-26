@@ -265,7 +265,7 @@ These gateways follow the banks' web APIs and have not been tried with a real ac
 - **VietinBank, BIDV, OCB, Timo:** save the bank, press **Connect**, then enter the captcha or OTP or approve in the app. These gateways do not log in by themselves while scanning, so failed logins cannot lock your account. Only Timo does it, once, when its session ends and the device is already trusted. If Timo itself does not answer then, Mypay tries again at a later scan.
 - After connecting, Mypay scans every 2 minutes to keep the session alive. Sessions live in memory: press **Connect** again after a restart or after editing the gateway.
 - **BIDV:** `login_id` is your phone number. Opening the BIDV app ends the web session. The approved browser is remembered in `.browser-data/bidv-<name>.json`.
-- **Timo:** blocks the IP addresses of some cloud providers (Oracle Cloud gets HTTP 403), so Mypay must run on a network that is not blocked.
+- **Timo:** blocks the IP addresses of some cloud providers (Oracle Cloud gets HTTP 403), so Mypay must run on a network that is not blocked. The trusted device is remembered in `.browser-data/timo-<name>.json`.
 
 ## Proxies
 

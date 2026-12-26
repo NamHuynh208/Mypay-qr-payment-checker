@@ -1,8 +1,6 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{vcb_crypto, Bank, GateContext};
-use crate::browser::create_private;
+use super::{load_device, save_device, vcb_crypto, Bank, GateContext};
 use crate::http;
-use crate::payment_config::write_private;
 use crate::settings::random_hex;
 use crate::types::{js_string, parse_vn_strict, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
@@ -12,7 +10,6 @@ use chrono::{DateTime, Utc};
 use rsa::PrivateKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 const WEB_ORIGIN: &str = "https://smartbanking.bidv.com.vn";
 // Public key shipped in the SmartBanking web client.
@@ -55,27 +52,11 @@ struct Device {
 }
 
 impl Device {
-    fn file(cx: &GateContext) -> PathBuf {
-        // Names written by hand may hold these. They must lead neither to another folder nor to
-        // the file of another gateway.
-        let name = cx.config.name.replace('%', "%25").replace('/', "%2F");
-        let name = name.replace('\\', "%5C").replace(':', "%3A");
-        cx.settings.browser_data_dir.join(format!("bidv-{name}.json"))
-    }
-
     /// Empty when nothing usable is saved: BIDV then asks for approval in the app.
     fn load(cx: &GateContext, user: &str) -> Self {
-        std::fs::read(Self::file(cx))
-            .ok()
-            .and_then(|text| serde_json::from_slice::<Self>(&text).ok())
-            .filter(|device| device.browser_id.ends_with(user))
+        load_device(cx, "bidv")
+            .filter(|device: &Self| device.browser_id.ends_with(user))
             .unwrap_or_default()
-    }
-
-    fn save(&self, cx: &GateContext) -> Result<()> {
-        create_private(&cx.settings.browser_data_dir, true)?;
-        write_private(&Self::file(cx), &serde_json::to_vec(self)?)?;
-        Ok(())
     }
 }
 
@@ -294,7 +275,7 @@ impl Bank for Bidv {
         if !client_id.is_empty() {
             self.device.client_id = client_id;
         }
-        self.device.save(cx)?;
+        save_device(cx, "bidv", &self.device)?;
         self.logged_in = true;
         Ok(())
     }
@@ -403,7 +384,7 @@ mod tests {
                 browser_id: format!("{name}0900000000"),
                 ..Device::default()
             };
-            device.save(&cx).unwrap();
+            save_device(&cx, "bidv", &device).unwrap();
         }
         for name in names {
             cx.config.name = name.into();
