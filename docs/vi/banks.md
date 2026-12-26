@@ -244,7 +244,7 @@ Mypay mở trang đăng nhập Techcombank trong Chrome hoặc Chromium, điền
 
 Yêu cầu hết hạn sau khoảng 2 phút. Khi đó Mypay chờ 5 phút mới gửi yêu cầu mới, và mỗi lần bạn lỡ thì chờ lâu hơn; lưu lại ngân hàng để nhận yêu cầu mới ngay. Mỗi lần Mypay khởi động lại hoặc bạn lưu ngân hàng này, bạn phải duyệt lại.
 
-Trang của ngân hàng tự đăng xuất sau 5 phút không có ai thao tác, nên Mypay cuộn nhẹ trang ở mỗi lần quét. Hãy bật **Quét liên tục** với tần suất dưới 5 phút, nếu không bạn sẽ phải duyệt đăng nhập lại nhiều lần. Khi đó phiên đăng nhập luôn mở trên máy này: ai điều khiển được máy thì xem được tài khoản của bạn.
+Trang của ngân hàng tự đăng xuất sau 5 phút không có ai thao tác, nên Mypay cuộn nhẹ trang ở mỗi lần quét. Hãy bật **Quét liên tục** với tần suất dưới 5 phút, nếu không bạn sẽ phải duyệt đăng nhập lại thường xuyên hơn nhiều. Khi thử thật, ngân hàng vẫn ngắt phiên sau khoảng 30 phút: Mypay tự đăng nhập lại và bạn duyệt trong ứng dụng. Trong lúc phiên còn mở, ai điều khiển được máy thì xem được tài khoản của bạn.
 
 Nếu không muốn lưu mật khẩu, hãy chạy Mypay ngoài Docker trên máy có màn hình (`TECHCOMBANK_HEADLESS=false`) và xóa hẳn dòng `login_id` và `password`, đừng để `''`. Mypay sẽ mở trình duyệt để bạn tự đăng nhập.
 

@@ -155,15 +155,15 @@ When the money arrives, Mypay calls your webhook.
 
 ## Supported banks
 
-No bank has been tested from a real transfer all the way to a webhook yet. Send yourself a small transfer before you start selling.
+Vietcombank and Techcombank have been tested all the way: a real transfer reached the webhook within seconds. The other banks have only run on sample data. Whichever bank you use, send yourself a small transfer before you start selling.
 
 | Bank                  | Tested so far                                 | Needs                                                  |
 | --------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| Vietcombank           | Real login and real transaction history       | Device ID, which the dashboard can get for you         |
+| Vietcombank           | A real transfer reached the webhook           | Device ID, which the dashboard can get for you         |
 | TPBank                | Sample data only                              | Device ID, which the dashboard can get for you         |
 | ACB                   | Sample data only                              | You type the captcha, or your own captcha service      |
 | MB Bank               | Sample data only                              | You type the captcha, or your own captcha service      |
-| Techcombank           | Real login and a real incoming transfer       | Login approval in the mobile app                       |
+| Techcombank           | A real transfer reached the webhook           | Approval in the app, maybe again every 30 minutes      |
 | VPBank                | Sample data only                              | Balance-change share code, no bank password            |
 | VietinBank, BIDV, OCB | Sample data only                              | Press **Connect**, then enter a captcha or OTP         |
 | Timo                  | Sample data only                              | OTP the first time; blocks some foreign server IPs     |

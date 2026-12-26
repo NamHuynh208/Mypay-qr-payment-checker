@@ -155,15 +155,15 @@ Khi tiền về, Mypay gọi webhook của bạn.
 
 ## Ngân hàng hỗ trợ
 
-Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật tới webhook. Hãy tự chuyển cho mình một khoản nhỏ trước khi bán hàng.
+Vietcombank và Techcombank đã được thử trọn vẹn: khoản chuyển thật tới webhook sau vài giây. Các ngân hàng khác mới chạy với dữ liệu mẫu. Dùng ngân hàng nào, bạn cũng hãy tự chuyển cho mình một khoản nhỏ trước khi bán hàng.
 
 | Ngân hàng             | Đã thử tới đâu                               | Cần có                                                |
 | --------------------- | -------------------------------------------- | ----------------------------------------------------- |
-| Vietcombank           | Đăng nhập thật và đọc lịch sử giao dịch thật | Device ID, dashboard lấy giúp được                    |
+| Vietcombank           | Khoản chuyển thật đã tới webhook             | Device ID, dashboard lấy giúp được                    |
 | TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, dashboard lấy giúp được                    |
 | ACB                   | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
 | MB Bank               | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
-| Techcombank           | Đăng nhập thật và nhận khoản chuyển thật     | Duyệt đăng nhập trong ứng dụng điện thoại             |
+| Techcombank           | Khoản chuyển thật đã tới webhook             | Duyệt trong ứng dụng, có thể lại sau mỗi 30 phút      |
 | VPBank                | Chỉ với dữ liệu mẫu                          | Mã chia sẻ biến động số dư, không cần mật khẩu        |
 | VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |
 | Timo                  | Chỉ với dữ liệu mẫu                          | OTP lần đầu; chặn IP của một số server nước ngoài     |

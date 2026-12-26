@@ -2,22 +2,13 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-26
+
+If you use a proxy, check its `schema` in `config/config.yml` before you update: with a wrong one the bank is no longer called.
 
 ### Added
 
 - The **Add bank** dialog shows step by step, with pictures, how to connect Vietcombank and Techcombank. The guides have the same steps.
-
-### Fixed
-
-- When Techcombank says that the login is not registered in Techcombank Mobile, the dashboard shows that at once. Mypay used to wait for an approval that could not come.
-- The first scan right after a Techcombank login no longer fails because the bank's page loads itself again at that moment.
-- Techcombank no longer logs Mypay out after 5 minutes. Mypay scrolls the bank's page a little at every scan, so keep **Scan all the time** on.
-- New Techcombank transfers are found at the next scan. The bank keeps an old list until someone opens the history, so Mypay now asks it to look for new transfers first, as the bank's own page does.
-
-## [0.2.1] - 2026-12-26
-
-If you use a proxy, check its `schema` in `config/config.yml` before you update: with a wrong one the bank is no longer called.
 
 ### Changed
 
@@ -37,6 +28,10 @@ If you use a proxy, check its `schema` in `config/config.yml` before you update:
 - OCB renews a refused session once before it asks you to log in again, and Timo no longer takes an answer without a session for a login.
 - A bank named `TEST_BANK` in any spelling keeps the simulator off.
 - The types of the embedded library say which banks `startLogin()` is for, and name every state of a gateway.
+- When Techcombank says that the login is not registered in Techcombank Mobile, the dashboard shows that at once. Mypay used to wait for an approval that could not come.
+- The first scan right after a Techcombank login no longer fails because the bank's page loads itself again at that moment.
+- Techcombank no longer logs Mypay out after 5 minutes. Mypay scrolls the bank's page a little at every scan, so keep **Scan all the time** on. In our test the bank still ended the session after about 30 minutes, and you then approve a new login.
+- New Techcombank transfers are found at the next scan. The bank keeps an old list until someone opens the history, so Mypay now asks it to look for new transfers first, as the bank's own page does.
 
 ### Removed
 
