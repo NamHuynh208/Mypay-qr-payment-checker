@@ -16,7 +16,7 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `KEEP_AWAKE`                     | `true`              | Windows và macOS sau khi chạy `mypay install`: giữ cho máy không tự ngủ. |
 | `GATEWAY_PRELOGIN`               | `true`              | Đăng nhập ngân hàng ngay khi Mypay khởi động. |
 | `GATEWAY_AUTO_CRON`              | `true`              | Đọc lịch sử giao dịch liên tục, không chỉ khi đang chờ thanh toán. Lựa chọn trong **Cài đặt** trên dashboard được ưu tiên hơn. |
-| `PAYMENT_FAST_SCAN_INTERVAL_SEC` | `5`                 | Khi một yêu cầu chưa được trả và chưa hết hạn (15 phút), quét ngân hàng của nó mỗi N giây. `0` là tắt. Lựa chọn trong **Cài đặt** trên dashboard được ưu tiên hơn. |
+| `PAYMENT_FAST_SCAN_INTERVAL_SEC` | `5`                 | Khi một yêu cầu chưa được trả và chưa hết hạn (15 phút), quét ngân hàng của nó mỗi N giây, từ 3 đến 60. `0` là tắt. Lựa chọn trong **Cài đặt** trên dashboard được ưu tiên hơn. |
 | `PAYMENT_CHECK_TIMEOUT_SEC`      | `30`                | Tổng thời gian cho một lần xác nhận. |
 | `PAYMENT_CHECK_INTERVAL_SEC`     | `15`                | Thời gian cho mỗi lần kiểm tra, gồm cả lúc nghỉ trước lần sau. |
 | `PAYMENT_CHECK_MAX_ATTEMPTS`     | `2`                 | Số lần đọc lịch sử tối đa trong một lần xác nhận. |

@@ -111,8 +111,9 @@ if (preg_match('#^GET /orders/([a-f0-9]{32})$#', $route, $match)) {
     }
     $money = number_format((int) $order['amount'], 0, '.', ',');
     $qr = htmlspecialchars($order['qr_url']);
+    $code = htmlspecialchars($order['code']);
     echo "<h1>Scan to pay {$money} ₫</h1><img src=\"$qr\" width=\"280\" alt=\"QR code\">
-<p>Transfer description: <b>{$order['code']}</b></p>
+<p>Transfer description: <b>$code</b></p>
 <script>
   setInterval(async () => {
     const res = await fetch('/api/orders/{$order['id']}');

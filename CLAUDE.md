@@ -88,8 +88,10 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 ### Core and state
 
 - `src/main.rs`: parses the command line, loads `Settings`, starts `App` and the Axum server.
-- `src/service.rs`: `mypay install` (as root on Linux only in a folder of root; `replace()` puts
-  the old program back when the new one does not start), and
+- `src/service.rs`: `mypay install` (as root on Linux only in a folder of root). `stage()` copies
+  the new program before anything stops, and `replace()` puts the old one back when the new one
+  does not start. `os::installed()` reads which program the system starts: a second folder is
+  refused. Also
   `keep_awake()` for `mypay background` (Windows, macOS, off with `KEEP_AWAKE=false`). Part of
   the program, not of the library.
 - `src/app.rs`: creates every service and the `Hub`, which connects the `Events` of
@@ -133,11 +135,14 @@ pub struct Payment {
 
 `GateManager::scan()` keeps one running `Shared` future per gateway, so concurrent
 requests never call the bank in parallel. The proxy is read again with
-`Proxies::get()` before every operation because its IP address can rotate.
+`Proxies::get()` before every operation because its IP address can rotate. A gateway whose
+`proxy` is not in `config.yml` fails instead of calling the bank from this address.
 
 A bank that refuses a login must answer with `refused()` (`src/gates/mod.rs`), which makes a
 `LoginRefused`. `GateManager` then stops logging in: until the bank is saved again when the
 details are wrong (`for_good`), otherwise for `LOGIN_PAUSES`. Never repeat a refused password.
+Details that are wrong for good are remembered over a restart as an HMAC (`refused_logins` in
+`mypay.db`, `Events::login_refused`).
 `Gate::check_ready()` checks this again after waiting for the bank, and `start_login()` for the
 owner. After a failed scan everyone gets the same error for `ERROR_PAUSE`.
 
@@ -189,6 +194,7 @@ GateManager / Checkout
 `Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite (the same id
 with another amount, or 3 days apart, is another transfer and gets `#<day>-<amount>` added; with
 another account and description too, `#<day>-<amount>-<account>`),
+`Events::stored()` gives the record as it was stored, which checkout needs for `Claims`,
 deletes transactions older than 180 days and keeps at most the 500 latest in memory.
 
 ### Web, admin and MCP
@@ -236,6 +242,7 @@ is not a credential.
   webhooks (`chat_chanel_id` is the webhook ID, `token` is the webhook token) and email, edited
   through `/api/admin/bots`. One `Listener` per Telegram token, however many entries use it.
   `start_link()` finds the chat of a new bot from a one-time code (`/api/admin/telegram-link`).
+  Commands and reports only cover what the entry reports (`covers()`).
   `discord_text()` escapes what goes to Discord, because strangers write the descriptions.
 - `src/bots/text.rs`: message texts, translated through `public/vi.json` like the dashboard.
 - `src/bots/mail.rs`: SMTP through `lettre`, always encrypted. A stored password is never sent
@@ -275,7 +282,7 @@ is not a credential.
   option is off).
 - After login, the cookies are moved to a `wreq::cookie::Jar`.
 - If the history is missing (no `#table1`), it drops the session, logs in again and
-  retries exactly once.
+  retries exactly once, but never right after a login in the same scan.
 
 ### TPBank (`src/gates/tpbank.rs`)
 
@@ -283,7 +290,8 @@ is not a credential.
 - The access token is dropped 10 seconds before it expires.
 - If the history answers HTTP 401, it drops the token, logs in again and retries exactly once.
 - The time is taken from `transactionDate`, then `valueDate`, then `bookingDate`
-  (`types::bank_date`).
+  (`types::bank_date`). In every bank a row without a readable date is skipped with an error in
+  the log (`types::readable`).
 - If TPBank only returns today's date without a time, the scan time is used, so checkout
   does not reject a transfer that just arrived.
 
@@ -305,7 +313,7 @@ is not a credential.
 - With `TECHCOMBANK_HEADLESS=false` and no `login_id`/`password`, it opens a window for the
   owner to log in. With `true` (or on a server) both are required.
 - When the API answers `401`, it reloads the dashboard once to refresh the token, without
-  entering the password again.
+  entering the password again. `ended` holds the token that was refused, which the page may keep.
 
 ### VPBank (`src/gates/vpbank.rs`)
 

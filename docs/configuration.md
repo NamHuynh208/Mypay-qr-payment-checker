@@ -16,7 +16,7 @@ Banks, webhooks, bots and proxies are configured in `config/config.yml` or on th
 | `KEEP_AWAKE`                     | `true`              | Windows and macOS after `mypay install`: keep the computer from going to sleep by itself. |
 | `GATEWAY_PRELOGIN`               | `true`              | Log in to the banks when Mypay starts. |
 | `GATEWAY_AUTO_CRON`              | `true`              | Poll the transaction history all the time, not only when a payment is expected. **Settings** on the dashboard wins over it. |
-| `PAYMENT_FAST_SCAN_INTERVAL_SEC` | `5`                 | While a payment request is unpaid and has not expired (15 minutes), scan its gateway every N seconds. `0` turns this off. **Settings** on the dashboard wins over it. |
+| `PAYMENT_FAST_SCAN_INTERVAL_SEC` | `5`                 | While a payment request is unpaid and has not expired (15 minutes), scan its gateway every N seconds, from 3 to 60. `0` turns this off. **Settings** on the dashboard wins over it. |
 | `PAYMENT_CHECK_TIMEOUT_SEC`      | `30`                | Total time allowed for one verification. |
 | `PAYMENT_CHECK_INTERVAL_SEC`     | `15`                | Time given to each check, including the pause before the next one. |
 | `PAYMENT_CHECK_MAX_ATTEMPTS`     | `2`                 | Maximum number of history reads in one verification. |

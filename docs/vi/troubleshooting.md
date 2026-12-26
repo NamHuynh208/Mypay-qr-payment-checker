@@ -33,7 +33,7 @@ Bấm **Kết nối** lại và nhập theo ảnh mới. Dịch vụ giải capt
 
 ## Lần đầu không đọc được lịch sử ACB
 
-Bấm **Kết nối** rồi nhập captcha và SafeKey. Nếu dùng dịch vụ giải captcha, kiểm tra SafeKey (`ACB_SAFEKEY_CONSOLE=true`, hoặc `ACB_MANUAL_LOGIN=true` khi chạy ngoài Docker và có màn hình) và `.browser-data`. Khi phiên cũ hết hạn, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần.
+Bấm **Kết nối** rồi nhập captcha và SafeKey. Nếu dùng dịch vụ giải captcha, kiểm tra SafeKey (`ACB_SAFEKEY_CONSOLE=true`, hoặc `ACB_MANUAL_LOGIN=true` khi chạy ngoài Docker và có màn hình) và `.browser-data`. Nếu có dịch vụ giải captcha, khi phiên cũ hết hạn Mypay đăng nhập lại và thử đọc lịch sử thêm một lần.
 
 ## TPBank đã nhận tiền nhưng đơn chưa được xác nhận
 

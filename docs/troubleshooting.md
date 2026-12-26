@@ -33,7 +33,7 @@ Press **Connect** again and type the new image. A captcha service (`CAPTCHA_API_
 
 ## ACB history cannot be read the first time
 
-Press **Connect** and enter the captcha and the SafeKey. With a captcha service, check the SafeKey (`ACB_SAFEKEY_CONSOLE=true`, or `ACB_MANUAL_LOGIN=true` outside Docker with a display) and `.browser-data`. When an old session expires, Mypay logs in again and retries the history once.
+Press **Connect** and enter the captcha and the SafeKey. With a captcha service, check the SafeKey (`ACB_SAFEKEY_CONSOLE=true`, or `ACB_MANUAL_LOGIN=true` outside Docker with a display) and `.browser-data`. With a captcha service, Mypay logs in again when an old session expires and retries the history once.
 
 ## TPBank received the money but the payment is not confirmed
 

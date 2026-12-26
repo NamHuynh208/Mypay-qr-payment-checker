@@ -8,7 +8,7 @@ Mỗi nơi nhận có thể báo cho bạn:
 
 - **Có tiền về**: tất cả, chỉ từ một số tiền trở lên, hoặc chỉ khoản khớp regex nội dung hay tài khoản.
 - **Lỗi ngân hàng**: báo một lần khi ngân hàng lỗi 6 lần liên tiếp hoặc cần bạn đăng nhập lại, và một lần khi hoạt động trở lại.
-- **Báo cáo trong ngày**: mỗi tài khoản đã nhận bao nhiêu, vào giờ bạn chọn (giờ Việt Nam).
+- **Báo cáo trong ngày**: mỗi tài khoản đã nhận bao nhiêu, vào giờ bạn chọn (giờ Việt Nam). Báo cáo lúc 0:00 là của ngày vừa kết thúc.
 
 Tin nhắn bằng tiếng Việt hoặc tiếng Anh.
 
@@ -35,7 +35,7 @@ Các lệnh dùng trong cuộc trò chuyện đã kết nối:
 | `/resume` | Quét lại |
 | `/chatid`, `/userid` | Các ID để điền vào `config.yml`, ai cũng dùng được |
 
-Mọi người trong nhóm đã kết nối đều đọc được giao dịch bằng các lệnh này. Riêng `/pause` và `/resume` (cũng là `/stopCron` và `/startCron`) chỉ dành cho người đã kết nối bot và những người trong `admin_ids`. Hết giờ tạm dừng, Mypay quét lại kể cả khi việc quét đã bị tắt trong **Cài đặt**.
+Mọi người trong nhóm đã kết nối đều đọc được giao dịch bằng các lệnh này. Lệnh chỉ hiện những giao dịch mà thông báo này được gửi: tắt **Có tiền về** thì không có gì, có điều kiện thì chỉ những giao dịch khớp. (Báo cáo hằng ngày thì vẫn đến khi bạn đã chọn giờ. Nếu Mypay khởi động lại đúng phút gửi thì hôm đó không có báo cáo.) Riêng `/pause` và `/resume` (cũng là `/stopCron` và `/startCron`) chỉ dành cho người đã kết nối bot và những người trong `admin_ids`. Khi kết nối một chat khác, danh sách này được thay bằng người vừa kết nối, hoặc để trống nếu đó là một kênh, vì kênh không cho biết ai đã viết. Hết giờ tạm dừng, Mypay quét lại kể cả khi việc quét đã bị tắt trong **Cài đặt**.
 
 Mỗi bot Telegram chỉ một chương trình đọc được, nên đừng dùng chung bot này cho việc khác. Không có `SERVICE_DOMAIN`, Mypay tự hỏi Telegram xem có tin mới không. Có `SERVICE_DOMAIN`, Mypay đăng ký địa chỉ `https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>`; tên miền phải có HTTPS hợp lệ và trỏ về Mypay.
 

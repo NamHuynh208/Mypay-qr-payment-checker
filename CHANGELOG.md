@@ -75,6 +75,24 @@ Will be released as 0.2.0.
 - With `SERVICE_DOMAIN`, Mypay keeps trying until Telegram accepts its address.
 - One damaged row in `mypay.db`, or a strange number for `change_interval_in_sec`, no longer stops Mypay.
 - `mypay uninstall` on Windows can no longer end another program that got the number of an old Mypay process.
+- A login that the bank refused is not repeated after a restart either.
+- A gateway whose `proxy` is missing in `config.yml` reports an error instead of calling the bank without it.
+- A transfer without a readable date is skipped and logged instead of getting the time of the scan, and one that comes back without a time is no longer reported twice.
+- You hear that a login is needed also after an outage, a bot that cannot be reached gets the alert later, and the daily report is not lost while the computer sleeps.
+- Messages longer than Telegram or Discord allow are shortened instead of failing.
+- Bot commands and reports only show the payments that the notification is meant for.
+- The dashboard counts days in Vietnam's time in every time zone, finds older transactions when you search, and a slow save no longer closes another form.
+- The delivery queue finds old failed deliveries when you filter by status.
+- `mypay install` refuses a second installation in another folder instead of turning the first one off, stops the running version only when the new one is ready next to it, is not left with half a program by a power cut, and always starts the version before when the new one fails.
+- The installer no longer stops when `config/mypay.env` does not exist, and says so when the app does not run on an old system.
+- Techcombank keeps working when its page renews the session by itself, and an ACB login that did not help is not repeated in the same scan.
+- Timo and OCB no longer lose the session or a transfer when the bank answers with an error page or an unreadable time.
+- Two banks that share a proxy no longer use it while its address changes.
+- One email address that does not exist no longer keeps the others from getting the message.
+- A webhook or bot in `config.yml` with an invalid regex stops Mypay at the start with a message, like any other wrong entry, instead of never getting a payment.
+- `/gateways/scan` and the MCP tool `scan_gateway` show the same transfer IDs as the webhooks.
+- A pause that starts while a bank is still logging in is no longer lost.
+- With Cloudflare Access, the dashboard says that your session has expired instead of "Mypay does not answer".
 - With Docker, settings in `.env` that only fit the app (`MYPAY_HOST`, `CHROME_PATH`, `TECHCOMBANK_HEADLESS`, `ACB_MANUAL_LOGIN`) no longer break Mypay, and the health check no longer creates files that Mypay cannot read.
 
 ### Security
@@ -92,6 +110,8 @@ Will be released as 0.2.0.
 - The dashboard sends a content security policy, and requests from other websites are also refused where the browser does not label them.
 - Mypay keeps at most 20,000 payment requests in memory.
 - MCP clients are told that strangers write the transfer descriptions, and which tools change something.
+- Connecting another Telegram chat takes the right to `/pause` away from the owner of the old one, and a connection code works once.
+- Answers with payments and settings are not kept in the cache of the browser, and **Back** after logging out does not show the dashboard again.
 - The release and test workflows use fixed commits of the GitHub Actions they need.
 
 ### Removed

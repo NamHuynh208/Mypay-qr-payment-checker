@@ -8,7 +8,7 @@ Each of them can tell you about:
 
 - **New payments**, all of them or only from an amount, or only those matching a description or account regex.
 - **Bank errors**: once when a bank fails 6 times in a row or needs you to log in again, and once when it works again.
-- **The report of the day**: how much each account received, at the hour you choose (Vietnam time).
+- **The report of the day**: how much each account received, at the hour you choose (Vietnam time). The report at 0:00 is about the day that just ended.
 
 Messages are in Vietnamese or English.
 
@@ -35,7 +35,7 @@ Commands, for the connected chat:
 | `/resume` | Resume the scans |
 | `/chatid`, `/userid` | The IDs for `config.yml`, for anyone |
 
-Everybody in a connected group can read the payments with these commands. `/pause` and `/resume` (also `/stopCron` and `/startCron`) only work for the person who connected the bot and for users in `admin_ids`. When the pause ends, scanning starts even if it was turned off in **Settings**.
+Everybody in a connected group can read the payments with these commands. They only show payments that this notification reports: none if **New payments** is off, and only those that fit its conditions. (The daily report comes whenever you chose an hour for it. When Mypay restarts in the minute it is due, there is none that day.) `/pause` and `/resume` (also `/stopCron` and `/startCron`) only work for the person who connected the bot and for users in `admin_ids`. Connecting another chat replaces them with the person who connected it, or with nobody when that chat is a channel, which does not tell who wrote. When the pause ends, scanning starts even if it was turned off in **Settings**.
 
 Only one program can read a Telegram bot, so do not use the same bot for something else. Without `SERVICE_DOMAIN`, Mypay asks Telegram for messages. With it, Mypay registers `https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>`; the domain needs valid HTTPS and must point to Mypay.
 

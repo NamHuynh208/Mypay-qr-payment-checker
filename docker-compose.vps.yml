@@ -17,9 +17,6 @@ services:
       ACB_MANUAL_LOGIN: "false"
       # Only MB Bank and ACB need a captcha resolver.
       CAPTCHA_API_BASE_URL: "${CAPTCHA_API_BASE_URL_DOCKER:-}"
-      GATEWAY_AUTO_CRON: "true"
-      GATEWAY_PRELOGIN: "false"
-      ACB_SAFEKEY_CONSOLE: "true"
     volumes:
       # Mount the directory because Mypay replaces config.yml by rename.
       - ./config:/app/config

@@ -94,7 +94,7 @@ app.get('/orders/:id', (req, res) => {
   if (order.status === 'paid') return res.send('<h1>Paid</h1>');
   res.send(`<h1>Scan to pay ${order.amount.toLocaleString('en-US')} ₫</h1>
 <img src="${order.qr_url.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" width="280" alt="QR code" />
-<p>Transfer description: <b>${order.code}</b></p>
+<p>Transfer description: <b>${order.code.replaceAll('<', '&lt;')}</b></p>
 <script>
   setInterval(async () => {
     const res = await fetch('/api/orders/${order.id}');

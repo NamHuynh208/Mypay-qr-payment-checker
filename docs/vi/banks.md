@@ -205,7 +205,7 @@ Khi dùng dịch vụ giải captcha, xác thực thiết bị hoặc trình duy
 4. Gõ 6 số SafeKey rồi bấm Enter.
 5. Đăng nhập được rồi thì có thể tắt biến này. Với bản ứng dụng, bấm Ctrl+C và chạy `./mypay install`.
 
-Ngoài Docker, trên máy có màn hình, `ACB_MANUAL_LOGIN=true` mở cửa sổ trình duyệt để bạn tự làm. Khi phiên hết hạn, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần.
+Ngoài Docker, trên máy có màn hình, `ACB_MANUAL_LOGIN=true` mở cửa sổ trình duyệt để bạn tự làm. Khi phiên hết hạn và có dịch vụ giải captcha, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần. Không có dịch vụ đó thì bấm **Kết nối** lại.
 
 ## Techcombank
 
@@ -242,7 +242,7 @@ Nếu ngân hàng đổi cách đăng nhập hoặc chặn trình duyệt ẩn, 
 Các gateway này làm theo API web của ngân hàng và chưa được thử với tài khoản thật. Thêm chúng ở trang **Ngân hàng** trên dashboard.
 
 - **VPBank:** bật chia sẻ biến động số dư trong VPBank NEO. `login_id` là mã chia sẻ (KeyShare) và `password` là PIN chia sẻ. Cách này chỉ đọc được thông báo biến động số dư.
-- **VietinBank, BIDV, OCB, Timo:** lưu ngân hàng, bấm **Kết nối**, rồi nhập captcha hoặc OTP hay duyệt trong ứng dụng. Các gateway này không bao giờ tự đăng nhập khi quét, nên không thể làm khóa tài khoản vì đăng nhập sai.
+- **VietinBank, BIDV, OCB, Timo:** lưu ngân hàng, bấm **Kết nối**, rồi nhập captcha hoặc OTP hay duyệt trong ứng dụng. Các gateway này không tự đăng nhập khi quét, nên không thể làm khóa tài khoản vì đăng nhập sai. Riêng Timo tự đăng nhập lại đúng một lần khi phiên kết thúc và thiết bị đã được tin cậy. Nếu lúc đó chính Timo không trả lời, Mypay thử lại ở lần quét sau.
 - Sau khi kết nối, Mypay quét mỗi 2 phút để giữ phiên. Phiên nằm trong bộ nhớ: bấm **Kết nối** lại sau khi khởi động lại hoặc sửa gateway.
 - **BIDV:** `login_id` là số điện thoại của bạn. Mở ứng dụng BIDV sẽ kết thúc phiên web. Trình duyệt đã duyệt được nhớ trong `.browser-data/bidv-<tên>.json`.
 - **Timo:** chặn IP của một số nhà cung cấp đám mây (Oracle Cloud bị HTTP 403), nên Mypay phải chạy ở mạng không bị chặn.
@@ -271,3 +271,5 @@ gateways:
 ```
 
 Nếu đặt `change_url`, Mypay gọi địa chỉ này mỗi `change_interval_in_sec` giây để xin nhà cung cấp đổi IP. Khởi động lại Mypay sau khi sửa `proxies`.
+
+MB Bank, ACB và Techcombank dùng trình duyệt, vốn luôn nói HTTP thường với proxy, kể cả khi đặt `schema: 'https'`. Khi đó tên đăng nhập và mật khẩu của proxy không được mã hóa trên đường tới proxy; kết nối tới ngân hàng thì vẫn được mã hóa.

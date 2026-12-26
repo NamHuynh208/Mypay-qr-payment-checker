@@ -119,7 +119,7 @@ webhooks:
       account_regex: '.*'
 ```
 
-Webhook chỉ nhận giao dịch khớp cả hai regex. Mypay gửi JSON này trong một yêu cầu `POST`:
+Webhook chỉ nhận giao dịch khớp cả hai regex. Nếu regex viết sai, Mypay không khởi động và ghi rõ regex đó trong log. Mypay gửi JSON này trong một yêu cầu `POST`:
 
 ```json
 {
@@ -198,4 +198,4 @@ curl -X POST http://localhost:3001/api/public/check \
 
 Mã đơn cần ít nhất 6 chữ cái hoặc chữ số. `DH1234` không bị nhầm với `DH12345`, nhưng vẫn nên đặt mọi mã dài bằng nhau, để không mã nào nằm trong mã khác. Giao dịch đã thanh toán cho một mã sẽ không được tính cho mã khác. Mypay tìm mã này trong nội dung đã chuẩn hóa của các khoản chuyển trong 24 giờ qua có đúng số tiền. Kết quả được dùng lại trong 10 giây. Sau mỗi lần gọi, Mypay quét thêm 5 phút (mặc định mỗi 5 giây), nên khoản chuyển tới muộn hơn vẫn kích hoạt webhook.
 
-Câu trả lời là `{"paid": true, "payment": {...}}` hoặc `{"paid": false, "payment": null}`; 401 nếu sai token, 400 nếu dữ liệu không hợp lệ, 503 nếu không đọc được ngân hàng.
+Câu trả lời là `{"paid": true, "payment": {...}}` hoặc `{"paid": false, "payment": null}`; 401 nếu sai token, 400 nếu dữ liệu không hợp lệ, 503 nếu không đọc được ngân hàng. Nếu dùng Cloudflare Access, `scripts/test-public-check.ps1` thử cả hai lớp mà không hiện token ra màn hình.

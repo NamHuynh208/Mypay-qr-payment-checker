@@ -205,7 +205,7 @@ With a captcha service, a new device or browser is verified like this:
 4. Type the six SafeKey digits and press Enter.
 5. After a successful login you can turn the variable off again. With the app, press Ctrl+C and run `./mypay install`.
 
-Outside Docker, on a machine with a display, `ACB_MANUAL_LOGIN=true` opens a browser window instead. When a session expires, Mypay logs in again and retries the history once.
+Outside Docker, on a machine with a display, `ACB_MANUAL_LOGIN=true` opens a browser window instead. When a session expires and a captcha service is set, Mypay logs in again and retries the history once. Without one, press **Connect** again.
 
 ## Techcombank
 
@@ -242,7 +242,7 @@ If the bank changes its login or blocks hidden browsers, log in once with a visi
 These gateways follow the banks' web APIs and have not been tried with a real account yet. Add them on the **Banks** page of the dashboard.
 
 - **VPBank:** turn on balance-change sharing in VPBank NEO. `login_id` is the share code (KeyShare) and `password` is the sharing PIN. This only gives access to balance notifications.
-- **VietinBank, BIDV, OCB, Timo:** save the bank, press **Connect**, then enter the captcha or OTP or approve in the app. These gateways never log in by themselves while scanning, so failed logins cannot lock your account.
+- **VietinBank, BIDV, OCB, Timo:** save the bank, press **Connect**, then enter the captcha or OTP or approve in the app. These gateways do not log in by themselves while scanning, so failed logins cannot lock your account. Only Timo does it, once, when its session ends and the device is already trusted. If Timo itself does not answer then, Mypay tries again at a later scan.
 - After connecting, Mypay scans every 2 minutes to keep the session alive. Sessions live in memory: press **Connect** again after a restart or after editing the gateway.
 - **BIDV:** `login_id` is your phone number. Opening the BIDV app ends the web session. The approved browser is remembered in `.browser-data/bidv-<name>.json`.
 - **Timo:** blocks the IP addresses of some cloud providers (Oracle Cloud gets HTTP 403), so Mypay must run on a network that is not blocked.
@@ -271,3 +271,5 @@ gateways:
 ```
 
 If `change_url` is set, Mypay calls it every `change_interval_in_sec` seconds to ask the provider for a new IP address. Restart Mypay after changing `proxies`.
+
+MB Bank, ACB and Techcombank use a browser, which always talks plain HTTP to the proxy, also with `schema: 'https'`. The username and password of the proxy are then not encrypted on the way to it; the connection to the bank is.

@@ -119,7 +119,7 @@ webhooks:
       account_regex: '.*'
 ```
 
-A webhook only receives transactions that match both regexes. Mypay sends this JSON in a `POST` request:
+A webhook only receives transactions that match both regexes. With a regex that is not valid, Mypay does not start and names it in the log. Mypay sends this JSON in a `POST` request:
 
 ```json
 {
@@ -198,4 +198,4 @@ curl -X POST http://localhost:3001/api/public/check \
 
 The order code needs at least 6 letters or digits. `DH1234` is not found in `DH12345`, but give all codes the same length anyway, so that no code is part of another one. A transfer that has paid for one code is not counted for another. Mypay looks for it in the normalized description of transfers from the last 24 hours with the exact amount. Results are reused for 10 seconds. After each call Mypay keeps scanning for 5 more minutes (every 5 seconds by default), so a transfer that arrives later still triggers the webhook.
 
-The answer is `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`; 401 for a wrong token, 400 for invalid data, 503 when the bank cannot be read.
+The answer is `{"paid": true, "payment": {...}}` or `{"paid": false, "payment": null}`; 401 for a wrong token, 400 for invalid data, 503 when the bank cannot be read. Behind Cloudflare Access, `scripts/test-public-check.ps1` tries both layers without showing your tokens.
