@@ -8,12 +8,13 @@ const STATES = {
 const formatDate = new Intl.DateTimeFormat(dateLocale, {
   dateStyle: 'short',
   timeStyle: 'medium',
+  timeZone: 'Asia/Ho_Chi_Minh',
 });
 const formatMoney = new Intl.NumberFormat(numberLocale);
-let jobs = [];
+let lastLoad = 0;
 
 async function api(path, options) {
-  const response = await fetch(`/api/admin/jobs${path}`, options);
+  const response = await request(`/api/admin/jobs${path}`, options);
   if (response.status === 401) location.assign('/');
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -34,15 +35,11 @@ async function run(action) {
 }
 
 async function load() {
-  jobs = await api('');
-  render();
-}
-
-function render() {
-  const state = $('#state').value;
-  const shown = jobs.filter((job) => !state || job.state === state);
-  $('#empty').classList.toggle('hidden', shown.length > 0);
-  $('#jobs').replaceChildren(...shown.map(row));
+  const load = ++lastLoad;
+  const jobs = await api(`?state=${$('#state').value}`);
+  if (load !== lastLoad) return;
+  $('#empty').classList.toggle('hidden', jobs.length > 0);
+  $('#jobs').replaceChildren(...jobs.map(row));
 }
 
 function row(job) {
@@ -55,7 +52,7 @@ function row(job) {
     return element;
   };
   cell(formatDate.format(new Date(job.updatedAt)));
-  cell(`${job.kind === 'bot' ? 'Bot' : 'Webhook'} ${job.target}`);
+  cell(`${job.kind === 'bot' ? t('Notification') : 'Webhook'} ${job.target}`);
   cell(job.payment.content, 'content');
   cell(`+${formatMoney.format(job.payment.amount)} ₫`, 'right');
   const [label, style] = STATES[job.state];
@@ -85,6 +82,6 @@ function row(job) {
   return line;
 }
 
-$('#state').addEventListener('change', render);
+$('#state').addEventListener('change', () => run(load));
 $('#refresh').addEventListener('click', () => run(load));
 run(load);

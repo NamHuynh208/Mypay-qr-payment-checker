@@ -73,6 +73,19 @@
     return message;
   }
 
+  /** fetch(), with an error that says more than "Failed to fetch". */
+  const request = (path, options) =>
+    // With this header Cloudflare Access answers 401 instead of leading to its login page.
+    fetch(path, {
+      ...options,
+      headers: { ...options?.headers, 'X-Requested-With': 'XMLHttpRequest' },
+    }).catch(() => {
+      throw Object.assign(
+        new Error(t('Mypay does not answer. Check that it is running and that you are online.')),
+        { offline: true },
+      );
+    });
+
   /** Translates the texts written in the HTML file. */
   function translatePage() {
     if (!root.classList.contains('translating')) return;
@@ -108,6 +121,7 @@
     t,
     translateMessage,
     translatePage,
+    request,
     numberLocale: vietnamese ? 'vi-VN' : 'en-US',
     dateLocale: vietnamese ? 'vi-VN' : 'en-GB',
   });

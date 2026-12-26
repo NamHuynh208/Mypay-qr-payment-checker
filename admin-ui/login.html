@@ -28,7 +28,8 @@
           <h1>Log in</h1>
           <p>to continue to Mypay</p>
         </div>
-        <form id="password-form">
+        <!-- POST, so that a page without its script never puts the password in the address. -->
+        <form id="password-form" method="post">
           <!-- For password managers, which store a name with each password. -->
           <input class="hidden" type="text" name="username" value="mypay" autocomplete="username" readonly />
           <label class="login-field">

@@ -90,11 +90,12 @@ let searchTimer;
 // Only the newest refresh and the newest search may draw: an older answer can arrive later.
 let lastRefresh = 0;
 let lastSearch = 0;
+let lastSettings = 0;
 /** Whether the open form has input that closing it would lose. */
 let typed = false;
 
 async function api(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, {
+  const response = await request(`${apiBase}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
     ...options,
@@ -132,9 +133,9 @@ async function refreshAll() {
     banks = newBanks ?? banks;
     webhooks = newWebhooks ?? webhooks;
     bots = newBots ?? bots;
-    if (overview && flow && recentDays) {
-      renderOverview(overview, flow, recentDays);
-    }
+    if (overview) renderOverview(overview);
+    if (flow) renderFlow(flow);
+    if (recentDays) renderRecentDays(recentDays);
     if (overview && newBanks && newWebhooks) {
       renderStart(overview.transactions.total);
     }
@@ -153,24 +154,18 @@ async function refreshAll() {
 }
 
 // ---------- Period ----------
-const isoDay = (date) =>
-  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0'))
-    .join('-');
-
-function daysAgo(days) {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return isoDay(date);
-}
+// Days are those of Vietnam, as on the server, wherever this browser is.
+const isoDay = (time) => new Date(time).toISOString().slice(0, 10);
+const daysAgo = (days) => isoDay(Date.now() + 7 * 36e5 - days * 864e5);
 
 const lastDays = (days) => ({ from: daysAgo(days - 1), to: daysAgo(0) });
 
 function monthRange(monthsAgo) {
-  const now = new Date();
-  const first = new Date(now.getFullYear(), now.getMonth() - monthsAgo, 1);
-  const last = new Date(now.getFullYear(), now.getMonth() - monthsAgo + 1, 0);
-  return { from: isoDay(first), to: isoDay(last > now ? now : last) };
+  const today = daysAgo(0);
+  const [year, month] = today.split('-').map(Number);
+  const first = isoDay(Date.UTC(year, month - 1 - monthsAgo, 1));
+  const last = isoDay(Date.UTC(year, month - monthsAgo, 0));
+  return { from: first, to: last > today ? today : last };
 }
 
 const periods = {
@@ -207,6 +202,10 @@ function periodPicker(root, value, onChange) {
         showToast(t('The start date must not be after the end date'));
         return;
       }
+      if (Date.parse(to.value) - Date.parse(from.value) > 366 * 864e5) {
+        showToast(t('Choose a start date and an end date, at most a year apart'));
+        return;
+      }
       range = { from: from.value, to: to.value };
     }
     onChange();
@@ -230,30 +229,54 @@ const transactionPeriod = periodPicker($('#transaction-period'), '', () =>
 );
 
 // ---------- Overview ----------
-function renderOverview(overview, flow, recentDays) {
+/** Draws only what changed, so that the keyboard focus and selected text stay. */
+function setHtml(element, html) {
+  if (element.drawn === html) return;
+  element.drawn = html;
+  const focused = element.contains(document.activeElement)
+    ? [...document.activeElement.attributes].find(({ name }) => name.startsWith('data-'))
+    : null;
+  element.innerHTML = html;
+  if (!focused) return;
+  element
+    .querySelector(`[${focused.name}="${CSS.escape(focused.value)}"]`)
+    ?.focus({ preventScroll: true });
+}
+
+/** Turns a control off while `work` runs. The browser then takes the focus from it, so it, or
+    the one that is drawn in its place meanwhile, gets it back. */
+async function whileBusy(control, work) {
+  const { name, value } = [...control.attributes].find(({ name }) => name.startsWith('data-'));
+  const focused = control === document.activeElement;
+  control.disabled = true;
+  try {
+    await work();
+  } finally {
+    control.disabled = false;
+    if (focused && document.activeElement === document.body) {
+      document.querySelector(`[${name}="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+}
+
+function renderRecentDays(days) {
+  const today = days.at(-1);
+  $('#stat-today-amount').textContent = formatMoney(today.amount);
+  $('#stat-today-count').textContent = today.count;
+  renderMiniBars(days.slice(-7).map((day) => day.amount));
+  renderSpark(days.map((day) => day.count));
+}
+
+function renderFlow(flow) {
   const amount = flow.reduce((sum, point) => sum + point.amount, 0);
   const count = flow.reduce((sum, point) => sum + point.count, 0);
   const { from, to } = overviewPeriod.range();
   // A single day comes hour by hour.
   const days = from === to ? 1 : flow.length;
-
-  const today = recentDays.at(-1);
-  $('#stat-today-amount').textContent = formatMoney(today.amount);
-  $('#stat-today-count').textContent = today.count;
-  $(
-    '#stat-ready',
-  ).textContent = `${overview.banks.ready}/${overview.banks.enabled}`;
   $('#stat-period').textContent = formatMoney(amount);
   $('#stat-period-label').textContent = overviewPeriod.label();
   $('#flow-count').textContent = count;
   $('#flow-avg').textContent = formatMoney(Math.round(amount / days));
-  $('#flow-status').textContent = overview.banks.errors
-    ? t('{} failed', overview.banks.errors)
-    : t('Watching');
-  $('#flow-status').classList.toggle('is-error', overview.banks.errors > 0);
-
-  renderMiniBars(recentDays.slice(-7).map((day) => day.amount));
-  renderSpark(recentDays.map((day) => day.count));
   renderFlowChart(flow.map((point) => point.amount));
   const at = new Intl.DateTimeFormat(dateLocale, {
     ...(from === to
@@ -263,8 +286,14 @@ function renderOverview(overview, flow, recentDays) {
   });
   $('#flow-from').textContent = at.format(new Date(flow[0].at));
   $('#flow-to').textContent = at.format(new Date(flow.at(-1).at));
-  renderGauge(overview.banks);
+}
 
+function renderOverview(overview) {
+  const { ready, enabled, errors } = overview.banks;
+  $('#stat-ready').textContent = `${ready}/${enabled}`;
+  $('#flow-status').textContent = errors ? t('{} failed', errors) : t('Watching');
+  $('#flow-status').classList.toggle('is-error', errors > 0);
+  renderGauge(overview.banks);
   $('#count-banks').textContent = overview.banks.total;
   $('#count-webhooks').textContent = webhooks.length;
   $('#count-tx').textContent = overview.transactions.total;
@@ -309,7 +338,7 @@ function renderStart(transactions) {
     'hidden',
     finished || prefs.get('start') === 'hidden',
   );
-  $('#start-steps').innerHTML = steps
+  const html = steps
     .map(
       ([done, title, text, button, action]) => `
       <li class="${done ? 'done' : ''}">
@@ -325,18 +354,18 @@ function renderStart(transactions) {
       </li>`,
     )
     .join('');
+  setHtml($('#start-steps'), html);
 }
 
 async function setSimulator(on) {
   try {
-    renderSettings(
-      await api('/settings/simulator', {
-        method: 'PUT',
-        body: JSON.stringify({ enabled: on }),
-      }),
-    );
+    await api('/settings/simulator', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: on }),
+    });
     showToast(on ? t('Simulator turned on') : t('Simulator turned off'));
   } catch (error) {
+    $('#setting-simulator').checked = !on;
     showToast(error.message);
   }
   await loadIdentity();
@@ -400,7 +429,7 @@ function renderCardStack() {
 }
 
 function renderRecent(payments) {
-  $('#recent-list').innerHTML = payments.length
+  const html = payments.length
     ? payments
         .slice(0, 4)
         .map(
@@ -419,12 +448,12 @@ function renderRecent(payments) {
         )
         .join('')
     : `<p class="empty">${t('No transactions yet.')}</p>`;
+  setHtml($('#recent-list'), html);
 }
 
 // ---------- Banks ----------
 function renderBanks() {
-  const grid = $('#banks-grid');
-  grid.innerHTML = banks.length
+  const html = banks.length
     ? banks
         .map(
           (bank) => `
@@ -485,10 +514,10 @@ function renderBanks() {
         )
         .join('')
     : `<article class="card empty-card"><p class="empty">${t('No banks yet. Press “Add bank” to start.')}</p></article>`;
+  setHtml($('#banks-grid'), html);
 }
 
 async function toggleBank(input) {
-  input.disabled = true;
   try {
     await api(`/banks/${encodeURIComponent(input.dataset.bankToggle)}/toggle`, {
       method: 'PATCH',
@@ -499,8 +528,6 @@ async function toggleBank(input) {
   } catch (error) {
     input.checked = !input.checked;
     showToast(error.message);
-  } finally {
-    input.disabled = false;
   }
 }
 
@@ -530,7 +557,7 @@ function openBankModal(name) {
     bankForm.elements.enabled.checked = bank.enabled;
   }
   updateBankFields(!bank);
-  bankModal.classList.remove('hidden');
+  openModal(bankModal);
   (bank ? bankForm.elements.account : bankForm.elements.name).focus();
 }
 
@@ -556,7 +583,7 @@ function updateBankFields(setDefaultBankId = true) {
     OCB: '970448',
     TIMO: '963388',
   };
-  if (setDefaultBankId) $('#bank-id').value = defaults[type];
+  if (setDefaultBankId) $('#bank-id').value = saved?.bankId || defaults[type];
   const requiresDevice = type === 'TPBANK' || type === 'VCBBANK';
   const isShare = type === 'VPBANK';
   $('#bank-login-id-label').textContent = isShare
@@ -701,7 +728,8 @@ bankForm.addEventListener('submit', async (event) => {
     );
   });
   if (!saved) return;
-  if (saved.enabled && saved.needsOwner) openLoginModal(saved.name);
+  if (!saved.enabled) showToast(t('Changes saved'));
+  else if (saved.needsOwner && !modalIsOpen()) openLoginModal(saved.name);
   else
     showToast(
       wasEditing
@@ -720,7 +748,7 @@ async function openLoginModal(name) {
   loginBankName = name;
   $('#login-modal-title').textContent = t('Connect {}', name);
   showLoginState({ connecting: true });
-  loginModal.classList.remove('hidden');
+  openModal(loginModal);
   loginRun += 1;
   await pollLogin(name, loginRun, 'POST');
 }
@@ -728,9 +756,9 @@ async function openLoginModal(name) {
 async function pollLogin(name, run, method = 'GET', failures = 0) {
   // The modal may have been closed or opened again meanwhile.
   const isOpen = () => loginBankName === name && loginRun === run;
-  const later = (failed) =>
+  const later = (next, failed) =>
     setTimeout(() => {
-      if (isOpen()) pollLogin(name, run, 'GET', failed);
+      if (isOpen()) pollLogin(name, run, next, failed);
     }, 1500);
   try {
     const state = await api(`/banks/${encodeURIComponent(name)}/login`, {
@@ -744,12 +772,13 @@ async function pollLogin(name, run, method = 'GET', failures = 0) {
       return;
     }
     showLoginState(state);
-    if (state.connecting) later(0);
+    if (state.connecting) later('GET', 0);
     else await refreshAll();
   } catch (error) {
     if (!isOpen()) return;
-    // The login goes on in Mypay while the connection to this page is cut.
-    if (method === 'GET' && failures < 4) later(failures + 1);
+    // The login goes on in Mypay while the connection to this page is cut. Starting one that
+    // already runs changes nothing.
+    if ((method === 'GET' || error.offline) && failures < 4) later(method, failures + 1);
     else showLoginState({ error: error.message });
   }
 }
@@ -817,7 +846,7 @@ async function loadTransactions() {
       transactions.length < 500
         ? t('{} transactions, {} in total', transactions.length, amount)
         : t('The newest 500 transactions, {} in total', amount);
-    $('#transactions-body').innerHTML = transactions
+    const html = transactions
       .map(
         (payment) => `
         <tr>
@@ -832,6 +861,7 @@ async function loadTransactions() {
         </tr>`,
       )
       .join('');
+    setHtml($('#transactions-body'), html);
     $('#transactions-empty').classList.toggle(
       'hidden',
       transactions.length > 0,
@@ -844,8 +874,13 @@ async function loadTransactions() {
 // ---------- Webhooks ----------
 /** Whether the token travels unencrypted beyond this computer and the home network. */
 function isUnencrypted(address) {
-  if (!/^http:/i.test(address) || !URL.canParse(address)) return false;
-  const host = new URL(address).hostname;
+  if (!/^http:/i.test(address)) return false;
+  let host;
+  try {
+    host = new URL(address).hostname;
+  } catch {
+    return false;
+  }
   return !(
     /^[^.:]+$|\.(local|localhost|internal|lan|home|test)$/.test(host) ||
     // Only digits up to the end: 10.shop.example is a name on the internet.
@@ -857,7 +892,7 @@ function isUnencrypted(address) {
 }
 
 function renderWebhooks() {
-  $('#webhooks-grid').innerHTML = webhooks.length
+  const html = webhooks.length
     ? webhooks
         .map(
           (webhook) => `
@@ -908,6 +943,7 @@ function renderWebhooks() {
         )
         .join('')
     : `<article class="card empty-card"><p class="empty">${t('No webhooks yet. Press “Add webhook” to be notified about transactions.')}</p></article>`;
+  setHtml($('#webhooks-grid'), html);
 }
 
 function openWebhookModal(name) {
@@ -931,7 +967,7 @@ function openWebhookModal(name) {
   } else {
     generateToken();
   }
-  webhookModal.classList.remove('hidden');
+  openModal(webhookModal);
   (webhook ? webhookForm.elements.url : webhookForm.elements.name).focus();
 }
 
@@ -946,8 +982,9 @@ webhookForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(webhookForm));
   const wasEditing = Boolean(editingWebhookName);
-  await submitForm(webhookForm, '#webhook-form-error', () =>
-    api(
+  let saved;
+  await submitForm(webhookForm, '#webhook-form-error', async () => {
+    saved = await api(
       wasEditing
         ? `/webhooks/${encodeURIComponent(editingWebhookName)}`
         : '/webhooks',
@@ -955,9 +992,9 @@ webhookForm.addEventListener('submit', async (event) => {
         method: wasEditing ? 'PATCH' : 'POST',
         body: JSON.stringify(payload),
       },
-    ),
-  );
-  if (webhookModal.classList.contains('hidden')) {
+    );
+  });
+  if (saved) {
     showToast(
       wasEditing
         ? t('Webhook updated')
@@ -967,7 +1004,6 @@ webhookForm.addEventListener('submit', async (event) => {
 });
 
 async function testWebhook(button) {
-  button.disabled = true;
   button.textContent = t('Sending…');
   try {
     const result = await api(
@@ -990,7 +1026,6 @@ async function testWebhook(button) {
   } catch (error) {
     showToast(error.message);
   } finally {
-    button.disabled = false;
     button.textContent = t('Send test');
   }
 }
@@ -1043,7 +1078,7 @@ function botEvents(bot) {
 }
 
 function renderBots() {
-  $('#bots-grid').innerHTML = bots.length
+  const html = bots.length
     ? bots
         .map((bot) => {
           const name = escapeHtml(bot.name);
@@ -1086,6 +1121,7 @@ function renderBots() {
         })
         .join('')
     : `<article class="card empty-card"><p class="empty">${t('Nobody is notified yet. Choose Telegram, Discord or email above.')}</p></article>`;
+  setHtml($('#bots-grid'), html);
 }
 
 function openBotModal(name, type) {
@@ -1093,6 +1129,7 @@ function openBotModal(name, type) {
   const kind = editingBot?.type || type;
   const fields = botForm.elements;
   botForm.reset();
+  forgetChat();
   botForm.dataset.type = kind;
   $('#bot-form-error').classList.add('hidden');
   $('#bot-more').open = false;
@@ -1132,8 +1169,14 @@ function openBotModal(name, type) {
   $('#bot-link').classList.add('hidden');
   $('#bot-relink').classList.toggle('hidden', !editingBot);
   updateMailHelp();
-  botModal.classList.remove('hidden');
+  openModal(botModal);
   ({ TELEGRAM: fields.telegramToken, DISCORD: fields.discordUrl, EMAIL: fields.address })[kind].focus();
+}
+
+/** What was connected belongs to another chat. Resetting a form does not empty hidden fields. */
+function forgetChat() {
+  botForm.elements.chatName.value = '';
+  botForm.elements.adminId.value = '';
 }
 
 const isGmail = () =>
@@ -1173,9 +1216,21 @@ async function startBotLink() {
     $('#bot-link-group').href = groupUrl;
     $('#bot-link-code').textContent = code;
     $('#bot-link-actions').classList.remove('hidden');
-    message.textContent = t('Found @{}. Open it and press Start, then come back here.', username);
+    const found = t('Found @{}. Open it and press Start, then come back here.', username);
+    let failures = 0;
     while (botLink === link) {
-      const { chat, error } = await api(`/telegram-link/${code}`);
+      const { chat, error } = await api(`/telegram-link/${code}`).then(
+        (state) => {
+          failures = 0;
+          return state;
+        },
+        // The connection may only be cut briefly.
+        (reason) => {
+          failures += 1;
+          if (failures === 5) throw reason;
+          return {};
+        },
+      );
       if (botLink !== link) return;
       if (chat) {
         for (const key of ['chatId', 'chatName', 'adminId']) {
@@ -1186,7 +1241,7 @@ async function startBotLink() {
         message.textContent = t('Connected to {}. Press “Save”.', chat.name);
         return;
       }
-      if (error) message.textContent = translateMessage(error);
+      message.textContent = translateMessage(error) || found;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   } catch (error) {
@@ -1195,9 +1250,30 @@ async function startBotLink() {
 }
 
 botForm.elements.telegramToken.addEventListener('input', (event) => {
+  botLink = null;
+  $('#bot-link').classList.add('hidden');
   if (/^\d+:[\w-]{30,}$/.test(event.target.value.trim())) startBotLink();
 });
 $('#bot-relink').addEventListener('click', startBotLink);
+botForm.elements.chatId.addEventListener('input', forgetChat);
+// The browser cannot show what is wrong with a field that is folded away.
+$('#bot-more').addEventListener('invalid', ({ currentTarget }) => (currentTarget.open = true), true);
+// Another mailbox has another username, and one of another domain another server.
+botForm.elements.address.addEventListener('change', ({ target }) => {
+  const mail = editingBot?.mail;
+  if (!mail) return;
+  const domain = (address) => address.split('@')[1]?.toLowerCase();
+  for (const key of ['username', 'host', 'port']) {
+    const field = botForm.elements[key];
+    const stored = String(mail[key] ?? '');
+    const fits =
+      target.value === mail.address ||
+      (key !== 'username' && domain(target.value) === domain(mail.address));
+    if (fits) field.value ||= stored;
+    else if (field.value === stored) field.value = '';
+  }
+  updateMailHelp();
+});
 for (const name of ['address', 'host']) {
   botForm.elements[name].addEventListener('input', updateMailHelp);
 }
@@ -1231,8 +1307,7 @@ botForm.addEventListener('submit', async (event) => {
   else await testBot(saved.name);
 });
 
-async function testBot(name, button) {
-  if (button) button.disabled = true;
+async function testBot(name) {
   showToast(t('Sending a test message…'));
   try {
     const { ok, error } = await api(`/bots/${encodeURIComponent(name)}/test`, {
@@ -1246,13 +1321,10 @@ async function testBot(name, button) {
     );
   } catch (error) {
     showToast(error.message);
-  } finally {
-    if (button) button.disabled = false;
   }
 }
 
 async function toggleBot(input) {
-  input.disabled = true;
   try {
     await api(`/bots/${encodeURIComponent(input.dataset.botToggle)}`, {
       method: 'PATCH',
@@ -1263,8 +1335,6 @@ async function toggleBot(input) {
   } catch (error) {
     input.checked = !input.checked;
     showToast(error.message);
-  } finally {
-    input.disabled = false;
   }
 }
 
@@ -1327,10 +1397,16 @@ function updateSettingsFields() {
 }
 
 async function loadSettings() {
+  // A late answer must not replace what is being chosen.
+  const load = ++lastSettings;
+  settingsForm.inert = true;
   try {
-    renderSettings(await api('/settings'));
+    const settings = await api('/settings');
+    if (load === lastSettings) renderSettings(settings);
   } catch (error) {
     showToast(error.message);
+  } finally {
+    if (load === lastSettings) settingsForm.inert = false;
   }
 }
 
@@ -1384,25 +1460,40 @@ function scheduleRefresh() {
   const seconds = Number(prefs.get('refresh'));
   if (!seconds) return;
   refreshTimer = setInterval(() => {
-    // Not while nobody looks, under an open form, under the keyboard focus, or during another one.
-    const busy = document.querySelector(
-      '.modal-backdrop:not(.hidden), .list-grid :focus-visible, #refresh-button.spinning',
-    );
+    // Not while nobody looks, under an open form, or during another one.
+    const busy = modalIsOpen() || $('#refresh-button').matches('.spinning');
     if (!document.hidden && !busy) refreshAll();
   }, seconds * 1000);
 }
 
 // ---------- Shared ----------
-async function submitForm(form, errorSelector, request) {
+const modalIsOpen = () => Boolean($('.modal-backdrop:not(.hidden)'));
+/** Counts what opens and closes a dialog, to know whether it is still the same one. */
+let modalChanges = 0;
+let opener = null;
+
+function openModal(modal) {
+  modalChanges += 1;
+  opener = document.activeElement;
+  modal.classList.remove('hidden');
+  // Neither the keyboard nor a screen reader gets behind the dialog.
+  $('.app').inert = true;
+  modal.querySelector('[data-close-modal]').focus();
+}
+
+async function submitForm(form, errorSelector, send) {
+  const changes = modalChanges;
   const errorElement = $(errorSelector);
   const submit = form.querySelector('button[type="submit"]');
   errorElement.classList.add('hidden');
   submit.disabled = true;
   try {
-    await request();
-    closeModals();
+    await send();
+    // Meanwhile this dialog may have been closed and another one opened.
+    if (changes === modalChanges) closeModals();
     await refreshAll();
   } catch (error) {
+    if (changes !== modalChanges) return showToast(error.message);
     errorElement.textContent = error.message;
     errorElement.classList.remove('hidden');
   } finally {
@@ -1411,6 +1502,7 @@ async function submitForm(form, errorSelector, request) {
 }
 
 function closeModals() {
+  modalChanges += 1;
   typed = false;
   stopDeviceSearch();
   bankModal.classList.add('hidden');
@@ -1422,6 +1514,9 @@ function closeModals() {
   loginBankName = null;
   editingBankName = null;
   editingWebhookName = null;
+  $('.app').inert = false;
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
+  opener = null;
 }
 
 /** For Escape and a click beside the form, which are easily made by mistake. */
@@ -1451,9 +1546,10 @@ function setPage(page) {
 let ownerTypesCaptcha = false;
 async function loadIdentity() {
   try {
-    const { user, passwordLogin, simulator, captchaService } = await api('/me');
+    const { user, simulator, captchaService, ...login } = await api('/me');
     ownerTypesCaptcha = !captchaService;
-    renderConnectInfo(passwordLogin);
+    renderConnectInfo(login);
+    $('#setting-simulator').checked = simulator;
     $('#simulator-banner').classList.toggle('hidden', !simulator);
     $('#simulator-form').classList.toggle('hidden', !simulator);
     const name = user.includes('@') ? user.split('@')[0] : user;
@@ -1505,33 +1601,30 @@ async function copyText(selector) {
   }
 }
 
-function renderConnectInfo(passwordLogin) {
+function renderConnectInfo({ passwordLogin, loginDisabled }) {
   const url = `${location.origin}/mcp`;
   $('#mcp-url').textContent = url;
   if (passwordLogin) {
     $('#mcp-help').textContent =
       t('Clients send the dashboard password (ADMIN_PASSWORD) in a header. With Claude Code:');
+  } else if (loginDisabled) {
+    $('#mcp-help').textContent =
+      t('The login is turned off (ADMIN_AUTH_DISABLED), so clients need no password. With Claude Code:');
   }
-  const headers = passwordLogin
-    ? ['  --header "Authorization: Bearer <ADMIN_PASSWORD>"']
-    : [
-        '  --header "CF-Access-Client-Id: <client-id>" \\',
-        '  --header "CF-Access-Client-Secret: <client-secret>"',
-      ];
+  const access =
+    passwordLogin || loginDisabled
+      ? []
+      : ['"CF-Access-Client-Id: <client-id>"', '"CF-Access-Client-Secret: <client-secret>"'];
+  const headers = passwordLogin ? ['"Authorization: Bearer <ADMIN_PASSWORD>"'] : access;
   $('#mcp-command').textContent = [
-    `claude mcp add --transport http mypay ${url} \\`,
-    ...headers,
-  ].join('\n');
+    `claude mcp add --transport http mypay ${url}`,
+    ...headers.map((header) => `  --header ${header}`),
+  ].join(' \\\n');
 
   const curl = (path, token, body, answer) =>
     [
       `curl -X POST ${location.origin}${path} \\`,
-      ...(passwordLogin
-        ? []
-        : [
-            '  -H "CF-Access-Client-Id: <client-id>" \\',
-            '  -H "CF-Access-Client-Secret: <client-secret>" \\',
-          ]),
+      ...access.map((header) => `  -H ${header} \\`),
       `  -H "Authorization: Bearer <${token}>" \\`,
       '  -H "Content-Type: application/json" \\',
       `  -d '${JSON.stringify(body)}'`,
@@ -1567,24 +1660,25 @@ document.addEventListener('click', (event) => {
   else if (dataset.simulator === 'off') setSimulator(false);
   else if (dataset.simulator === 'try')
     setSimulator(true).then(() => {
+      if (!$('#setting-simulator').checked) return;
       setPage('transactions');
       $('#simulator-form').elements.content.focus();
     });
   else if (dataset.bankEdit) openBankModal(dataset.bankEdit);
   else if (dataset.bankLogin) openLoginModal(dataset.bankLogin);
   else if (dataset.webhookEdit) openWebhookModal(dataset.webhookEdit);
-  else if (dataset.webhookTest) testWebhook(target);
+  else if (dataset.webhookTest) whileBusy(target, () => testWebhook(target));
   else if (dataset.webhookDelete) deleteWebhook(dataset.webhookDelete);
   else if (dataset.botAdd) openBotModal(null, dataset.botAdd);
   else if (dataset.botEdit) openBotModal(dataset.botEdit);
-  else if (dataset.botTest) testBot(dataset.botTest, target);
+  else if (dataset.botTest) whileBusy(target, () => testBot(dataset.botTest));
   else if (dataset.botDelete) deleteBot(dataset.botDelete);
   else if ('closeModal' in dataset) closeModals();
 });
 
 document.addEventListener('change', (event) => {
-  if (event.target.dataset.bankToggle) toggleBank(event.target);
-  if (event.target.dataset.botToggle) toggleBot(event.target);
+  if (event.target.dataset.bankToggle) whileBusy(event.target, () => toggleBank(event.target));
+  if (event.target.dataset.botToggle) whileBusy(event.target, () => toggleBot(event.target));
 });
 
 [bankModal, webhookModal, botModal, loginModal].forEach((modal) =>
@@ -1602,6 +1696,8 @@ document.addEventListener('input', (event) => {
 $('#simulator-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
   try {
     await api('/simulate', {
       method: 'POST',
@@ -1612,6 +1708,8 @@ $('#simulator-form').addEventListener('submit', async (event) => {
     await refreshAll();
   } catch (error) {
     showToast(error.message);
+  } finally {
+    submit.disabled = false;
   }
 });
 $('#device-copy').addEventListener('click', () => copyText('#device-script'));
@@ -1621,7 +1719,7 @@ $('#start-hide').addEventListener('click', () => {
   $('#start-card').classList.add('hidden');
 });
 $('#setting-simulator').addEventListener('change', (event) =>
-  setSimulator(event.target.checked).then(loadSettings),
+  setSimulator(event.target.checked),
 );
 $('#add-webhook-button').addEventListener('click', () => openWebhookModal());
 $('#webhook-token-generate').addEventListener('click', generateToken);
@@ -1666,12 +1764,6 @@ function smoothPath(points) {
   return path;
 }
 
-function startOfDay(date) {
-  const copy = new Date(date);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
-
 function statusBadge(status) {
   const labels = {
     ready: t('Ready'),
@@ -1708,6 +1800,7 @@ function formatDate(value) {
   return new Intl.DateTimeFormat(dateLocale, {
     dateStyle: 'short',
     timeStyle: 'short',
+    timeZone: 'Asia/Ho_Chi_Minh',
   }).format(new Date(value));
 }
 
@@ -1729,6 +1822,10 @@ function showToast(message, duration = 2600) {
   toastTimer = setTimeout(() => toast.classList.add('hidden'), duration);
 }
 
+// After logging out, "Back" must not bring this page back from memory.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
 loadIdentity();
 refreshAll();
 scheduleRefresh();

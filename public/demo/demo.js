@@ -31,34 +31,20 @@
 
   const maskValue = (value) => {
     if (!value) return '';
-    if (value.length <= 4) return value;
+    if (value.length <= 4) return '***';
     return `${value.slice(0, 2)}***${value.slice(-2)}`;
   };
 
-  // Uses local time so today's numbers match the 30-day chart in admin.js.
-  function dateAt(daysAgo, hour, minute) {
-    const now = new Date();
-    const d = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() - daysAgo,
-      hour,
-      minute,
-      0,
-      0,
-    );
-    if (daysAgo === 0 && d > now) {
-      return new Date(now.getTime() - Math.max(1, minute % 20) * 60000);
-    }
-    return d;
-  }
+  // Days are those of Vietnam, as in the app.
+  const DAY = 864e5;
+  const dayOf = (date) =>
+    new Date(new Date(date).getTime() + 7 * 36e5).toISOString().slice(0, 10);
+  const startOf = (day) => new Date(`${day}T00:00:00+07:00`).getTime();
 
-  function isSameLocalDay(a, b) {
-    return (
-      a.getFullYear() === b.getFullYear() &&
-      a.getMonth() === b.getMonth() &&
-      a.getDate() === b.getDate()
-    );
+  function dateAt(daysAgo, hour, minute) {
+    const now = Date.now();
+    const time = startOf(dayOf(now)) - daysAgo * DAY + (hour * 60 + minute) * 60000;
+    return new Date(time > now ? now - Math.max(1, minute % 20) * 60000 : time);
   }
 
   function seed() {
@@ -237,10 +223,9 @@
   }
 
   function overview(state) {
-    const today = new Date();
+    const today = dayOf(Date.now());
     const paymentsToday = state.transactions.filter(
-      (payment) =>
-        payment.gate !== 'TEST' && isSameLocalDay(new Date(payment.date), today),
+      (payment) => payment.gate !== 'TEST' && dayOf(payment.date) === today,
     );
     return {
       banks: {
@@ -328,35 +313,27 @@
   }
 
   const inRange = (query) => (payment) => {
-    const day = new Date(payment.date);
-    const text = [day.getFullYear(), day.getMonth() + 1, day.getDate()]
-      .map((part) => String(part).padStart(2, '0'))
-      .join('-');
+    const day = dayOf(payment.date);
     return (
-      (!query.get('from') || text >= query.get('from')) &&
-      (!query.get('to') || text <= query.get('to'))
+      (!query.get('from') || day >= query.get('from')) &&
+      (!query.get('to') || day <= query.get('to'))
     );
   };
 
   function stats(state, query) {
     const [from, to] = [query.get('from'), query.get('to')];
-    const start = new Date(`${from}T00:00:00`);
-    const end = new Date(`${to}T23:59:59`);
+    const step = from === to ? 36e5 : DAY;
     const points = [];
-    for (const at = start; at <= end; ) {
-      const next = new Date(at);
-      if (from === to) next.setHours(at.getHours() + 1);
-      else next.setDate(at.getDate() + 1);
+    for (let at = startOf(from); at < startOf(to) + DAY; at += step) {
       const found = state.transactions.filter((payment) => {
-        const date = new Date(payment.date);
-        return payment.gate !== 'TEST' && date >= at && date < next;
+        const time = new Date(payment.date).getTime();
+        return payment.gate !== 'TEST' && time >= at && time < at + step;
       });
       points.push({
-        at: at.toISOString(),
+        at: new Date(at).toISOString(),
         count: found.length,
         amount: found.reduce((sum, payment) => sum + payment.amount, 0),
       });
-      at.setTime(next.getTime());
     }
     return points;
   }
@@ -419,15 +396,13 @@
     true,
   );
 
-  const scan = {
-    order_interval_in_sec: 5,
-    continuous: true,
-    continuous_interval_in_sec: null,
-  };
-
   const settings = (state) => ({
     version: 'demo',
-    scan,
+    scan: state.scan || {
+      order_interval_in_sec: 5,
+      continuous: true,
+      continuous_interval_in_sec: null,
+    },
     simulator: Boolean(state.simulator),
   });
 
@@ -442,6 +417,7 @@
       ['GET', /^\/api\/admin\/me$/, ({ state }) => ({
         user: 'demo@example.com',
         passwordLogin: true,
+        loginDisabled: false,
         simulator: Boolean(state.simulator),
         captchaService: false,
       })],
@@ -484,7 +460,7 @@
         'PUT',
         /^\/api\/admin\/settings\/scan$/,
         ({ state, body }) => {
-          Object.assign(scan, body);
+          state.scan = body;
           return settings(state);
         },
       ],

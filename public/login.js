@@ -9,7 +9,7 @@ form.addEventListener('submit', async (event) => {
   errorElement.classList.add('hidden');
   form.elements.password.removeAttribute('aria-invalid');
   try {
-    const response = await fetch('/api/login', {
+    const response = await request('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: form.elements.password.value }),
