@@ -43,7 +43,7 @@ Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers
 
 ## Screenshots
 
-The dashboard with sample data. Click a picture to enlarge it. Once installed, look around at <http://localhost:3001/demo>.
+The dashboard with sample data. Click a picture to enlarge it. Try it in your browser on the [demo page](https://namhuynh208.github.io/Mypay-qr-payment-checker/demo/), no installation needed.
 
 <table>
   <tr>
@@ -171,6 +171,8 @@ No bank has been tested from a real transfer all the way to a webhook yet. Send 
 Did a bank work for you, or fail? Please send a [bank report](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) so this table stays accurate. Details for each bank are in [Banks](docs/banks.md).
 
 ## Documentation
+
+Read it on the [documentation site](https://namhuynh208.github.io/Mypay-qr-payment-checker/en/), or open a guide here:
 
 | Guide                                            | About                                                |
 | ------------------------------------------------ | ---------------------------------------------------- |

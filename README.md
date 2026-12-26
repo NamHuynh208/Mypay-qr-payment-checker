@@ -43,7 +43,7 @@ Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận 
 
 ## Hình ảnh
 
-Ảnh chụp dashboard với dữ liệu mẫu. Bấm vào ảnh để xem lớn. Sau khi cài, bạn xem thử được ngay ở <http://localhost:3001/demo>.
+Ảnh chụp dashboard với dữ liệu mẫu. Bấm vào ảnh để xem lớn. Muốn bấm thử ngay mà chưa cần cài, mở [trang dùng thử](https://namhuynh208.github.io/Mypay-qr-payment-checker/demo/).
 
 <table>
   <tr>
@@ -171,6 +171,8 @@ Chưa ngân hàng nào được thử trọn vẹn từ khoản chuyển thật 
 Ngân hàng nào chạy được hoặc bị lỗi, bạn hãy gửi [báo cáo ngân hàng](https://github.com/NamHuynh208/Mypay-qr-payment-checker/issues/new?template=bank_report.yml) để bảng này luôn đúng. Chi tiết từng ngân hàng ở [Ngân hàng](docs/vi/banks.md).
 
 ## Tài liệu
+
+Đọc trên [trang tài liệu](https://namhuynh208.github.io/Mypay-qr-payment-checker/vi/), hoặc mở thẳng từng hướng dẫn:
 
 | Hướng dẫn                                             | Nội dung                                               |
 | ----------------------------------------------------- | ------------------------------------------------------ |
