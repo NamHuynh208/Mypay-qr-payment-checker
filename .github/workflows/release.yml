@@ -7,6 +7,9 @@ permissions:
   contents: read
 env:
   IMAGE: ghcr.io/namhuynh208/mypay
+  # Otherwise the log and a build record show the event of GitHub, with the email address of who pushed.
+  BUILDX_METADATA_PROVENANCE: disabled
+  DOCKER_BUILD_RECORD_UPLOAD: false
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
