@@ -2,6 +2,12 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- The tab of the browser shows the logo of Mypay.
+
 ## [0.2.2] - 2026-12-26
 
 ### Changed

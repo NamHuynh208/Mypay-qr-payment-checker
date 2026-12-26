@@ -177,6 +177,9 @@ impl Web {
                 file(headers, JS, include_str!("../../public/admin.js"))
             }
             ("GET", ["prefs.js"] | ["demo", "prefs.js"]) => file(headers, JS, PREFS_JS),
+            ("GET", ["logo.svg"] | ["demo", "logo.svg"]) => {
+                file(headers, SVG, include_str!("../../public/logo.svg"))
+            }
             ("GET", ["guide", "techcombank.svg"] | ["demo", "guide", "techcombank.svg"]) => {
                 file(headers, SVG, include_str!("../../public/guide/techcombank.svg"))
             }
@@ -461,6 +464,7 @@ fn file(headers: &HeaderMap, kind: &'static str, text: &str) -> Response {
 /// The dashboard with made-up data: its scripts are swapped and it cannot call the API.
 fn demo_html() -> String {
     ADMIN_HTML
+        .replace("href=\"/logo.svg", "href=\"/demo/logo.svg")
         .replace("href=\"/admin.css", "href=\"/demo/admin.css")
         .replace("src=\"/prefs.js", "src=\"/demo/prefs.js")
         .replace("<script src=\"/admin.js", "<script src=\"/demo/kit.js\" defer></script>\n    <script src=\"/demo/demo.js\" defer></script>\n    <script src=\"/demo/admin.js")

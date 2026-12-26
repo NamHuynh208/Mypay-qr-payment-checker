@@ -2,7 +2,7 @@
 
 [Tiếng Việt](README.md) | **English**
 
-<img src="docs/logo.svg" width="88" height="88" alt="">
+<img src="public/logo.svg" width="88" height="88" alt="">
 
 # Mypay
 

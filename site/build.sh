@@ -8,7 +8,7 @@ repo='https://github.com/NamHuynh208/Mypay-qr-payment-checker/blob/main'
 
 rm -rf src out theme
 mkdir src out theme
-cp ../docs/logo.svg theme/favicon.svg
+cp ../public/logo.svg theme/favicon.svg
 cp -R ../docs src/en
 mv src/en/vi src/vi
 mv src/en/images out/images
@@ -27,13 +27,13 @@ done
 # src/web/mod.rs). The policy keeps it from calling any server.
 mkdir out/demo
 cp -R ../public/guide out/demo
-cp ../public/admin.css ../public/admin.js ../public/demo/kit.js ../public/demo/demo.js out/demo
+cp ../public/logo.svg ../public/admin.css ../public/admin.js ../public/demo/kit.js ../public/demo/demo.js out/demo
 { echo 'const VI ='; cat ../public/vi.json; echo ';'; cat ../public/prefs.js; } > out/demo/prefs.js
 policy="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; base-uri 'self'; form-action 'none'"
 sed -e "s#<head>#<head>\n    <meta http-equiv=\"Content-Security-Policy\" content=\"$policy\" />#" \
-  -e 's#href="/admin.css#href="admin.css#' -e 's#src="/prefs.js#src="prefs.js#' \
+  -e 's#href="/logo.svg#href="logo.svg#' -e 's#href="/admin.css#href="admin.css#' -e 's#src="/prefs.js#src="prefs.js#' \
   -e 's#<script src="/admin.js#<script src="kit.js" defer></script><script src="demo.js" defer></script><script src="admin.js#' \
   ../admin-ui/admin.html > out/demo/index.html
-for text in 'connect-src' 'href="admin.css' 'src="prefs.js' 'src="demo.js'; do grep -qF "$text" out/demo/index.html; done
+for text in 'connect-src' 'href="logo.svg' 'href="admin.css' 'src="prefs.js' 'src="demo.js'; do grep -qF "$text" out/demo/index.html; done
 
 echo '<!doctype html><meta charset="utf-8"><title>Mypay</title><meta http-equiv="refresh" content="0; url=vi/index.html"><a href="vi/index.html">Tiếng Việt</a> | <a href="en/index.html">English</a> | <a href="demo/">Demo</a>' > out/index.html

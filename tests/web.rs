@@ -331,6 +331,7 @@ async fn pages_and_files() {
         let at = |text: &str| demo.text.find(text).unwrap_or_else(|| panic!("no {text}"));
         assert!(at("src=\"/demo/kit.js\"") < at("src=\"/demo/demo.js\""));
         assert!(at("src=\"/demo/demo.js\"") < at("src=\"/demo/admin.js?v="));
+        at("href=\"/demo/logo.svg\"");
         at("href=\"/demo/admin.css?v=");
         at("src=\"/demo/prefs.js?v=");
         assert!(!demo.text.contains("href=\"/admin.css") && !demo.text.contains("src=\"/admin.js"));
@@ -346,6 +347,8 @@ async fn pages_and_files() {
         ("/demo/admin.js", "text/javascript"),
         ("/demo/kit.js", "text/javascript"),
         ("/demo/demo.js", "text/javascript"),
+        ("/logo.svg", "image/svg+xml"),
+        ("/demo/logo.svg", "image/svg+xml"),
         ("/guide/techcombank.svg", "image/svg+xml"),
         ("/guide/vietcombank.svg", "image/svg+xml"),
         ("/demo/guide/techcombank.svg", "image/svg+xml"),
