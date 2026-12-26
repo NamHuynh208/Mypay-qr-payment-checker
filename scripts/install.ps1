@@ -33,6 +33,17 @@
     }
   }
 
+  # Mypay leaves its own file away when .env has every secret.
+  function Show-Password($lines) {
+    $envFile = Join-Path $dir '.env'
+    if ((Test-Path $envFile) -and (Select-String '^\s*ADMIN_PASSWORD\s*=\s*["'']?[^\s"''#]' $envFile)) {
+      Write-Host "Dashboard password: the one in $envFile"
+      return
+    }
+    $password = $lines | Select-String '^ADMIN_PASSWORD=(.+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+    if ($password) { Write-Host "Dashboard password: $password" }
+  }
+
   # Mypay on the desktop and in the Start menu: the dashboard in a window of its own.
   function Add-Shortcut($url) {
     try {
@@ -88,13 +99,14 @@
       Set-FreePort
       Write-Host 'Downloading Mypay...'
       Invoke-WebRequest "$release/mypay-win32-x64.exe" -OutFile $newProgram -UseBasicParsing
+      # PowerShell ISE takes any message of a program for an error. Exit codes are checked instead.
+      $ErrorActionPreference = 'Continue'
       $oldDir = $env:MYPAY_DIR
       $env:MYPAY_DIR = $dir
       try { & $newProgram install } finally { $env:MYPAY_DIR = $oldDir }
       if ($LASTEXITCODE) { throw 'see the reason above.' }
-      $password = Select-String '^ADMIN_PASSWORD=(.+)' (Join-Path $dir 'config\mypay.env') |
-        ForEach-Object { $_.Matches[0].Groups[1].Value }
-      if ($password) { Write-Host "`nDashboard password: $password" }
+      Write-Host ''
+      Show-Password (Get-Content (Join-Path $dir 'config\mypay.env') -ErrorAction SilentlyContinue)
       $port = '.env', 'config\mypay.env' | ForEach-Object { Join-Path $dir $_ } | Where-Object { Test-Path $_ } |
         ForEach-Object { Select-String '^\s*PORT\s*=\s*["'']?(\d+)' $_ } |
         Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
@@ -114,6 +126,8 @@
     New-DataFolder
     Set-FreePort
     Invoke-WebRequest "$release/docker-compose.yml" -OutFile $newCompose -UseBasicParsing
+    # As above, because Docker writes its progress as messages.
+    $ErrorActionPreference = 'Continue'
 
     Write-Host 'Downloading Mypay, the first time can take a few minutes...'
     docker compose -f $newCompose pull
@@ -135,8 +149,8 @@
       if ($LASTEXITCODE) { throw 'Could not move the transaction history to the new version. Your old data is untouched, run this command again.' }
     }
 
-    $isFirst = -not ((Test-Path $compose) -and (Test-Path (Join-Path $dir 'config\mypay.env')))
-    Move-Item -Path $newCompose -Destination $compose -Force
+    $isFirst = -not ((Test-Path $compose) -and (Test-Path (Join-Path $dir 'config\config.yml')))
+    Move-Item -Path $newCompose -Destination $compose -Force -ErrorAction Stop
     docker compose -f $compose up -d --no-build --remove-orphans
     if ($LASTEXITCODE) { throw "Could not start Mypay. If another program uses port 3001, add the line PORT=3002 to $dir\.env and run this command again." }
 
@@ -149,10 +163,8 @@
     }
     if (-not $ready) { throw "Mypay did not start. To see why: docker compose -f `"$compose`" logs --tail 50 app" }
 
-    $password = docker compose -f $compose exec -T app cat config/mypay.env |
-      Select-String '^ADMIN_PASSWORD=(.+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
     Write-Host "`nMypay is running: $url" -ForegroundColor Green
-    if ($password) { Write-Host "Dashboard password: $password" }
+    Show-Password (docker compose -f $compose exec -T app sh -c 'cat config/mypay.env 2>/dev/null')
     Add-Shortcut $url
     # Docker starts Mypay again by itself, but only once Docker Desktop is running.
     # An update does not bring back what the user turned off.

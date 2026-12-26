@@ -48,6 +48,15 @@ set_free_port() {
   fi
 }
 
+# Mypay leaves its own file away when .env has every secret.
+show_password() {
+  if grep -q "^[[:space:]]*ADMIN_PASSWORD[[:space:]]*=[[:space:]]*[\"']\{0,1\}[^[:space:]\"'#]" "$dir/.env" 2>/dev/null; then
+    echo "Dashboard password: the one in $dir/.env"
+  elif [ -n "$1" ]; then
+    echo "Dashboard password: $1"
+  fi
+}
+
 port_is_free() {
   code=0
   curl -s -o /dev/null -m 2 --noproxy '*' "http://localhost:$port" || code=$?
@@ -143,11 +152,11 @@ install_app() {
     Linux-aarch64 | Linux-arm64) file=mypay-linux-arm64 ;;
     Darwin-arm64) file=mypay-darwin-arm64 ;;
     Darwin-x86_64) file=mypay-darwin-x64 ;;
-    *) fail 'There is no app for this system. Run this command again and choose Docker.' ;;
+    *) fail 'There is no app for this system. Set MYPAY_MODE=docker and run this command again.' ;;
   esac
   # An update, or a root who asked for the app by name, goes on.
   if [ "$(id -u)" -eq 0 ] && [ -z "${MYPAY_MODE:-}" ] && [ ! -e "$dir/mypay" ]; then
-    fail 'You are root, so the browser that opens your bank would run without its sandbox. Log in with a normal account and run this command again, or choose Docker. To use root anyway, set MYPAY_MODE=app.'
+    fail 'You are root, so the browser that opens your bank would run without its sandbox. Log in with a normal account and run this command again, or set MYPAY_MODE=docker. To use root anyway, set MYPAY_MODE=app.'
   fi
   mkdir -p "$dir"
   set_free_port
@@ -155,11 +164,12 @@ install_app() {
   curl -fsSL "$release/$file" -o "$new_program" ||
     fail 'Could not download Mypay. Check your network and run this command again.'
   chmod +x "$new_program"
+  "$new_program" --version >/dev/null 2>&1 </dev/null ||
+    fail 'The app does not run on this system, which may be too old. Set MYPAY_MODE=docker and run this command again.'
   echo
   MYPAY_DIR="$dir" "$new_program" install </dev/null || exit 1
-  password=$(sed -n 's/^ADMIN_PASSWORD=//p' "$dir/config/mypay.env")
   printf '\n'
-  [ -z "$password" ] || echo "Dashboard password: $password"
+  show_password "$(sed -n 's/^ADMIN_PASSWORD=//p' "$dir/config/mypay.env" 2>/dev/null)"
   port=$(cat "$dir/.env" "$dir/config/mypay.env" 2>/dev/null |
     sed -n "s/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([0-9]\{1,\}\).*/\1/p" | head -n 1)
   add_icon "http://localhost:${port:-3001}"
@@ -221,7 +231,7 @@ install_docker() {
   fi
 
   first=
-  if [ ! -e "$dir/docker-compose.yml" ] || [ ! -e "$dir/config/mypay.env" ]; then first=1; fi
+  if [ ! -e "$dir/docker-compose.yml" ] || [ ! -e "$dir/config/config.yml" ]; then first=1; fi
   mv -f "$new_compose" "$dir/docker-compose.yml"
   compose up -d --no-build --remove-orphans ||
     fail "Could not start Mypay. If another program uses port 3001, add the line PORT=3002 to $dir/.env and run this command again."
@@ -235,9 +245,8 @@ install_docker() {
     sleep 1
   done
 
-  password=$(compose exec -T app cat config/mypay.env | sed -n 's/^ADMIN_PASSWORD=//p')
   printf '\nMypay is running: %s\n' "$url"
-  [ -z "$password" ] || echo "Dashboard password: $password"
+  show_password "$(compose exec -T app cat config/mypay.env 2>/dev/null | sed -n 's/^ADMIN_PASSWORD=//p')"
   add_icon "$url"
   # An update does not bring back what the user turned off.
   [ -z "$first" ] || start_docker_at_login
