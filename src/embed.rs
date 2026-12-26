@@ -12,6 +12,7 @@ use crate::proxy::{Proxies, ProxyConfig};
 use crate::settings::Settings;
 use crate::types::{integer, Payment};
 use async_trait::async_trait;
+use chrono::TimeDelta;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -70,6 +71,8 @@ impl CaptchaSolver for CaptchaFromApp {
 
 struct Reporter {
     payments: Payments,
+    /// How far back a bank may show transfers again.
+    window: TimeDelta,
     /// Keeps `save` events in the order of the changes they hold.
     order: Mutex<()>,
 }
@@ -84,12 +87,33 @@ impl Events for Reporter {
                 for payment in created {
                     send(&json!({ "event": "payment", "payment": payment }));
                 }
-                let saved = serde_json::to_string(&self.payments.list()).unwrap_or_default();
-                send(&json!({ "event": "save", "saved": saved }));
+                match self.saved() {
+                    Ok(saved) => send(&json!({ "event": "save", "saved": saved })),
+                    Err(error) => tracing::error!("Could not save transactions: {error}"),
+                }
             }
             Err(error) => tracing::error!("Could not store transactions: {error}"),
         }
         result.is_ok()
+    }
+
+    fn stored(&self, payment: &Payment) -> Payment {
+        self.payments.stored(payment)
+    }
+}
+
+impl Reporter {
+    /// Everything a scan after a restart may find, so that nothing is reported twice.
+    fn saved(&self) -> anyhow::Result<String> {
+        let now = chrono::Utc::now();
+        let mut payments = self
+            .payments
+            .between(now - self.window..now + TimeDelta::days(1))?;
+        if payments.len() < 500 {
+            // Older ones too: a bank may use one of their references again.
+            payments = self.payments.list();
+        }
+        Ok(serde_json::to_string(&payments)?)
     }
 }
 
@@ -130,10 +154,17 @@ impl Engine {
         let payments = Payments::open(Arc::new(Db::in_memory()?))?;
         if let Some(saved) = options.saved {
             // Before the gateways start, so a first scan cannot report known transfers again.
-            payments.add(&serde_json::from_str::<Vec<Payment>>(&saved)?, |_| vec![])?;
+            let mut saved: Vec<Payment> = serde_json::from_str(&saved)?;
+            // The oldest first: the first one of a repeated reference has the plain id.
+            saved.reverse();
+            payments.add(&saved, |_| vec![])?;
         }
+        let days = configs
+            .iter()
+            .map(|config| i64::from(config.get_transaction_day_limit));
         let events = Arc::new(Reporter {
             payments,
+            window: TimeDelta::days(days.max().unwrap_or_default() + 3),
             order: Mutex::default(),
         });
         let gates = GateManager::new(

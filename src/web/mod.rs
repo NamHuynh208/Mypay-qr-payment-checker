@@ -13,7 +13,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use chrono::{NaiveDate, TimeDelta};
+use chrono::{Datelike, NaiveDate, TimeDelta};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -194,7 +194,7 @@ impl Web {
             ("POST", ["gateways", "scan"]) => {
                 let body: Value = read(headers, body).await?;
                 let name = body["name"].as_str().unwrap_or_default().trim();
-                ok(json!({ "payments": *self.manual_scan(name).await? }))
+                ok(json!({ "payments": self.manual_scan(name).await? }))
             }
             ("GET", ["gateways", "stop-gate"]) => {
                 // At most a year: a longer pause is a typing mistake.
@@ -241,6 +241,7 @@ impl Web {
             ("GET", ["api", "admin", "me"]) => ok(json!({
                 "user": user,
                 "passwordLogin": self.auth.uses_password(),
+                "loginDisabled": app.settings.admin_auth_disabled,
                 "simulator": app.gates.is_simulator_on(),
                 "captchaService": !app.gates.needs_owner(GateType::Mbbank),
             })),
@@ -326,7 +327,9 @@ impl Web {
                 created(app.bots.start_link(read(headers, body).await?).await?)
             }
             ("GET", ["api", "admin", "telegram-link", _]) => ok(app.bots.link_state(&param(3)?)?),
-            ("GET", ["api", "admin", "jobs"]) => ok(app.jobs.list(200)?),
+            ("GET", ["api", "admin", "jobs"]) => ok(app
+                .jobs
+                .list(200, query("state").filter(|state| !state.is_empty()).as_deref())?),
             ("POST", ["api", "admin", "jobs", kind @ ("webhook" | "bot"), _, "retry"]) => {
                 let kind = match *kind {
                     "bot" => JobKind::Bot,
@@ -346,7 +349,7 @@ impl Web {
         })
     }
 
-    async fn manual_scan(&self, name: &str) -> Result<Arc<Vec<Payment>>> {
+    async fn manual_scan(&self, name: &str) -> Result<Vec<Payment>> {
         if name.is_empty() {
             return Err(AppError::bad_request("Missing gateway name"));
         }
@@ -371,7 +374,9 @@ impl Web {
         if result.as_ref().is_err_and(AppError::is_not_found) {
             self.manual_scans.lock().unwrap().remove(name);
         }
-        result
+        // With the ids that the webhooks told.
+        let stored = &self.app.payments;
+        Ok(result?.iter().map(|payment| stored.stored(payment)).collect())
     }
 }
 
@@ -386,7 +391,11 @@ fn days(from: Option<String>, to: Option<String>) -> Result<Option<(NaiveDate, N
     if !given(&from) && !given(&to) {
         return Ok(None);
     }
-    let day = |text: Option<String>| text.unwrap_or_default().parse::<NaiveDate>().ok();
+    let day = |text: Option<String>| {
+        let day = text.unwrap_or_default().parse::<NaiveDate>().ok()?;
+        // Far beyond any transfer; the first and last days that exist cannot be calculated with.
+        (2000..3000).contains(&day.year()).then_some(day)
+    };
     match (day(from), day(to)) {
         (Some(from), Some(to)) if from <= to && to - from <= TimeDelta::days(366) => Ok(Some((from, to))),
         _ => Err(AppError::bad_request(
@@ -396,7 +405,8 @@ fn days(from: Option<String>, to: Option<String>) -> Result<Option<(NaiveDate, N
 }
 
 fn ok(value: impl Serialize) -> Response {
-    Json(value).into_response()
+    // Payments and settings have no place in the cache of a browser or proxy.
+    ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
 fn created(value: impl Serialize) -> Response {

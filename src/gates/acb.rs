@@ -1,9 +1,9 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
-use super::{refused, session_ended, Bank, GateContext};
+use super::{refused, session_ended, Bank, GateContext, LoginRefused};
 use crate::{
     browser::{line_with, wait, Tab, ACB_UA},
     http,
-    types::{parse_vn, vn_now, GateType, Payment},
+    types::{parse_vn, readable, vn_now, GateType, Payment},
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use async_trait::async_trait;
@@ -111,7 +111,9 @@ async fn safekey() -> Result<String> {
 
 async fn verify(tab: &Tab, cx: &GateContext, owner: Option<&Owner>) -> Result<()> {
     let by_code = cx.settings.acb_safekey_console || owner.is_some();
-    ensure!(by_code || cx.settings.acb_manual_login, "{DEVICE_ERROR}");
+    if !by_code && !cx.settings.acb_manual_login {
+        return Err(refused(DEVICE_ERROR.into()));
+    }
     tab.until_visible("#safekey").await?;
     if tab.eval("document.querySelector('#safekey').checked").await? != true {
         tab.click("#safekey").await?;
@@ -227,7 +229,15 @@ impl Acb {
                 break;
             }
             if text.contains("thiết bị hoặc trình duyệt mới") {
-                verify(&tab, cx, owner).await?;
+                verify(&tab, cx, owner).await.map_err(|error| match owner {
+                    // Every scan would send the password and ask for another SafeKey.
+                    None if !error.is::<LoginRefused>() => LoginRefused {
+                        message: error.to_string(),
+                        for_good: false,
+                    }
+                    .into(),
+                    _ => error,
+                })?;
                 break;
             }
             if text.contains("Sai mã xác thực") {
@@ -239,10 +249,11 @@ impl Acb {
             return Err(refused(format!("ACB login failed: {reason}")));
         }
         let link = tab.eval(&format!("[...document.querySelectorAll('a[href]')].find(e=>e.innerText.includes({}))?.getAttribute('href') || ''",json!(cx.config.account))).await?;
+        // Not a plain error, or the next scan would log in again at once.
         let href = link
             .as_str()
             .filter(|s| !s.is_empty())
-            .context("ACB account link was not found after login")?;
+            .ok_or_else(|| refused("ACB account link was not found after login".into()))?;
         let base = Url::parse(&self.base)?;
         let dashboard = base
             .join(href)
@@ -348,7 +359,7 @@ fn parse_history(body: &str, account: &str) -> Result<Vec<Payment>> {
         }
         let format = "%d/%m/%Y %H:%M:%S";
         let date = parse_vn(raw, format).or_else(|| parse_vn(&format!("{raw} 00:00:00"), format));
-        let Some(date) = date else {
+        let Some(date) = readable(date) else {
             continue;
         };
         let digits = credit.replace('.', "");
@@ -393,7 +404,8 @@ impl Bank for Acb {
         Ok(())
     }
     async fn history(&mut self, cx: &GateContext) -> Result<Vec<Payment>> {
-        if self.session.is_none() {
+        let is_new = self.session.is_none();
+        if is_new {
             self.prepare(cx).await?;
             sleep(Duration::from_secs(1)).await;
         }
@@ -401,8 +413,10 @@ impl Bank for Acb {
         let ended = session_ended(result.as_ref().err(), &mut self.outage);
         let Err(error) = &result else { return result };
         if !cx.captcha.available() {
-            // Only the owner can log in again, so not for a bank that is down.
-            if !http::is_outage(error) {
+            // Only the owner can log in again, so not for a bank that is down or an answer that
+            // broke off.
+            let broke_off = error.downcast_ref().is_some_and(wreq::Error::is_decode);
+            if !http::is_outage(error) && !broke_off {
                 self.session = None;
             }
             return result;
@@ -410,8 +424,12 @@ impl Bank for Acb {
         if !ended {
             return result;
         }
-        tracing::warn!("ACBBankService history request failed, refreshing session");
         self.session = None;
+        if is_new {
+            // Another login a moment later would not help either.
+            return result;
+        }
+        tracing::warn!("ACBBankService history request failed, refreshing session");
         self.prepare(cx).await?;
         sleep(Duration::from_secs(1)).await;
         let result = self.fetch(cx).await;

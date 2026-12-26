@@ -83,7 +83,8 @@ async function createMypay(options) {
       );
   };
   const save = (value) => {
-    saving = saving
+    // After reporting: a transfer in the store is not reported again after a crash.
+    saving = Promise.all([saving, reporting])
       .then(() => store?.set(STORE_KEY, value))
       .catch((error) =>
         console.error('Mypay: could not save payments to the store:', error),
@@ -122,13 +123,14 @@ async function createMypay(options) {
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
     const lines = (buffered + chunk).split('\n');
     buffered = lines.pop();
-    for (const line of lines) if (line) receive(JSON.parse(line));
+    for (const line of lines) if (line.startsWith('{')) receive(JSON.parse(line));
   });
   child.stdin.on('error', () => {}); // 'exit' reports it
   const exited = new Promise((resolve) => {
     const end = (reason) => {
       if (gone) return;
       gone = true;
+      child.stdout.destroy();
       const error = new Error(stopped ? 'Mypay has stopped' : reason);
       onReady.reject(error);
       for (const call of calls.values()) call.reject(error);
@@ -137,7 +139,10 @@ async function createMypay(options) {
       resolve();
     };
     child.on('error', (error) => end(`could not start: ${error.message}`));
-    child.on('close', (code) => end(`the mypay process exited (code ${code})`));
+    const closed = (code) => end(`the mypay process exited (code ${code})`);
+    child.on('close', closed);
+    // A browser that outlives a crash may hold the output open, and 'close' never comes.
+    child.on('exit', (code) => setTimeout(closed, 1000, code).unref());
   });
 
   const stop = async () => {

@@ -2,7 +2,7 @@ use super::config::GateConfig;
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
 use super::{refused, Bank, GateContext};
 use crate::http;
-use crate::types::{js_string, parse_vn_strict, parse_vnd, vn_now, GateType, Payment};
+use crate::types::{js_string, parse_vn_strict, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Result};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ pub struct Timo {
     session: Option<Session>,
 }
 
-fn sha256(text: &str) -> String {
+pub(super) fn sha256(text: &str) -> String {
     hex::encode(Sha256::digest(text))
 }
 
@@ -77,6 +77,12 @@ impl Timo {
         if status == 403 {
             bail!("Timo blocks the IP address of this server");
         }
+        // Timo is down, whatever the answer says.
+        let response = if status >= 500 || status == 429 {
+            http::check_status(response)?
+        } else {
+            response
+        };
         match serde_json::from_slice(&response.bytes().await?) {
             Ok(data @ Value::Object(_)) => Ok(data),
             _ => bail!("Unexpected response from Timo (HTTP {status})"),
@@ -173,7 +179,7 @@ fn map_transaction(item: &Value, account: &str) -> Option<Payment> {
         .filter(|time| !time.is_empty())
         .unwrap_or_else(|| js_string(&item["txnTime"]));
     let time: String = time.chars().take(19).collect();
-    let date = parse_vn_strict(&time, "%d/%m/%Y %H:%M:%S")?;
+    let date = readable(parse_vn_strict(&time, "%d/%m/%Y %H:%M:%S"))?;
     let content = js_string(&item["txnDesc"]);
     let amount = js_string(&item["txnAmount"]);
     let id = match js_string(&item["refNo"]) {
@@ -204,8 +210,14 @@ impl Bank for Timo {
         let mut result = self.fetch_history(cx).await?;
         if result["code"] == 401 {
             // The device is trusted, so one sign-in usually needs no OTP.
-            self.session = None;
-            self.sign_in(cx, None).await?;
+            let session = self.session.take();
+            if let Err(error) = self.sign_in(cx, None).await {
+                // Timo is down, which is no reason to call the owner: the next scan tries again.
+                if http::is_outage(&error) {
+                    self.session = session;
+                }
+                return Err(error);
+            }
             result = self.fetch_history(cx).await?;
         }
         let groups = match result["data"]["items"].as_array() {
@@ -241,6 +253,31 @@ mod tests {
             })
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn an_outage_during_the_login_keeps_the_session() {
+        use axum::{http::StatusCode, routing::post, Json, Router};
+        let (cx, _dir) = crate::browser::tests::context(GateType::Timo);
+        let down = Router::new()
+            .route(
+                "/user/account/transaction/list",
+                post(|| async { Json(json!({"code": 401})) }),
+            )
+            .route(
+                "/login",
+                post(|| async { (StatusCode::SERVICE_UNAVAILABLE, "<h1>Maintenance</h1>") }),
+            );
+        let mut bank = Timo {
+            base: crate::browser::tests::serve(down).await,
+            session: Some(Session {
+                token: "token".into(),
+                device_key: "key".into(),
+            }),
+            ..Timo::new(&cx.config)
+        };
+        assert!(bank.history(&cx).await.is_err());
+        assert!(bank.has_session());
     }
 
     #[test]

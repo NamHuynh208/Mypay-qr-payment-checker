@@ -1,7 +1,7 @@
 use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
 use super::{refused, Bank, GateContext};
 use crate::http;
-use crate::types::{js_string, parse_iso, parse_vnd, vn_now, vn_zone, GateType, Payment};
+use crate::types::{bank_date, js_string, parse_vnd, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -111,18 +111,6 @@ fn random_token(bytes: usize) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(buffer))
 }
 
-fn parse_date(text: &str) -> Option<DateTime<Utc>> {
-    let date = parse_iso(text)?;
-    let now = vn_now();
-    // Without a time, checkout would reject a payment that just arrived.
-    let is_today = date.with_timezone(&vn_zone()).date_naive() == now.date_naive();
-    Some(if text.len() == 10 && is_today {
-        now.into()
-    } else {
-        date
-    })
-}
-
 /// The account sits at an undocumented depth of the product summary.
 fn find_arrangement(summary: &Value, account: &str) -> Option<String> {
     let mut pending = vec![summary];
@@ -186,7 +174,7 @@ impl Ocb {
         // Login URLs hold one-time codes.
         let response = request.send().await.map_err(|error| error.without_uri())?;
         let status = response.status().as_u16();
-        if status >= 500 {
+        if status >= 500 || status == 429 {
             bail!("Request failed with status code {status}");
         }
         for cookie in response.headers().get_all("set-cookie") {
@@ -289,7 +277,10 @@ impl Ocb {
             transaction_id: format!("ocb-{reference}"),
             amount,
             content: js_string(&item["description"]),
-            date: parse_date(&either("creationTime", "bookingDate"))?,
+            date: bank_date(
+                [&item["creationTime"], &item["bookingDate"], &Value::Null],
+                vn_now(),
+            )?,
             gate: GateType::Ocb,
             account_receiver: account.into(),
         })
@@ -488,16 +479,6 @@ mod tests {
             })
         })
         .await;
-    }
-
-    #[test]
-    fn a_date_without_a_time_counts_as_now_only_today() {
-        let today = vn_now().format("%Y-%m-%d").to_string();
-        assert!((Utc::now() - parse_date(&today).unwrap()).num_seconds().abs() < 5);
-        assert_eq!(
-            parse_date("2026-10-24"),
-            Some("2026-10-23T17:00:00Z".parse().unwrap())
-        );
     }
 
     #[test]

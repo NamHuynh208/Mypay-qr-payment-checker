@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 
-/// Everything read from the environment, checked once at startup.
-#[derive(Debug, Clone)]
+/// Everything read from the environment, checked once at startup. Not Debug, so that its password
+/// and token cannot get into a log.
+#[derive(Clone)]
 pub struct Settings {
     /// Address to listen on; only this computer unless MYPAY_HOST says otherwise.
     pub host: Ipv4Addr,
@@ -139,7 +140,11 @@ impl Settings {
             payment_check_timeout: seconds("PAYMENT_CHECK_TIMEOUT_SEC", 30.0, 1.0, 300.0)?,
             payment_check_interval: seconds("PAYMENT_CHECK_INTERVAL_SEC", 15.0, 1.0, 30.0)?,
             payment_check_max_attempts: number("PAYMENT_CHECK_MAX_ATTEMPTS", 2.0, 1.0, 10.0)? as u32,
-            payment_fast_scan_interval: seconds("PAYMENT_FAST_SCAN_INTERVAL_SEC", 5.0, 0.0, 60.0)?,
+            // As in `ScanSettings::check`: off, or from 3 seconds.
+            payment_fast_scan_interval: match seconds("PAYMENT_FAST_SCAN_INTERVAL_SEC", 5.0, 0.0, 60.0)? {
+                Duration::ZERO => Duration::ZERO,
+                interval => interval.max(Duration::from_secs(3)),
+            },
             gateway_api_token,
             cf_access_team_domain: text("CF_ACCESS_TEAM_DOMAIN").map(|domain| {
                 let domain = domain.strip_prefix("https://").unwrap_or(&domain);
@@ -243,17 +248,20 @@ pub fn prepare_env(cwd: &Path, vars: &mut HashMap<String, String>) -> Result<()>
         return Ok(());
     }
 
-    let is_new = !settings_path.exists();
+    let mut text = if settings_path.exists() {
+        "\n".to_owned()
+    } else {
+        format!("{SETTINGS_HEADER}\n")
+    };
+    for (key, value) in missing.iter().cloned() {
+        text.push_str(&format!("{key}={value}\n"));
+        vars.insert(key.to_owned(), value);
+    }
+    // At once and to the disk: half a secret or a lost one would lock the owner out.
     let mut options = std::fs::OpenOptions::new();
     let mut file = crate::payment_config::open_private(&settings_path, options.append(true))?;
-    if is_new {
-        file.write_all(SETTINGS_HEADER.as_bytes())?;
-    }
-    writeln!(file)?;
-    for (key, value) in &missing {
-        writeln!(file, "{key}={value}")?;
-        vars.insert(key.to_string(), value.clone());
-    }
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
     let names: Vec<_> = missing.iter().map(|(key, _)| *key).collect();
     let shown = settings_path.strip_prefix(cwd).unwrap_or(&settings_path);
     println!("Created {} in {}", names.join(" and "), shown.display());
@@ -443,6 +451,13 @@ mod tests {
         let token = ("GATEWAY_API_TOKEN", "abcdefghijabcdefghijabcdefghij12");
         let settings = Settings::from_vars(&vars(&[token])).unwrap();
         assert_eq!(settings.address().to_string(), "127.0.0.1:3001");
+        for (seconds, expected) in [("0", 0.0), ("1", 3.0), ("4", 4.0)] {
+            let fast = ("PAYMENT_FAST_SCAN_INTERVAL_SEC", seconds);
+            let scan = Settings::from_vars(&vars(&[token, fast]))
+                .unwrap()
+                .scan_settings();
+            assert_eq!((scan.order_interval_in_sec, scan.check()), (expected, Ok(())));
+        }
         for bad in [
             ("GATEWAY_API_TOKEN", "short"),
             ("ADMIN_PASSWORD", "short"),

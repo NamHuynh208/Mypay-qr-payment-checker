@@ -9,7 +9,9 @@ use crate::settings::{ScanSettings, Settings};
 use crate::types::{iso_date, GateType, Payment, PaymentTarget};
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, FutureExt, Shared};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
+use sha2::Sha256;
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -26,6 +28,7 @@ const OUTAGE: u32 = 6;
 /// Minutes without a login after each refusal in a row; the last one repeats.
 const LOGIN_PAUSES: [u64; 4] = [5, 30, 2 * 60, 6 * 60];
 const LOGIN_STOPPED: &str = "The login stopped unexpectedly, try again";
+const SCAN_STOPPED: &str = "The bank scan stopped unexpectedly";
 /// After a failed scan everyone gets the same error for this long, however often they ask.
 const ERROR_PAUSE: Duration = Duration::from_secs(10);
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
@@ -35,9 +38,20 @@ pub trait Events: Send + Sync {
     /// Transfers seen in a scan; most of them are already known. False when they
     /// could not be stored, so nobody was told about them.
     fn transfers_seen(&self, payments: &[Payment]) -> bool;
-    /// Once per outage: several errors in a row, or a login only the owner can do.
+    /// That transfer as it was stored, with the id that webhooks and bots tell.
+    fn stored(&self, payment: &Payment) -> Payment {
+        payment.clone()
+    }
+    /// Once per outage: several errors in a row. Once more when only the owner can end it.
     fn gate_failing(&self, _name: &str, _error: &str) {}
     fn gate_recovered(&self, _name: &str) {}
+    /// Login details (as a fingerprint) that a bank refused for good and the reason, to remember
+    /// after a restart. None when the owner saves the bank again.
+    fn login_refused(&self, _name: &str, _refusal: Option<(&str, &str)>) {}
+    /// The reason, when those details were refused before the restart.
+    fn refused_before(&self, _name: &str, _details: &str) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -139,7 +153,8 @@ impl Gate {
         if self.connected.load(Ordering::SeqCst) {
             return Ok(());
         }
-        Err(AppError::internal(LOGIN_REQUIRED))
+        let refusal = self.refused_for_good();
+        Err(AppError::internal(refusal.unwrap_or(LOGIN_REQUIRED.into())))
     }
 
     /// Why the bank must not be asked now.
@@ -211,9 +226,11 @@ impl Gate {
     }
 
     fn login_state(&self) -> LoginState {
+        let connecting = self.connecting.load(Ordering::SeqCst);
         LoginState {
-            connected: self.connected.load(Ordering::SeqCst),
-            connecting: self.connecting.load(Ordering::SeqCst),
+            // A scan that ends during the login may find the old session still open.
+            connected: !connecting && self.connected.load(Ordering::SeqCst),
+            connecting,
             challenge: self.owner.challenge(),
             error: self.login_error.lock().unwrap().clone(),
         }
@@ -242,6 +259,8 @@ pub struct GateManager {
     proxies: Proxies,
     events: Arc<dyn Events>,
     gates: RwLock<Vec<Arc<Gate>>>,
+    /// Every bank in config order, also those that are off.
+    names: Mutex<Vec<String>>,
     statuses: Mutex<HashMap<String, GateStatus>>,
     /// Errors since each bank last answered. By name: saving a bank does not end its outage.
     errors: Mutex<HashMap<String, u32>>,
@@ -262,6 +281,7 @@ impl GateManager {
             proxies,
             events,
             gates: RwLock::default(),
+            names: Mutex::default(),
             statuses: Mutex::default(),
             errors: Mutex::default(),
         })
@@ -278,23 +298,58 @@ impl GateManager {
             }
         }
         for config in configs {
-            self.apply(config);
+            let Some(gate) = self.add(config) else { continue };
+            let refused = self
+                .events
+                .refused_before(&gate.config.name, &self.fingerprint(&gate.config));
+            if let Some(message) = refused {
+                *gate.hold.lock().unwrap() = Some(Hold {
+                    message: message.clone(),
+                    until: None,
+                });
+                self.set_failed(&gate, &message);
+            }
+            self.launch(gate);
         }
     }
 
-    /// Adds a gateway, or replaces it after its config changed. Each one logs in on its own, so
-    /// a bank that waits for its owner does not hold up the others.
+    /// Adds a gateway, or replaces it after its config changed.
     pub fn apply(self: &Arc<Self>, config: GateConfig) {
-        let Some(gate) = self.add(config) else { return };
+        self.events.login_refused(&config.name, None);
+        if let Some(gate) = self.add(config) {
+            self.launch(gate);
+        }
+    }
+
+    /// Each bank logs in on its own, so one that waits for its owner does not hold up the others.
+    fn launch(self: &Arc<Self>, gate: Arc<Gate>) {
         let manager = self.clone();
+        let pause = gate.pause.lock().unwrap().clone();
         tokio::spawn(async move {
             if manager.settings.gateway_prelogin {
                 manager.warm_up(&gate).await;
             }
-            if manager.scan_settings().continuous {
+            // Held meanwhile, so that turning the scans off cannot come in between.
+            let scan = manager.scan.borrow();
+            // Whoever paused the scans during the login decides when they go on.
+            if scan.continuous && !pause.is_cancelled() {
                 manager.start_cron(&gate);
             }
         });
+    }
+
+    /// Tells whether login details changed, without telling the details.
+    fn fingerprint(&self, config: &GateConfig) -> String {
+        let key = self.settings.gateway_api_token.as_bytes();
+        let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes any key");
+        let details = (
+            config.gate_type,
+            &config.login_id,
+            &config.password,
+            &config.device_id,
+        );
+        mac.update(serde_json::json!(details).to_string().as_bytes());
+        hex::encode(mac.finalize().into_bytes())
     }
 
     pub fn scan_settings(&self) -> ScanSettings {
@@ -303,15 +358,18 @@ impl GateManager {
 
     /// Takes effect at once: waiting scans pick up the new interval.
     pub fn set_scan_settings(self: &Arc<Self>, scan: ScanSettings) {
-        let before = self.scan.send_replace(scan);
-        if scan.continuous && !before.continuous {
-            self.start_all_cron();
-        } else if !scan.continuous && before.continuous {
-            for gate in self.all() {
-                gate.next_pause();
-                gate.cron_on.send_replace(false);
+        // Inside the lock, so that two changes at once cannot mix.
+        self.scan.send_modify(|current| {
+            let before = std::mem::replace(current, scan);
+            if scan.continuous && !before.continuous {
+                self.start_all_cron();
+            } else if !scan.continuous && before.continuous {
+                for gate in self.all() {
+                    gate.next_pause();
+                    gate.cron_on.send_replace(false);
+                }
             }
-        }
+        });
     }
 
     /// Stops every gateway and with them all background work.
@@ -417,7 +475,7 @@ impl GateManager {
             return scan.clone();
         }
         // The owner is logging in: the status shows that, and it is not an outage.
-        let logging_in = gate.connecting.load(Ordering::SeqCst) && !gate.connected.load(Ordering::SeqCst);
+        let logging_in = gate.connecting.load(Ordering::SeqCst);
         let refusal = logging_in.then(|| AppError::internal(LOGIN_REQUIRED));
         if let Some(error) = refusal.or_else(|| gate.held()).or_else(|| gate.just_failed()) {
             return std::future::ready(Err(error)).boxed().shared();
@@ -427,24 +485,22 @@ impl GateManager {
         let this = gate.clone();
         // Spawned, so a scan goes on after the caller that started it gave up.
         let task = tokio::spawn(async move {
-            let result = manager.read_history(&this).await;
+            let result = unless_panic(manager.read_history(&this), SCAN_STOPPED).await;
             let error = result.as_ref().err();
             *this.failed.lock().unwrap() = error.map(|error| (Instant::now(), error.clone()));
-            *this.running_scan.lock().unwrap() = None;
+            // The status first, or that of the next scan could be overwritten.
             match &result {
+                // The owner is logging in meanwhile, which decides how the bank is.
+                _ if this.connecting.load(Ordering::SeqCst) => {}
                 Ok(_) => manager.set_ready(&this),
                 Err(error) => manager.set_failed(&this, &error.message),
             }
+            *this.running_scan.lock().unwrap() = None;
             result.map(Arc::new)
         });
-        let (manager, this) = (self.clone(), gate.clone());
         let scan = async move {
-            task.await.unwrap_or_else(|_| {
-                *this.running_scan.lock().unwrap() = None;
-                let error = AppError::internal("The bank scan stopped unexpectedly");
-                manager.set_failed(&this, &error.message);
-                Err(error)
-            })
+            task.await
+                .unwrap_or_else(|_| Err(AppError::internal(SCAN_STOPPED)))
         }
         .boxed()
         .shared();
@@ -458,16 +514,26 @@ impl GateManager {
             Source::Bank(bank) => bank,
         };
         gate.require_session()?;
-        let context = self.context(gate).await;
+        let context = self.context(gate).await?;
         let mut bank = bank.lock().await;
         gate.check_ready()?;
         let result = gate.unless_closed(bank.history(&context)).await;
         let connected = !gate.needs_owner || bank.has_session();
         gate.connected.store(connected, Ordering::SeqCst);
-        let mut payments = gate.check_login(result)?;
+        let mut payments = self.check_login(gate, result)?;
         // Some banks list money going out as an incoming transfer of 0.
         payments.retain(|payment| payment.amount > 0);
         Ok(payments)
+    }
+
+    fn check_login<T>(&self, gate: &Gate, result: anyhow::Result<T>) -> Result<T> {
+        let result = gate.check_login(result);
+        if let Some(reason) = gate.refused_for_good() {
+            let details = self.fingerprint(&gate.config);
+            self.events
+                .login_refused(&gate.config.name, Some((&details, &reason)));
+        }
+        result
     }
 
     /// Starts a login that the owner finishes through `answer_login` or their app.
@@ -491,24 +557,29 @@ impl GateManager {
             let gate = gate.clone();
             tokio::spawn(async move {
                 let login = async {
-                    let context = manager.context(&gate).await;
+                    let context = manager.context(&gate).await?;
                     let Source::Bank(bank) = &gate.source else {
                         return Ok(());
                     };
                     let mut bank = bank.lock().await;
+                    if let Some(message) = gate.refused_for_good() {
+                        return Err(AppError::internal(message));
+                    }
                     let result = gate.unless_closed(bank.login(&context, &gate.owner)).await;
                     gate.connected.store(bank.has_session(), Ordering::SeqCst);
                     match result {
                         // The owner decides when to try again, unless the details are wrong.
                         Err(error) if !is_for_good(&error) => Err(error.into()),
-                        result => gate.check_login(result),
+                        result => manager.check_login(&gate, result),
                     }
                 };
-                let result = unless_panic(login).await;
+                let result = unless_panic(login, LOGIN_STOPPED).await;
                 gate.owner.clear();
-                *gate.failed.lock().unwrap() = None;
                 match result {
-                    Ok(()) => manager.set_ready(&gate),
+                    Ok(()) => {
+                        *gate.failed.lock().unwrap() = None;
+                        manager.set_ready(&gate);
+                    }
                     Err(error) => {
                         // No alert: the owner is looking at the login right now.
                         *gate.login_error.lock().unwrap() = Some(error.message.clone());
@@ -607,7 +678,8 @@ impl GateManager {
                 () = gate.closed.cancelled() => return,
                 _ = cron_on.wait_for(|on| *on) => {}
             }
-            if !gate.connected.load(Ordering::SeqCst) || gate.held().is_some() {
+            let logged_in = gate.connected.load(Ordering::SeqCst) && !gate.connecting.load(Ordering::SeqCst);
+            if !logged_in || gate.held().is_some() {
                 // Asking the bank is pointless until the owner logs in, or harmful after a refusal.
                 if !gate.sleep(Duration::from_secs(5)).await {
                     return;
@@ -635,6 +707,8 @@ impl GateManager {
             tokio::select! {
                 open = gate.sleep(pause) => if !open { return },
                 Ok(()) = scan.changed() => {}
+                // Paused or turned on again, which must not wait for the end of a long pause.
+                Ok(()) = cron_on.changed() => {}
             }
         }
     }
@@ -645,15 +719,16 @@ impl GateManager {
         tracing::info!("[{name}] Logging in...");
         let login = async {
             gate.require_session()?;
-            let context = self.context(gate).await;
+            let context = self.context(gate).await?;
             if let Source::Bank(bank) = &gate.source {
                 let mut bank = bank.lock().await;
                 gate.check_ready()?;
-                gate.check_login(gate.unless_closed(bank.prepare(&context)).await)?;
+                let result = gate.unless_closed(bank.prepare(&context)).await;
+                self.check_login(gate, result)?;
             }
             Ok(())
         };
-        match unless_panic(login).await {
+        match unless_panic(login, LOGIN_STOPPED).await {
             Ok(()) => {
                 // Only a scan ends an outage: reading the history may still fail.
                 self.set_status(gate, GateState::Ready, None);
@@ -666,13 +741,13 @@ impl GateManager {
         }
     }
 
-    async fn context(&self, gate: &Gate) -> GateContext {
-        GateContext {
+    async fn context(&self, gate: &Gate) -> Result<GateContext> {
+        Ok(GateContext {
             config: gate.config.clone(),
             settings: self.settings.clone(),
             captcha: self.captcha.clone(),
-            proxy: self.proxies.get(gate.config.proxy.as_deref()).await,
-        }
+            proxy: self.proxies.get(gate.config.proxy.as_deref()).await?,
+        })
     }
 
     fn add(&self, config: GateConfig) -> Option<Arc<Gate>> {
@@ -690,12 +765,21 @@ impl GateManager {
             GateState::Disabled
         };
         let name = config.name.clone();
+        let mut names = self.names.lock().unwrap();
+        if !names.contains(&name) {
+            names.push(name.clone());
+        }
         let gate = config.enabled.then(|| {
             let bank = create_bank(&config);
             let needs_owner = self.needs_owner(config.gate_type);
             Arc::new(Gate::new(config, bank, needs_owner))
         });
         gates.extend(gate.clone());
+        // Some callers take the first bank when nobody names one, so a saved bank keeps its place.
+        gates.sort_by_key(|gate| {
+            let place = names.iter().position(|name| *name == gate.config.name);
+            (gate.config.gate_type == GateType::Test, place)
+        });
         self.statuses
             .lock()
             .unwrap()
@@ -732,32 +816,40 @@ impl GateManager {
         }
     }
 
-    /// An error in the background, where nobody may see it: tells the owner once per outage.
+    /// An error in the background, where nobody may see it: tells the owner once per outage, and
+    /// once more when it turns out that only the owner can end it.
     fn set_failed(&self, gate: &Gate, message: &str) {
         if !self.set_status(gate, GateState::Error, Some(message.to_owned())) {
             return;
         }
-        let more = if gate.connected.load(Ordering::SeqCst) && gate.held().is_none() {
-            1
-        } else {
+        let more = if !gate.connected.load(Ordering::SeqCst) || gate.refused_for_good().is_some() {
+            u32::MAX
+        } else if gate.held().is_some() {
             OUTAGE
+        } else {
+            1
         };
         let name = &gate.config.name;
-        let before = {
+        let (before, now) = {
             let mut errors = self.errors.lock().unwrap();
             let count = errors.entry(name.clone()).or_default();
-            std::mem::replace(count, count.saturating_add(more))
+            let before = *count;
+            *count = before.saturating_add(more);
+            (before, *count)
         };
-        if before < OUTAGE && before + more >= OUTAGE {
+        if [OUTAGE, u32::MAX]
+            .iter()
+            .any(|&level| before < level && now >= level)
+        {
             self.events.gate_failing(name, message);
         }
     }
 }
 
-/// A bug in one bank must not leave its gateway connecting forever.
-async fn unless_panic(login: impl Future<Output = Result<()>>) -> Result<()> {
-    let result = AssertUnwindSafe(login).catch_unwind().await;
-    result.unwrap_or_else(|_| Err(AppError::internal(LOGIN_STOPPED)))
+/// A bug in one bank must not leave its gateway connecting or scanning forever.
+async fn unless_panic<T>(work: impl Future<Output = Result<T>>, message: &str) -> Result<T> {
+    let result = AssertUnwindSafe(work).catch_unwind().await;
+    result.unwrap_or_else(|_| Err(AppError::internal(message)))
 }
 
 fn is_for_good(error: &anyhow::Error) -> bool {
@@ -766,10 +858,12 @@ fn is_for_good(error: &anyhow::Error) -> bool {
         .is_some_and(|refused| refused.for_good)
 }
 
-/// Refuses two gateways with one name.
+/// Refuses two gateways with one name. Capitals do not count: Windows and macOS would keep the
+/// browser of both in one folder.
 pub fn check_unique_names(configs: &[GateConfig]) -> Result<()> {
     let mut names = std::collections::HashSet::new();
-    match configs.iter().find(|config| !names.insert(&config.name)) {
+    let mut is_new = |config: &GateConfig| names.insert(config.name.to_lowercase());
+    match configs.iter().find(|config| !is_new(config)) {
         Some(_) => Err(AppError::bad_request("Duplicate gateway name")),
         None => Ok(()),
     }
@@ -1381,5 +1475,250 @@ mod tests {
         // Money going out is not a payment.
         let found = manager.scan("gate_1").await.unwrap();
         assert_eq!(found.iter().map(|p| p.amount).collect::<Vec<_>>(), [5000]);
+        let seen = log.seen.lock().unwrap();
+        assert!(!seen.is_empty() && seen.iter().all(|p| p.amount == 5000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_password_is_not_sent_again_after_a_restart() {
+        let db = Arc::new(crate::db::Db::in_memory().unwrap());
+        struct Remembers(Arc<crate::db::Db>);
+        impl Events for Remembers {
+            fn transfers_seen(&self, _: &[Payment]) -> bool {
+                true
+            }
+            fn login_refused(&self, name: &str, refusal: Option<(&str, &str)>) {
+                self.0.set_refusal(name, refusal).unwrap();
+            }
+            fn refused_before(&self, name: &str, details: &str) -> Option<String> {
+                self.0.refusal(name, details).unwrap()
+            }
+        }
+        let new_manager = || {
+            let settings = Settings::for_embedding("config.yml".into());
+            let events = Arc::new(Remembers(db.clone()));
+            GateManager::new(
+                Arc::new(settings),
+                Arc::new(NoCaptcha),
+                Proxies::default(),
+                events,
+            )
+        };
+        let config = || GateConfig::for_test(GateType::Vcbbank);
+        let bank = RefusingBank {
+            reason: "Sai mật khẩu",
+            refusals: usize::MAX,
+            logins: Arc::default(),
+        };
+        let first = new_manager();
+        first.add_for_test(config(), Box::new(bank));
+        let refused = first.scan("gate_1").await.unwrap_err().message;
+        first.close();
+
+        let held = |manager: &GateManager| {
+            let gate = manager.find("gate_1").unwrap();
+            gate.refused_for_good()
+        };
+        let restarted = new_manager();
+        restarted.start(vec![config()]);
+        assert_eq!(restarted.scan("gate_1").await.unwrap_err().message, refused);
+        assert_eq!(restarted.status("gate_1").state, GateState::Error);
+        // Details corrected in config.yml by hand, or saved again on the dashboard.
+        let edited = new_manager();
+        let mut other = config();
+        other.password = Some("another".into());
+        edited.start(vec![other]);
+        assert_eq!(held(&edited), None);
+        restarted.apply(config());
+        assert_eq!(held(&restarted), None);
+        let again = new_manager();
+        again.start(vec![config()]);
+        assert_eq!(held(&again), None);
+        for manager in [edited, restarted, again] {
+            manager.close();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bank_that_needs_its_owner_shows_the_refusal_after_a_restart() {
+        struct Refused;
+        impl Events for Refused {
+            fn transfers_seen(&self, _: &[Payment]) -> bool {
+                true
+            }
+            fn refused_before(&self, _: &str, _: &str) -> Option<String> {
+                Some("wrong password".into())
+            }
+        }
+        let settings = Settings {
+            gateway_prelogin: true,
+            ..Settings::for_embedding("config.yml".into())
+        };
+        let manager = GateManager::new(
+            Arc::new(settings),
+            Arc::new(NoCaptcha),
+            Proxies::default(),
+            Arc::new(Refused),
+        );
+        manager.start(vec![GateConfig::for_test(GateType::Vietinbank)]);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(
+            manager.status("gate_1").message.as_deref(),
+            Some("wrong password")
+        );
+        manager.close();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_during_the_first_login_counts() {
+        struct SlowLogin(Arc<AtomicUsize>);
+        #[async_trait]
+        impl Bank for SlowLogin {
+            async fn prepare(&mut self, _: &GateContext) -> anyhow::Result<()> {
+                tokio::time::sleep(Duration::from_secs(100)).await;
+                Ok(())
+            }
+            async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![])
+            }
+        }
+        let settings = Settings {
+            gateway_prelogin: true,
+            gateway_auto_cron: true,
+            ..Settings::for_embedding("config.yml".into())
+        };
+        let manager = GateManager::new(
+            Arc::new(settings),
+            Arc::new(NoCaptcha),
+            Proxies::default(),
+            Arc::new(Log::default()),
+        );
+        let scans = Arc::new(AtomicUsize::new(0));
+        manager.add_for_test(
+            GateConfig::for_test(GateType::Vcbbank),
+            Box::new(SlowLogin(scans.clone())),
+        );
+        manager.launch(manager.find("gate_1").unwrap());
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        manager.stop_cron("gate_1", Duration::from_secs(3600)).unwrap();
+        tokio::time::sleep(Duration::from_secs(3000)).await;
+        assert_eq!(scans.load(Ordering::SeqCst), 0);
+        tokio::time::sleep(Duration::from_secs(1000)).await;
+        assert!(scans.load(Ordering::SeqCst) > 0);
+        manager.close();
+    }
+
+    /// Never reads the history, keeps its session for `sessions` scans, and asks for a code.
+    struct DownBank {
+        sessions: usize,
+        scans: usize,
+    }
+    #[async_trait]
+    impl Bank for DownBank {
+        async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.scans += 1;
+            assert!(self.scans != 100, "a bug");
+            anyhow::bail!("bank is down")
+        }
+        fn has_session(&self) -> bool {
+            self.scans < self.sessions
+        }
+        async fn login(&mut self, _: &GateContext, owner: &Owner) -> anyhow::Result<()> {
+            let code = owner.ask(ChallengeKind::Otp, "OTP?", None).await?;
+            anyhow::bail!("OTP {code} sai")
+        }
+    }
+    fn down(gate_type: GateType, sessions: usize, scans: usize) -> (Arc<GateManager>, Arc<Log>) {
+        let (manager, log) = manager(false);
+        manager.add_for_test(
+            GateConfig::for_test(gate_type),
+            Box::new(DownBank { sessions, scans }),
+        );
+        manager
+            .find("gate_1")
+            .unwrap()
+            .connected
+            .store(true, Ordering::SeqCst);
+        (manager, log)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_scan_that_ends_during_a_login_does_not_end_the_login() {
+        let (manager, _) = down(GateType::Bidv, usize::MAX, 0);
+        assert!(manager.scan("gate_1").await.is_err());
+        tokio::time::sleep(ERROR_PAUSE).await;
+        let running = manager.scan_gate(&manager.find("gate_1").unwrap());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(manager.start_login("gate_1").unwrap().connecting);
+        assert_eq!(running.await.unwrap_err().message, "bank is down");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let state = manager.login_state("gate_1").unwrap();
+        assert!(state.connecting && !state.connected);
+        assert_eq!(manager.status("gate_1").state, GateState::Connecting);
+        // Others hear at once that the owner is logging in.
+        assert_eq!(manager.scan("gate_1").await.unwrap_err().message, LOGIN_REQUIRED);
+
+        // A login that failed does not count as one that worked.
+        assert!(manager
+            .answer_login("gate_1", &state.challenge.unwrap().id, "1")
+            .unwrap());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let state = manager.login_state("gate_1").unwrap();
+        assert_eq!(state.error.as_deref(), Some("OTP 1 sai"));
+        assert!(manager.start_login("gate_1").unwrap().connecting);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_owner_hears_that_a_login_is_needed_after_an_outage() {
+        let (manager, log) = down(GateType::Bidv, 7, 0);
+        for told in [0, 0, 0, 0, 0, 1, 2, 2] {
+            assert!(manager.scan("gate_1").await.is_err());
+            assert_eq!(log.failing.load(Ordering::SeqCst), told);
+            tokio::time::sleep(ERROR_PAUSE).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_bug_in_a_scan_is_an_error_like_any_other() {
+        let (manager, _) = down(GateType::Vcbbank, usize::MAX, 99);
+        for _ in 0..2 {
+            // The second one comes too soon and does not reach the bank.
+            assert_eq!(manager.scan("gate_1").await.unwrap_err().message, SCAN_STOPPED);
+        }
+        tokio::time::sleep(ERROR_PAUSE).await;
+        assert_eq!(manager.scan("gate_1").await.unwrap_err().message, "bank is down");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scans_turned_on_again_do_not_wait_for_a_long_pause() {
+        let (manager, _) = down(GateType::Vcbbank, usize::MAX, 0);
+        manager.start_all_cron();
+        // Six errors in a row: the next scan comes after five minutes.
+        tokio::time::sleep(Duration::from_secs(80)).await;
+        manager.stop_all_cron(60);
+        manager.start_all_cron();
+        let before = manager.status("gate_1").updated_at;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_ne!(manager.status("gate_1").updated_at, before);
+    }
+
+    #[tokio::test]
+    async fn a_saved_bank_keeps_its_place() {
+        let (manager, _) = manager(true);
+        manager.start(vec![]);
+        let save = |name: &str, enabled| {
+            let mut config = GateConfig::for_test(GateType::Vcbbank);
+            config.name = name.into();
+            config.enabled = enabled;
+            manager.apply(config);
+        };
+        for (name, enabled) in [("shop", true), ("own", true), ("shop", false), ("shop", true)] {
+            save(name, enabled);
+        }
+        let targets = manager.targets();
+        let names: Vec<_> = targets.iter().map(|target| &target.gateway_name[..]).collect();
+        assert_eq!(names, ["shop", "own", "test_bank"]);
     }
 }

@@ -143,19 +143,29 @@ pub fn parse_iso(text: &str) -> Option<DateTime<Utc>> {
         .or_else(|| parse_vn(&text, "%Y-%m-%dT%H:%M"))
 }
 
-/// The date a bank gives for a transfer; the scan time when it is missing or unreadable.
-pub fn bank_date(text: Option<&str>, now: DateTime<FixedOffset>) -> DateTime<Utc> {
-    let text = text.unwrap_or_default().trim();
-    match parse_iso(text) {
-        // Today without a time: checkout would take midnight for an old transfer.
-        Some(date)
-            if text.len() == 10 && date.with_timezone(now.offset()).date_naive() == now.date_naive() =>
-        {
-            now.to_utc()
-        }
-        Some(date) => date,
-        None => now.to_utc(),
+/// Logs a date that cannot be read, because its transfer is skipped.
+pub fn readable(date: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    if date.is_none() {
+        tracing::error!("Skipped a transfer without a readable date: the bank may have changed its format");
     }
+    date
+}
+
+/// The first readable date that a bank gives for a transfer. Not the scan time when there is
+/// none, or the same transfer would come again and again as a new one.
+pub fn bank_date(dates: [&serde_json::Value; 3], now: DateTime<FixedOffset>) -> Option<DateTime<Utc>> {
+    let read = |value: &serde_json::Value| {
+        let text = value.as_str()?.trim();
+        let date = parse_iso(text)?;
+        // Today without a time: checkout would take midnight for an old transfer.
+        let is_today = date.with_timezone(now.offset()).date_naive() == now.date_naive();
+        Some(if text.len() == 10 && is_today {
+            now.to_utc()
+        } else {
+            date
+        })
+    };
+    readable(dates.into_iter().find_map(read))
 }
 
 /// JavaScript's String(): 50000.0 prints as "50000", a missing field as "".

@@ -46,6 +46,7 @@ impl PaymentConfig {
     /// each with its key added as `name`.
     pub fn section(&self, key: &str) -> Result<Vec<Value>> {
         let config = self.read()?;
+        check_section(&config, key)?;
         let Some(Value::Mapping(entries)) = config.get(key) else {
             return Ok(vec![]);
         };
@@ -69,6 +70,14 @@ impl PaymentConfig {
         entry.map(|entry| typed("settings", entry)).transpose()
     }
 
+    /// Whether the file has this entry, perhaps written by hand since the start.
+    pub fn has(&self, section: &str, name: &str) -> Result<bool> {
+        let entries = self.section(section)?;
+        Ok(entries
+            .iter()
+            .any(|entry| entry.get("name").and_then(Value::as_str) == Some(name)))
+    }
+
     pub fn gateway(&self, name: &str) -> Result<Option<Value>> {
         let config = self.read()?;
         let gateways = config.get("gateways").and_then(Value::as_mapping);
@@ -80,6 +89,7 @@ impl PaymentConfig {
     pub async fn set(&self, section: &str, name: &str, entry: Option<Mapping>) -> Result<()> {
         let _guard = self.write_lock.lock().await;
         let mut config = self.read()?;
+        check_section(&config, section)?;
         if !matches!(config.get(section), Some(Value::Mapping(_))) {
             config.insert(section.into(), Value::Mapping(Mapping::new()));
         }
@@ -114,6 +124,17 @@ impl PaymentConfig {
             let _ = std::fs::remove_file(&temporary);
         }
         written.map_err(fail)
+    }
+}
+
+/// A list, the other way to write several entries, must be neither ignored nor overwritten.
+fn check_section(config: &Mapping, key: &str) -> Result<()> {
+    match config.get(key) {
+        None | Some(Value::Null | Value::Mapping(_)) => Ok(()),
+        Some(Value::Sequence(list)) if list.is_empty() => Ok(()),
+        Some(_) => Err(AppError::internal(format!(
+            "config.yml: {key} has an invalid structure, write each entry as \"name: {{...}}\""
+        ))),
     }
 }
 
@@ -201,6 +222,24 @@ mod tests {
         config.set("webhooks", "hook_1", None).await.unwrap();
         assert!(config.section("webhooks").unwrap().is_empty());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_section_written_as_a_list_is_neither_ignored_nor_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        let text = "webhooks:\n  - {name: shop, url: 'http://a'}\nbots:\nproxies: []\n";
+        std::fs::write(&path, text).unwrap();
+        let config = PaymentConfig::new(&path);
+        assert!(config.section("webhooks").is_err());
+        assert!(config
+            .set("webhooks", "hook_1", Some(Mapping::new()))
+            .await
+            .is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        for empty in ["bots", "proxies", "gateways"] {
+            assert!(config.section(empty).unwrap().is_empty());
+        }
     }
 
     #[test]

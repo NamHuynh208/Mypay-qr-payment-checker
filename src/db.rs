@@ -1,5 +1,5 @@
 use anyhow::{ensure, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -52,9 +52,13 @@ impl Db {
                  COMMIT;",
             )?;
         }
-        // Older versions ignore it, so it needs no new version number.
-        connection
-            .execute_batch("CREATE TABLE IF NOT EXISTS ended_sessions(expires_at INTEGER PRIMARY KEY)")?;
+        // Older versions ignore them, so they need no new version number.
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ended_sessions(expires_at INTEGER PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS refused_logins(
+                name TEXT PRIMARY KEY NOT NULL, details TEXT NOT NULL, reason TEXT NOT NULL
+             );",
+        )?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -74,6 +78,30 @@ impl Db {
         let conn = self.connection.lock().unwrap();
         let mut query = conn.prepare_cached("SELECT 1 FROM ended_sessions WHERE expires_at = ?")?;
         Ok(query.exists([expires_at])?)
+    }
+
+    /// Remembers why a bank refused its login details, or forgets it.
+    pub fn set_refusal(&self, name: &str, refusal: Option<(&str, &str)>) -> Result<()> {
+        let conn = self.connection.lock().unwrap();
+        match refusal {
+            Some((details, reason)) => conn.execute(
+                "INSERT OR REPLACE INTO refused_logins VALUES(?,?,?)",
+                [name, details, reason],
+            )?,
+            None => conn.execute("DELETE FROM refused_logins WHERE name = ?", [name])?,
+        };
+        Ok(())
+    }
+
+    /// The reason, while the bank has the same details.
+    pub fn refusal(&self, name: &str, details: &str) -> Result<Option<String>> {
+        let conn = self.connection.lock().unwrap();
+        let reason = conn.query_row(
+            "SELECT reason FROM refused_logins WHERE name = ? AND details = ?",
+            [name, details],
+            |row| row.get(0),
+        );
+        Ok(reason.optional()?)
     }
 }
 

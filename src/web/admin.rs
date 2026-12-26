@@ -6,8 +6,8 @@ use crate::gates::login::LoginState;
 use crate::gates::manager::{GateState, GateStatus};
 use crate::gates::simulator;
 use crate::settings::ScanSettings;
-use crate::types::{js_string, vn_day_start, vn_now, vn_zone, GateType, Payment};
-use chrono::{NaiveDate, TimeDelta};
+use crate::types::{js_string, vn_day_start, vn_now, GateType, Payment};
+use chrono::{NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use serde_norway::{Mapping, Value as Yaml};
@@ -66,6 +66,8 @@ impl Web {
             .ok()
             .and_then(|entry| entry.as_mapping().cloned())
             .ok_or_else(|| AppError::internal("Could not store the settings"))?;
+        // Two at once could leave the file and the running scans different.
+        let _guard = self.editing_banks.lock().await;
         self.app.config.set("settings", "scan", Some(entry)).await?;
         self.app.gates.set_scan_settings(scan);
         Ok(self.settings())
@@ -95,25 +97,20 @@ impl Web {
         let banks = self.banks()?;
         let payments = self.app.payments.list();
         let today = vn_now().date_naive();
-        let today: Vec<_> = payments
-            .iter()
-            .filter(|payment| {
-                // Fake money is no income.
-                payment.gate != GateType::Test && payment.date.with_timezone(&vn_zone()).date_naive() == today
-            })
-            .collect();
+        let today = self.app.payments.totals(today, today)?;
         let in_state = |state| banks.iter().filter(|bank| bank.status.state == state).count();
         Ok(json!({
             "banks": {
                 "total": banks.len(),
                 "enabled": banks.iter().filter(|bank| bank.enabled).count(),
-                "ready": in_state(GateState::Ready),
+                // Reading the history of a bank that works takes a moment too.
+                "ready": in_state(GateState::Ready) + in_state(GateState::Scanning),
                 "errors": in_state(GateState::Error),
             },
             "transactions": {
-                "total": payments.len(),
-                "today": today.len(),
-                "todayAmount": today.iter().map(|payment| payment.amount).sum::<i64>(),
+                "total": self.app.payments.count()?,
+                "today": today.iter().map(|hour| hour.count).sum::<i64>(),
+                "todayAmount": today.iter().map(|hour| hour.amount).sum::<i64>(),
             },
             "recentTransactions": &payments[..payments.len().min(5)],
         }))
@@ -250,7 +247,7 @@ impl Web {
         };
         set("type", Some(js_string(&json!(gate_type))));
         set("login_id", filled(input.login_id));
-        set("password", input.password.filter(|text| !text.is_empty()));
+        set("password", input.password.filter(|text| !text.trim().is_empty()));
         set("account", filled(input.account));
         // The only field that can be emptied.
         set(
@@ -301,7 +298,7 @@ impl Web {
         self.app.gates.login_state(name)
     }
 
-    /// Without `days`, only the newest 500 are searched.
+    /// Without `days`, everything that is stored is searched.
     pub fn transactions(
         &self,
         query: Option<&str>,
@@ -318,7 +315,13 @@ impl Web {
                 let end = vn_day_start(last) + TimeDelta::days(1);
                 self.app.payments.between(vn_day_start(first)..end)?
             }
-            None => self.app.payments.list(),
+            // Enough for any limit, and always at hand.
+            None if gate.is_none() && query.is_empty() => self.app.payments.list(),
+            None => {
+                let now = Utc::now();
+                let half_a_year = TimeDelta::days(181);
+                self.app.payments.between(now - half_a_year..now + half_a_year)?
+            }
         };
         payments.retain(|payment| {
             gate.is_none_or(|gate| json!(payment.gate) == gate)

@@ -4,7 +4,7 @@ use crate::browser::create_private;
 use crate::http;
 use crate::payment_config::write_private;
 use crate::settings::random_hex;
-use crate::types::{js_string, parse_vn_strict, parse_vnd, vn_now, GateType, Payment};
+use crate::types::{js_string, parse_vn_strict, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -120,7 +120,7 @@ fn map_transaction(item: &Value, account: &str) -> Option<Payment> {
         transaction_id: format!("bidv-{id}"),
         amount,
         content: js_string(&item["txnRemark"]),
-        date: parse_date(item)?,
+        date: readable(parse_date(item))?,
         gate: GateType::Bidv,
         account_receiver: account.into(),
     })
@@ -223,6 +223,7 @@ impl Bank for Bidv {
         }
         self.key = Some(tokio::task::spawn_blocking(vcb_crypto::generate_key).await??);
         self.access_key.clear();
+        self.logged_in = false;
         self.device = Device::load(cx, user);
 
         let captcha_token = uuid::Uuid::new_v4().to_string();

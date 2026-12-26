@@ -43,7 +43,7 @@ pub enum JobState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobInfo {
-    /// `{transaction_id}-{target}`
+    /// `{transaction_id}@{target}`
     pub id: String,
     pub kind: JobKind,
     pub target: String,
@@ -67,7 +67,8 @@ impl JobKind {
 
 impl NewJob {
     pub(crate) fn insert(&self, tx: &rusqlite::Transaction<'_>, now: i64) -> anyhow::Result<()> {
-        let id = format!("{}-{}", self.payment.transaction_id, self.target);
+        // Not with a hyphen: ids and names have them too, so two jobs could get one id.
+        let id = format!("{}@{}", self.payment.transaction_id, self.target);
         tx.prepare_cached(
             "INSERT INTO jobs(kind,id,target,payment,updated,due) VALUES(?1,?2,?3,?4,?5,?5)
              ON CONFLICT(kind,id) DO NOTHING",
@@ -119,16 +120,22 @@ impl Jobs {
         self.wake.send_replace(());
     }
 
-    /// Failed ones first, because they need someone; then the newest.
-    pub fn list(&self, limit: usize) -> Result<Vec<JobInfo>> {
+    /// All of them or those in one state. Failed ones first, because they need someone; then the
+    /// newest.
+    pub fn list(&self, limit: usize, state: Option<&str>) -> Result<Vec<JobInfo>> {
         let conn = self.db.connection.lock().unwrap();
-        let mut query = conn.prepare_cached("SELECT kind,id,target,payment,state,attempts,error,updated FROM jobs ORDER BY state='failed' DESC,updated DESC,rowid DESC LIMIT ?").map_err(db_error)?;
+        let mut query = conn.prepare_cached("SELECT kind,id,target,payment,state,attempts,error,updated FROM jobs WHERE ?2 IS NULL OR state=?2 ORDER BY state='failed' DESC,updated DESC,rowid DESC LIMIT ?1").map_err(db_error)?;
         let mut rows = query
-            .query([limit.min(i64::MAX as usize) as i64])
+            .query(params![limit.min(i64::MAX as usize) as i64, state])
             .map_err(db_error)?;
         let mut result = Vec::new();
         while let Some(row) = rows.next().map_err(db_error)? {
             let invalid = || AppError::internal("Invalid job data");
+            let payment = row.get::<_, String>(3).map_err(db_error)?;
+            let Ok(payment) = serde_json::from_str(&payment) else {
+                tracing::error!("Skipped an unreadable delivery in mypay.db");
+                continue;
+            };
             result.push(JobInfo {
                 kind: match row.get::<_, String>(0).map_err(db_error)?.as_str() {
                     "bot" => JobKind::Bot,
@@ -137,8 +144,7 @@ impl Jobs {
                 },
                 id: row.get(1).map_err(db_error)?,
                 target: row.get(2).map_err(db_error)?,
-                payment: serde_json::from_str(&row.get::<_, String>(3).map_err(db_error)?)
-                    .map_err(|_| invalid())?,
+                payment,
                 state: match row.get::<_, String>(4).map_err(db_error)?.as_str() {
                     "waiting" => JobState::Waiting,
                     "done" => JobState::Done,
@@ -272,7 +278,7 @@ async fn worker(
                     // Further away than any retry: the clock was set back, so send now.
                     if (1..=LONGEST_PAUSE).contains(&(job.due - current)) {
                         delay = delay.min(job.due - current);
-                        break;
+                        continue;
                     }
                     if running.insert(job.id.clone()) {
                         let (hooks, bots) = (webhooks.clone(), bots.clone());
@@ -352,12 +358,12 @@ mod tests {
     async fn settle(jobs: &Jobs, attempts: u32) -> Vec<JobInfo> {
         for _ in 0..2000 {
             tokio::task::yield_now().await;
-            let rows = jobs.list(20).unwrap();
+            let rows = jobs.list(20, None).unwrap();
             if !rows.is_empty() && rows.iter().all(|j| j.state == Done || j.attempts == attempts) {
                 return rows;
             }
         }
-        panic!("queue did not settle: {:?}", jobs.list(20));
+        panic!("queue did not settle: {:?}", jobs.list(20, None));
     }
 
     #[tokio::test(start_paused = true)]
@@ -399,8 +405,8 @@ mod tests {
         let bad = rows.iter().find(|j| j.target == "bad").unwrap();
         assert_eq!(bad.state, Waiting);
         assert_eq!(bad.error.as_deref(), Some("Request failed with status code 500"));
-        assert_eq!(jobs.retry(Webhook, "FT1-good").unwrap_err().status, 409);
-        assert_eq!(jobs.retry(Bot, "FT1-good").unwrap_err().status, 404);
+        assert_eq!(jobs.retry(Webhook, "FT1@good").unwrap_err().status, 409);
+        assert_eq!(jobs.retry(Bot, "FT1@good").unwrap_err().status, 404);
         // One that waits for its next attempt can be sent at once too.
         jobs.retry(Webhook, &bad.id).unwrap();
         settle(&jobs, 1).await;
@@ -410,7 +416,7 @@ mod tests {
             tokio::time::advance(Duration::from_secs(minutes * 60 - 1)).await;
             tokio::task::yield_now().await;
             assert_eq!(
-                jobs.list(2)
+                jobs.list(2, None)
                     .unwrap()
                     .iter()
                     .find(|j| j.id == bad.id)
@@ -426,7 +432,7 @@ mod tests {
         assert_eq!(good.load(Ordering::Relaxed), 1);
         jobs.retry(Webhook, &bad.id).unwrap();
         let fresh = jobs
-            .list(2)
+            .list(2, None)
             .unwrap()
             .into_iter()
             .find(|j| j.id == bad.id)
@@ -437,12 +443,12 @@ mod tests {
             tokio::time::advance(Duration::from_secs(minutes * 60)).await;
             settle(&jobs, n).await;
         }
-        let now = jobs.list(1).unwrap()[0].updated_at.timestamp_millis();
+        let now = jobs.list(1, None).unwrap()[0].updated_at.timestamp_millis();
         cleanup(&db, now + 72 * HOUR).unwrap();
-        assert_eq!(jobs.list(10).unwrap().len(), 1);
-        assert_eq!(jobs.list(1).unwrap()[0].state, Failed);
+        assert_eq!(jobs.list(10, None).unwrap().len(), 1);
+        assert_eq!(jobs.list(1, None).unwrap()[0].state, Failed);
         cleanup(&db, now + 720 * HOUR).unwrap();
-        assert!(jobs.list(10).unwrap().is_empty());
+        assert!(jobs.list(10, None).unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
@@ -477,7 +483,7 @@ mod tests {
                 .unwrap();
             jobs.start(hooks.clone(), bots.clone());
             received.notified().await;
-            assert_eq!(jobs.list(1).unwrap()[0].attempts, 0);
+            assert_eq!(jobs.list(1, None).unwrap()[0].attempts, 0);
         }
         tokio::task::yield_now().await;
         let jobs = Jobs::new(Arc::new(Db::open(&path).unwrap()));
@@ -508,7 +514,7 @@ mod tests {
         let rows = settle(&jobs, 1).await;
         assert_eq!(rows.len(), 2);
         for job in rows {
-            assert_eq!(job.id, "FT1-gone");
+            assert_eq!(job.id, "FT1@gone");
             // Nobody will read it any more.
             assert_eq!(job.state, Failed);
             assert_eq!(
@@ -565,7 +571,7 @@ mod tests {
         for _ in 0..2000 {
             tokio::task::yield_now().await;
         }
-        let rows = jobs.list(20).unwrap();
+        let rows = jobs.list(20, None).unwrap();
         let done = rows
             .iter()
             .filter(|job| job.target == "shop" && job.state == Done);
@@ -599,7 +605,7 @@ mod tests {
         for _ in 0..200 {
             sleep(Duration::from_millis(100)).await;
         }
-        assert_eq!(jobs.list(1).unwrap()[0].state, Waiting);
+        assert_eq!(jobs.list(1, None).unwrap()[0].state, Waiting);
         sql("DROP TRIGGER broken");
         sleep(Duration::from_secs(2)).await;
         assert_eq!(settle(&jobs, 1).await[0].state, Done);

@@ -382,6 +382,7 @@
     }
    }
   ],
-  "error": "VPBank refused the share code: check the KeyShare, the PIN and the sharing expiry"
+  "error": "VPBank refused the share code: check the KeyShare, the PIN and the sharing expiry",
+  "refused": true
  }
 ]

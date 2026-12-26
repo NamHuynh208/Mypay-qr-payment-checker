@@ -1,6 +1,6 @@
 //! Email through the owner's own mailbox: Gmail or any SMTP server, always encrypted.
 use crate::error::{AppError, Result};
-use futures::future::join_all;
+use futures::{stream::FuturesOrdered, StreamExt};
 use lettre::message::{Mailbox as Address, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::{AsyncSmtpTransportBuilder, Error};
@@ -59,12 +59,21 @@ impl Mailbox {
         }
         .map_err(|_| AppError::internal("Could not write the email"))?;
         let user = self.username.as_deref().unwrap_or(&self.address);
-        server(&self.host, self.port)?
-            .credentials(Credentials::new(user.into(), password.into()))
-            .build::<Tokio1Executor>()
-            .send(message)
-            .await
-            .map(drop)
+        let server =
+            server(&self.host, self.port)?.credentials(Credentials::new(user.into(), password.into()));
+        let send = |partial: bool| {
+            let server = server.clone().allow_partial_recipients(partial);
+            let (server, message) = (server.build::<Tokio1Executor>(), message.clone());
+            async move { server.send(message).await }
+        };
+        let mut sent = send(false).await;
+        let code = sent.as_ref().err().and_then(Error::status).map(u16::from);
+        if matches!(code, Some(550..=554)) && self.to.len() > 1 {
+            // One mailbox that is gone must not keep the news from the others.
+            tracing::warn!("The mail server refused a recipient, trying the others alone");
+            sent = send(true).await;
+        }
+        sent.map(drop)
             .map_err(|error| reason(&error, &self.host, self.port))
     }
 }
@@ -138,12 +147,16 @@ pub async fn find_server(domain: &str) -> Result<(String, u16)> {
         let works = tokio::time::timeout(Duration::from_secs(10), connection).await;
         matches!(works, Ok(Some(true))).then_some((host, port))
     });
-    let found = join_all(attempts).await.into_iter().flatten().next();
-    found.ok_or_else(|| {
-        AppError::bad_request(format!(
-            "Could not find the mail server of {domain}. Enter it under More options (Google Workspace: smtp.gmail.com)"
-        ))
-    })
+    // All at once, but the first that works in this order wins.
+    let mut attempts: FuturesOrdered<_> = attempts.collect();
+    while let Some(found) = attempts.next().await {
+        if let Some(server) = found {
+            return Ok(server);
+        }
+    }
+    Err(AppError::bad_request(format!(
+        "Could not find the mail server of {domain}. Enter it under More options (Google Workspace: smtp.gmail.com)"
+    )))
 }
 
 #[cfg(test)]
@@ -192,6 +205,7 @@ pub mod tests {
                                 message = Some(String::new());
                                 "354 go"
                             }
+                            "RCPT" if line.contains("gone@") => "550 no such mailbox",
                             _ => "250 ok",
                         };
                         let _ = write.write_all(format!("{answer}\r\n").as_bytes()).await;
@@ -224,9 +238,30 @@ pub mod tests {
         assert!(message.contains("Subject: +1 PAY Bcc: x@evil.test"), "{message}");
         assert!(message.contains("staff@shop.test") && message.contains("@shop.test>"));
 
+        // The others still get it when one mailbox does not exist any more.
+        let mut some = mailbox.clone();
+        some.to.push("gone@shop.test".into());
+        some.send("right", "x", "x".into(), None).await.unwrap();
+        assert!(received.recv().await.is_some());
+        some.to = vec!["gone@shop.test".into(); 2];
+        let error = some.send("right", "x", "x".into(), None).await.unwrap_err();
+        assert!(error.message.contains("550"), "{}", error.message);
+
         let error = mailbox.send("wrong", "x", "x".into(), None).await.unwrap_err();
         assert!(error.message.contains("refused the login"));
         assert!(!error.message.contains("me@shop.test"));
+    }
+
+    #[tokio::test]
+    async fn never_sends_without_encryption() {
+        let (port, mut received) = fake_server().await;
+        // Any name but the one of the test above.
+        let mailbox = Mailbox {
+            host: "localhost".into(),
+            ..mailbox(port)
+        };
+        assert!(mailbox.send("right", "x", "x".into(), None).await.is_err());
+        assert!(received.try_recv().is_err());
     }
 
     #[tokio::test]

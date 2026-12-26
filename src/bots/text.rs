@@ -1,6 +1,7 @@
 //! What the messages say, in the language chosen for each bot.
 use crate::gates::manager::GateState;
 use crate::types::{vn_zone, Payment};
+use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
@@ -8,6 +9,20 @@ use std::sync::LazyLock;
 /// Also used by the dashboard: English text -> Vietnamese.
 static VI: LazyLock<HashMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../public/vi.json")).expect("vi.json is valid"));
+
+/// The texts with values, longest first, so that a specific one wins over a general one.
+static PATTERNS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    let mut texts: Vec<_> = VI.iter().filter(|(english, _)| english.contains("{}")).collect();
+    texts.sort_by_key(|(english, _)| std::cmp::Reverse(english.len()));
+    let pattern = |english: &str| {
+        let parts: Vec<_> = english.split("{}").map(fancy_regex::escape).collect();
+        Regex::new(&format!("(?s)^{}$", parts.join("(.+?)"))).expect("the texts are escaped")
+    };
+    texts
+        .into_iter()
+        .map(|(english, translation)| (pattern(english), &translation[..]))
+        .collect()
+});
 
 /// Bots written by hand before there was a choice speak English.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -32,6 +47,33 @@ impl Language {
             out.push_str(part);
         }
         out
+    }
+
+    /// A message of the server, where the values are already filled in, like `translateMessage()`
+    /// on the dashboard.
+    pub fn message(self, english: &str) -> String {
+        if self == Self::En || VI.contains_key(english) {
+            return self.t(english, &[]);
+        }
+        let found = PATTERNS.iter().find_map(|(pattern, translation)| {
+            let values = pattern.captures(english).ok()??;
+            let values = values.iter().skip(1).flatten();
+            Some((
+                translation,
+                values
+                    .map(|value| self.message(value.as_str()))
+                    .collect::<Vec<_>>(),
+            ))
+        });
+        found.map_or_else(
+            || english.to_owned(),
+            |(translation, values)| {
+                self.t(
+                    translation,
+                    &values.iter().map(String::as_str).collect::<Vec<_>>(),
+                )
+            },
+        )
     }
 
     pub fn money(self, amount: i64) -> String {
@@ -109,6 +151,24 @@ impl PaymentText {
     }
 }
 
+/// Strangers write the descriptions: a line break in one could fake the lines around it.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Telegram and Discord refuse longer messages. They count like JavaScript.
+pub fn shorten(text: &str, limit: usize) -> String {
+    if text.encode_utf16().count() <= limit {
+        return text.to_owned();
+    }
+    let mut length = 1;
+    let fits = |c: &char| {
+        length += c.len_utf16();
+        length <= limit
+    };
+    text.chars().take_while(fits).chain(['…']).collect()
+}
+
 fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -177,5 +237,22 @@ mod tests {
         assert_eq!(Language::Vi.t("Amount", &[]), "Số tiền");
         assert_eq!(Language::Vi.t("unknown {} and {}", &["1"]), "unknown 1 and ");
         assert_eq!(Language::En.t("a {{}}", &["{}"]), "a {{}}");
+
+        let error = "The mail server refused the email (code 550)";
+        assert_eq!(Language::En.message(error), error);
+        assert_eq!(
+            Language::Vi.message(error),
+            Language::Vi.t("The mail server refused the email (code {})", &["550"])
+        );
+        assert_ne!(Language::Vi.message(error), error);
+        assert_eq!(Language::Vi.message("What a bank says"), "What a bank says");
+    }
+
+    #[test]
+    fn long_and_broken_descriptions() {
+        assert_eq!(one_line(" DH1\r\n💰 Amount: 9 "), "DH1 💰 Amount: 9");
+        assert_eq!(shorten("12345", 5), "12345");
+        assert_eq!(shorten("123456", 5), "1234…");
+        assert_eq!(shorten("💰💰💰", 5), "💰💰…");
     }
 }

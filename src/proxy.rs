@@ -1,9 +1,9 @@
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::payment_config::PaymentConfig;
 use serde::{Deserialize, Deserializer};
 use serde_norway::Value;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -66,8 +66,9 @@ impl ProxyConfig {
 /// Proxies from config.yml, loaded once at startup.
 #[derive(Default)]
 pub struct Proxies {
-    items: Vec<ProxyConfig>,
-    changed_at: Mutex<std::collections::HashMap<String, Instant>>,
+    /// Each with the time of its last new IP. Locked while asking for one, so that no other bank
+    /// uses the proxy in the middle of a change.
+    items: Vec<(ProxyConfig, Mutex<Option<Instant>>)>,
 }
 
 impl Proxies {
@@ -77,44 +78,82 @@ impl Proxies {
 
     pub fn new(items: Vec<ProxyConfig>) -> Self {
         Self {
-            items,
-            changed_at: Mutex::default(),
+            items: items.into_iter().map(|proxy| (proxy, Mutex::default())).collect(),
         }
     }
 
-    /// The proxy, after asking its provider for a new IP when that is due.
-    pub async fn get(&self, name: Option<&str>) -> Option<ProxyConfig> {
-        let name = name.filter(|name| !name.is_empty())?;
-        let proxy = self
+    /// The proxy, after asking its provider for a new IP when that is due. An unknown one is an
+    /// error: without it the bank would see the address that the proxy hides.
+    pub async fn get(&self, name: Option<&str>) -> Result<Option<ProxyConfig>> {
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
+            return Ok(None);
+        };
+        let (proxy, changed_at) = self
             .items
             .iter()
-            .find(|proxy| proxy.name.eq_ignore_ascii_case(name))?;
+            .find(|(proxy, _)| proxy.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| AppError::internal(format!("There is no proxy {name} in config.yml")))?;
         if !proxy.change_url.is_empty() && proxy.change_interval_in_sec > 0.0 {
-            let due = {
-                let mut changed_at = self.changed_at.lock().unwrap();
-                let last = changed_at.entry(proxy.name.clone()).or_insert_with(Instant::now);
-                let due = last.elapsed() > Duration::from_secs_f64(proxy.change_interval_in_sec);
-                if due {
-                    *last = Instant::now();
-                }
-                due
-            };
-            if due {
-                let result =
-                    async { anyhow::Ok(crate::http::client(None)?.get(&proxy.change_url).send().await?) };
+            let mut changed_at = changed_at.lock().await;
+            let last = changed_at.get_or_insert_with(Instant::now);
+            if last.elapsed() > Duration::from_secs_f64(proxy.change_interval_in_sec) {
+                *last = Instant::now();
+                let result = async {
+                    let answer = crate::http::client(None)?.get(&proxy.change_url).send().await?;
+                    crate::http::check_status(answer)
+                };
                 match result.await {
                     Ok(_) => tracing::info!("Refresh ip of proxy {} success", proxy.name),
                     Err(_) => tracing::error!("Error while refresh ip of proxy {}", proxy.name),
                 }
             }
         }
-        Some(proxy.clone())
+        Ok(Some(proxy.clone()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unknown_proxy_is_an_error() {
+        let proxy = ProxyConfig {
+            name: "home".into(),
+            ..Default::default()
+        };
+        let proxies = Proxies::new(vec![proxy]);
+        assert!(proxies.get(None).await.unwrap().is_none());
+        assert_eq!(proxies.get(Some("Home")).await.unwrap().unwrap().name, "home");
+        assert!(proxies.get(Some("hoem")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn nobody_uses_a_proxy_while_its_address_changes() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        static CHANGES: AtomicUsize = AtomicUsize::new(0);
+        static DONE: AtomicBool = AtomicBool::new(false);
+        let change = || async {
+            CHANGES.fetch_add(1, SeqCst);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            DONE.store(true, SeqCst);
+        };
+        let base = crate::browser::tests::serve(axum::Router::new().fallback(change)).await;
+        let proxies = Proxies::new(vec![ProxyConfig {
+            name: "home".into(),
+            change_url: base,
+            change_interval_in_sec: 0.3,
+            ..Default::default()
+        }]);
+        proxies.get(Some("home")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let bank = || async {
+            proxies.get(Some("home")).await.unwrap();
+            assert!(DONE.load(SeqCst));
+        };
+        tokio::join!(bank(), bank());
+        assert_eq!(CHANGES.load(SeqCst), 1);
+    }
 
     #[tokio::test]
     async fn reads_hand_written_entries_and_logs_in() {

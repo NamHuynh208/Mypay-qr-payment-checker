@@ -63,14 +63,11 @@ struct Claims(HashMap<[String; 2], (String, DateTime<Utc>)>);
 impl Claims {
     /// False when another code already has the transfer.
     fn claim(&mut self, payment: &Payment, code: &str) -> bool {
-        let transfer = [payment.transaction_id.clone(), payment.content.clone()];
-        if let Some((owner, _)) = self.0.get(&transfer) {
-            return owner == code;
-        }
         // Longer than a transfer can be found by its code.
         self.0.retain(|_, (_, at)| *at >= now() - TimeDelta::days(3));
-        self.0.insert(transfer, (code.to_owned(), now()));
-        true
+        let transfer = [payment.transaction_id.clone(), payment.content.clone()];
+        let (owner, _) = self.0.entry(transfer).or_insert_with(|| (code.to_owned(), now()));
+        owner == code
     }
 }
 
@@ -166,6 +163,14 @@ impl Checkout {
                     "Too many payment requests are waiting, try again later",
                 ));
             }
+            // Practically impossible, but one transfer would pay for both.
+            if state
+                .requests
+                .values()
+                .any(|r| r.description == request.description)
+            {
+                return Err(AppError::internal("Could not create a payment code"));
+            }
             state.requests.insert(request.id.clone(), request.clone());
         }
         self.watch(gateway_name);
@@ -227,13 +232,9 @@ impl Checkout {
         let attempts = self.settings.payment_check_max_attempts;
         for attempt in 1..=attempts {
             let until = deadline.min(Instant::now() + self.settings.payment_check_interval);
-            let scan = self.gates.scan(name);
-            let result = if until > Instant::now() {
-                timeout_at(until, scan).await.ok()
-            } else {
-                Some(scan.await)
-            };
-            let payments = match result {
+            // Without an interval the next attempt follows as soon as the bank answers.
+            let limit = if until > Instant::now() { until } else { deadline };
+            let payments = match timeout_at(limit, self.gates.scan(name)).await.ok() {
                 Some(Err(error)) => {
                     tracing::error!("[{name}] Payment check failed: {error}");
                     // Shops may show this to customers, so the reason stays in the log.
@@ -243,9 +244,18 @@ impl Checkout {
                 None => None,
             };
             let rows = payments.as_deref().map_or(&[][..], Vec::as_slice);
-            let matched = rows.iter().find(|p| {
-                request.matches(p) && self.state.lock().unwrap().claims.claim(p, &request.description)
-            });
+            let mut matched = None;
+            for payment in rows.iter().filter(|p| request.matches(p)) {
+                if !self.events.transfers_seen(std::slice::from_ref(payment)) {
+                    return self.fail(id, NOT_STORED.into());
+                }
+                let payment = self.events.stored(payment);
+                let mut state = self.state.lock().unwrap();
+                if state.claims.claim(&payment, &request.description) {
+                    matched = Some(payment);
+                    break;
+                }
+            }
             tracing::info!(
                 gateway = name,
                 attempt,
@@ -254,10 +264,7 @@ impl Checkout {
                 timed_out = payments.is_none(),
                 "PaymentCheck"
             );
-            if let Some(payment) = matched {
-                if !self.events.transfers_seen(std::slice::from_ref(payment)) {
-                    return self.fail(id, NOT_STORED.into());
-                }
+            if let Some(payment) = &matched {
                 let mut state = self.state.lock().unwrap();
                 let stored = state.requests.get_mut(id).ok_or_else(not_found)?;
                 stored.confirm(payment, now());
@@ -291,17 +298,16 @@ impl Checkout {
     }
 
     fn watch(self: &Arc<Self>, name: &str) {
-        let interval = self.scan_interval();
-        if interval.is_zero() || !self.state.lock().unwrap().watched.insert(name.to_owned()) {
+        if !self.state.lock().unwrap().watched.insert(name.to_owned()) {
             return;
         }
         let weak = Arc::downgrade(self);
         let name = name.to_owned();
         tokio::spawn(async move {
-            let mut delay = interval;
+            let mut delay = Duration::ZERO;
             let mut errors = 0;
             let mut scans = 0;
-            tracing::info!("[{name}] Fast scan started, every {}s", interval.as_secs_f64());
+            tracing::info!("[{name}] Fast scan started");
             loop {
                 let Some(checkout) = weak.upgrade() else {
                     return;
@@ -332,6 +338,13 @@ impl Checkout {
                     }
                     waiting
                 };
+                let interval = checkout.scan_interval();
+                if interval.is_zero() {
+                    // Turned off; the owner may turn it on again while the customer pays.
+                    drop(checkout);
+                    sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
                 let gates = checkout.gates.clone();
                 drop(checkout);
                 scans += 1;
@@ -342,7 +355,7 @@ impl Checkout {
                 };
                 match result {
                     Ok(payments) => {
-                        delay = checkout.scan_interval();
+                        delay = interval;
                         errors = 0;
                         // Not stored: keep scanning, or its webhook would never be sent.
                         let stored = checkout.publish(&name, &payments);
@@ -352,11 +365,13 @@ impl Checkout {
                             let Some(request) = state.requests.get_mut(&id) else {
                                 continue;
                             };
-                            let paid = |p: &&Payment| {
-                                request.matches(p) && state.claims.claim(p, &request.description)
-                            };
-                            if let Some(payment) = payments.iter().find(paid) {
-                                request.confirm(payment, now());
+                            let mut paying = payments
+                                .iter()
+                                .filter(|p| request.matches(p))
+                                .map(|p| checkout.events.stored(p));
+                            let payment = paying.find(|p| state.claims.claim(p, &request.description));
+                            if let Some(payment) = payment {
+                                request.confirm(&payment, now());
                                 tracing::info!(
                                     gateway = name,
                                     source = "fast-scan",
@@ -366,20 +381,12 @@ impl Checkout {
                             }
                         }
                     }
-                    Err(error) if error.is_not_found() => {
-                        checkout.state.lock().unwrap().watched.remove(&name);
-                        return;
-                    }
+                    // Also for a bank that is off: its owner may turn it on again in time.
                     Err(error) => {
                         errors += 1;
-                        delay = delay.saturating_mul(2).min(Duration::from_secs(60));
+                        delay = (delay.max(interval) * 2).min(Duration::from_secs(60));
                         tracing::error!("[{name}] Fast scan failed ({errors}): {error}");
                     }
-                }
-                // Turned off on the dashboard meanwhile.
-                if checkout.scan_interval().is_zero() {
-                    checkout.state.lock().unwrap().watched.remove(&name);
-                    return;
                 }
                 drop(checkout);
                 sleep(delay).await;
@@ -444,14 +451,18 @@ impl Checkout {
             let name = &target.gateway_name;
             match self.recent(name).await {
                 Ok(payments) => {
-                    if let Some(payment) = payments.iter().find(|p| {
-                        p.amount == amount
-                            && names(&p.content, &code)
-                            && is_since(p, since)
-                            && conditions.is_none_or(|c| c.matches(p))
-                            && self.state.lock().unwrap().claim_for_shop(p, &code)
-                    }) {
-                        return Ok(Some(payment.clone()));
+                    let mut found = payments
+                        .iter()
+                        .filter(|p| {
+                            p.amount == amount
+                                && names(&p.content, &code)
+                                && is_since(p, since)
+                                && conditions.is_none_or(|c| c.matches(p))
+                        })
+                        .map(|p| self.events.stored(p));
+                    let paid = found.find(|p| self.state.lock().unwrap().claim_for_shop(p, &code));
+                    if paid.is_some() {
+                        return Ok(paid);
                     }
                 }
                 Err(error) => {
@@ -788,7 +799,7 @@ mod tests {
         sleep(Duration::from_secs(62)).await;
         assert_eq!(bank.scans(), 4);
         c.gates.close();
-        sleep(Duration::from_secs(61)).await;
+        sleep(Duration::from_secs(900)).await;
         assert!(c.state.lock().unwrap().watched.is_empty());
         let (c, _) = setup(5);
         c.create(Some(50000), "gate_1").unwrap();
@@ -796,6 +807,76 @@ mod tests {
         let weak = Arc::downgrade(&c);
         drop(c);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_is_watched_again_when_its_bank_or_the_scans_are_back() {
+        let (c, bank) = setup(5);
+        let settings = |order_interval_in_sec| crate::settings::ScanSettings {
+            order_interval_in_sec,
+            ..c.gates.scan_settings()
+        };
+        let a = c.create(Some(50000), "gate_1").unwrap();
+        c.gates.close();
+        sleep(Duration::from_secs(20)).await;
+        c.gates
+            .add_for_test(GateConfig::for_test(GateType::Mbbank), Box::new(bank.clone()));
+        c.gates.set_scan_settings(settings(0.0));
+        let b = c.create(Some(50000), "gate_1").unwrap();
+        bank.set(vec![transfer(&a.description), transfer(&b.description)]);
+        sleep(Duration::from_secs(120)).await;
+        assert_eq!(c.get(&a.id).unwrap().status, Pending);
+        c.gates.set_scan_settings(settings(5.0));
+        sleep(Duration::from_secs(10)).await;
+        assert_eq!(c.get(&a.id).unwrap().status, Success);
+        assert_eq!(c.get(&b.id).unwrap().status, Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_without_an_interval_still_ends_in_time() {
+        let (c, bank) = setup(0);
+        let mut settings = Settings::for_embedding("config.yml".into());
+        settings.payment_check_interval = Duration::ZERO;
+        let c = Checkout::new(Arc::new(settings), c.gates.clone(), bank.clone());
+        let r = c.create(Some(50000), "gate_1").unwrap();
+        *bank.delay.lock().unwrap() = Duration::from_secs(3600);
+        let start = Instant::now();
+        assert_eq!(c.verify(&r.id).await.unwrap().status, Failed);
+        assert_eq!(start.elapsed(), Duration::from_secs(30));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shop_gets_the_id_that_the_webhook_tells() {
+        struct Stored(crate::payments::Payments);
+        impl Events for Stored {
+            fn transfers_seen(&self, payments: &[Payment]) -> bool {
+                self.0.add(payments, |_| vec![]).is_ok()
+            }
+            fn stored(&self, payment: &Payment) -> Payment {
+                self.0.stored(payment)
+            }
+        }
+        let (c, bank) = setup(0);
+        let db = Arc::new(crate::db::Db::in_memory().unwrap());
+        let store = Arc::new(Stored(crate::payments::Payments::open(db).unwrap()));
+        let c = Checkout::new(c.settings.clone(), c.gates.clone(), store.clone());
+        // The bank uses the number of an older transfer again.
+        assert!(store.transfers_seen(&[Payment {
+            date: Utc::now() - TimeDelta::days(7),
+            ..transfer("DH111111")
+        }]));
+        let a = c.create(Some(50000), "gate_1").unwrap();
+        let b = c.create(Some(50000), "gate_1").unwrap();
+        let both = format!("{} {}", a.description, b.description);
+        bank.set(vec![transfer(&both)]);
+        let paid = c.verify(&a.id).await.unwrap().payment.unwrap();
+        assert_eq!(paid.transaction_id, store.0.list()[0].transaction_id);
+        assert_ne!(paid.transaction_id, "FT1");
+        let found = c.find_transfer(&a.description, Some(50000), None).await.unwrap();
+        assert_eq!(found, Some(paid));
+        // Nor does it pay for another request once the bank writes the description differently.
+        bank.set(vec![transfer(&format!("{both} FT99"))]);
+        assert_eq!(c.verify(&b.id).await.unwrap().status, Failed);
     }
 
     #[tokio::test(start_paused = true)]
@@ -835,7 +916,7 @@ mod tests {
             .find_transfer(
                 "DH12345",
                 Some(50000),
-                Some(&Conditions::new("^x$".into(), ".*".into()))
+                Some(&Conditions::new("^x$".into(), ".*".into()).unwrap())
             )
             .await
             .unwrap()
@@ -926,7 +1007,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_shop_only_reads_its_own_accounts() {
         let (c, bank) = setup(5);
-        let conditions = Conditions::new(".*".into(), "^999$".into());
+        let conditions = Conditions::new(".*".into(), "^999$".into()).unwrap();
         let found = c.find_transfer("DH12345", Some(1000), Some(&conditions)).await;
         assert_eq!(found.unwrap(), None);
         sleep(Duration::from_secs(60)).await;

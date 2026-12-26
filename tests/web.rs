@@ -309,7 +309,7 @@ async fn without_a_password_cloudflare_access_decides() {
     let me = open.anonymous("GET", "/api/admin/me").await.json();
     assert_eq!(
         me,
-        json!({ "user": "local-dev", "passwordLogin": false, "simulator": true, "captchaService": false })
+        json!({ "user": "local-dev", "passwordLogin": false, "loginDisabled": true, "simulator": true, "captchaService": false })
     );
     assert_eq!(open.anonymous("GET", "/payments").await.status, 401);
 }
@@ -601,6 +601,8 @@ async fn a_payment_from_request_to_webhook() {
         "from=2026-01-01",
         "from=x&to=y",
         "from=1000-01-01&to=2026-01-01",
+        "from=-262143-01-01&to=-262143-01-01",
+        "from=%2B262142-12-31&to=%2B262142-12-31",
     ] {
         for path in ["stats", "transactions"] {
             assert_eq!(
@@ -609,6 +611,10 @@ async fn a_payment_from_request_to_webhook() {
                 "{query}"
             );
         }
+    }
+    for (state, expected) in [("", 1), ("waiting", 1), ("failed", 0)] {
+        let answer = server.get(&format!("/api/admin/jobs?state={state}")).await;
+        assert_eq!(count(answer), expected, "{state}");
     }
     let jobs = server.get("/api/admin/jobs").await.json();
     assert_eq!(

@@ -1,9 +1,9 @@
 use crate::db::Db;
 use crate::jobs::NewJob;
-use crate::types::{iso_date, vn_day_start, vn_now, Payment};
+use crate::types::{iso_date, vn_day_start, vn_now, vn_zone, Payment};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -22,10 +22,33 @@ pub struct Total {
 }
 
 /// One damaged row must not hide the others, or keep Mypay from starting.
-fn stored(row: &str) -> Option<Payment> {
+fn read(row: &str) -> Option<Payment> {
     serde_json::from_str(row)
         .inspect_err(|error| tracing::error!("Skipped an unreadable transaction in mypay.db: {error}"))
         .ok()
+}
+
+/// Whether two transfers with one id are the same. Two accounts at one bank can get the same id:
+/// with the same description it is one transfer, and the owner has only corrected the account
+/// number. To the same account on the same day, the bank writes the description in another way.
+fn is_same(a: &Payment, b: &Payment) -> bool {
+    let day = |payment: &Payment| payment.date.with_timezone(&vn_zone()).date_naive();
+    a.amount == b.amount
+        && (a.date.timestamp_millis() - b.date.timestamp_millis()).abs() < REUSED_AFTER.num_milliseconds()
+        && (a.content == b.content || a.account_receiver == b.account_receiver && day(a) == day(b))
+}
+
+/// The stored transfers with that id; None for a damaged one.
+fn with_id(conn: &Connection, id: &str) -> Result<Vec<Option<Payment>>> {
+    // '$' follows '#', so this also finds the ids that got a day and an amount in `add`.
+    let mut query = conn.prepare_cached(
+        "SELECT payment FROM payments
+         WHERE transaction_id = ?1 OR (transaction_id > ?1 || '#' AND transaction_id < ?1 || '$')",
+    )?;
+    let rows = query.query_map([id], |row| row.get::<_, String>(0))?;
+    Ok(rows
+        .map(|row| Ok(serde_json::from_str(&row?).ok()))
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Every incoming transfer Mypay has seen.
@@ -44,7 +67,7 @@ impl Payments {
             let mut query =
                 conn.prepare("SELECT payment FROM payments ORDER BY date DESC, rowid DESC LIMIT 500")?;
             for row in query.query_map([], |row| row.get::<_, String>(0))? {
-                recent.extend(stored(&row?));
+                recent.extend(read(&row?));
             }
         }
         Ok(Self {
@@ -58,6 +81,21 @@ impl Payments {
         self.recent.lock().unwrap().clone()
     }
 
+    pub fn count(&self) -> Result<i64> {
+        let conn = self.db.connection.lock().unwrap();
+        Ok(conn.query_row("SELECT COUNT(*) FROM payments", [], |row| row.get(0))?)
+    }
+
+    /// That transfer as it was stored, with the id that webhooks and bots tell.
+    pub fn stored(&self, payment: &Payment) -> Payment {
+        let conn = self.db.connection.lock().unwrap();
+        let known = with_id(&conn, &payment.transaction_id).unwrap_or_default();
+        let mut known = known.into_iter().flatten();
+        known
+            .find(|known| is_same(known, payment))
+            .unwrap_or_else(|| payment.clone())
+    }
+
     /// Everything stored from that time, newest first.
     pub fn between(&self, range: Range<DateTime<Utc>>) -> Result<Vec<Payment>> {
         let conn = self.db.connection.lock().unwrap();
@@ -66,7 +104,7 @@ impl Payments {
         )?;
         let range = [range.start.timestamp_millis(), range.end.timestamp_millis()];
         let rows = query.query_map(range, |row| row.get::<_, String>(0))?;
-        rows.filter_map(|row| row.map(|row| stored(&row)).transpose())
+        rows.filter_map(|row| row.map(|row| read(&row)).transpose())
             .map(|row| Ok(row?))
             .collect()
     }
@@ -93,7 +131,9 @@ impl Payments {
         let conn = self.db.connection.lock().unwrap();
         let mut query = conn.prepare_cached(
             "SELECT (date - ?1) / ?3, COUNT(*), SUM(json_extract(payment, '$.amount'))
-             FROM payments WHERE date >= ?1 AND date < ?2 AND json_extract(payment, '$.gate') <> 'TEST'
+             FROM payments WHERE date >= ?1 AND date < ?2
+                AND CASE WHEN json_valid(payment) THEN json_extract(payment, '$.gate') <> 'TEST'
+                    AND json_type(payment, '$.amount') = 'integer' END
              GROUP BY 1",
         )?;
         let limits = [
@@ -119,37 +159,18 @@ impl Payments {
         let removed = tx.execute("DELETE FROM payments WHERE date < ?", [cutoff])?;
         let mut created = Vec::new();
         {
-            // '$' follows '#', so this also finds the ids that got a day and an amount below.
-            // The last two columns tell whether the account and the description are the same.
-            let mut same_id = tx.prepare_cached(
-                "SELECT date, payment ->> '$.amount', payment ->> '$.account_receiver' IS ?2,
-                    payment ->> '$.content' IS ?3 FROM payments
-                 WHERE transaction_id = ?1 OR (transaction_id > ?1 || '#' AND transaction_id < ?1 || '$')",
-            )?;
             let mut insert =
                 tx.prepare_cached("INSERT INTO payments(transaction_id,date,payment) VALUES(?,?,?)")?;
             for payment in found {
                 if payment.date.timestamp_millis() < cutoff {
                     continue;
                 }
-                let known = same_id
-                    .query_map(
-                        [
-                            &payment.transaction_id,
-                            &payment.account_receiver,
-                            &payment.content,
-                        ],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )?
-                    .collect::<rusqlite::Result<Vec<(i64, i64, bool, bool)>>>()?;
-                let close = |date: i64| {
-                    (date - payment.date.timestamp_millis()).abs() < REUSED_AFTER.num_milliseconds()
-                };
-                // Two accounts at one bank can get the same id. With the same description it is
-                // one transfer, and the owner has only corrected the account number.
-                if known.iter().any(|&(date, amount, account, content)| {
-                    amount == payment.amount && close(date) && (account || content)
-                }) {
+                let known = with_id(&tx, &payment.transaction_id)?;
+                // A damaged row was announced when it was stored.
+                if known
+                    .iter()
+                    .any(|known| known.as_ref().is_none_or(|known| is_same(known, payment)))
+                {
                     continue;
                 }
                 let mut payment = payment.clone();
@@ -158,7 +179,8 @@ impl Payments {
                     // Shops ignore an id they know, so this transfer needs one of its own.
                     let own = format!("#{}-{}", date.format("%Y%m%d"), payment.amount);
                     payment.transaction_id.push_str(&own);
-                    if known.iter().any(|&(_, _, account, _)| !account) {
+                    let account = |known: &Payment| known.account_receiver == payment.account_receiver;
+                    if !known.iter().flatten().all(account) {
                         payment.transaction_id.push('-');
                         payment.transaction_id.push_str(&payment.account_receiver);
                     }
@@ -238,9 +260,9 @@ mod tests {
         let store = Payments::open(db.clone()).unwrap();
         assert_eq!(store.list().len(), 500);
         assert!(store.add(&[p], |_| panic!()).unwrap().is_empty());
-        let jobs = Jobs::new(db).list(10).unwrap();
+        let jobs = Jobs::new(db).list(10, None).unwrap();
         assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].id, "700-shop");
+        assert_eq!(jobs[0].id, "700@shop");
     }
 
     #[test]
@@ -305,7 +327,10 @@ mod tests {
         assert!(store.add(&[p], job).unwrap().is_empty());
         assert_eq!(store.list(), added);
         assert_eq!(
-            Jobs::new(db).list(1).unwrap()[0].payment.date.timestamp_millis(),
+            Jobs::new(db).list(1, None).unwrap()[0]
+                .payment
+                .date
+                .timestamp_millis(),
             added[0].date.timestamp_millis()
         );
     }
@@ -329,6 +354,24 @@ mod tests {
         for same in [to("0123", "DH1"), to("123", "DH1 FT99")] {
             assert!(store.add(&[same], job).unwrap().is_empty());
         }
+        // Whoever asks for a transfer gets the id that the webhook told.
+        let stored = |payment: &Payment| store.stored(payment).transaction_id;
+        assert_eq!(stored(&both[1]), added[1].transaction_id);
+        assert_eq!(stored(&to("123", "DH1 FT99")), "1");
+        assert_eq!(stored(&payment(7)), "7");
+    }
+
+    #[test]
+    fn a_reference_used_again_the_next_day_for_the_same_price_is_another_transfer() {
+        let store = Payments::open(Arc::new(Db::in_memory().unwrap())).unwrap();
+        let on = |days, content: &str| Payment {
+            content: content.into(),
+            date: Utc::now() - TimeDelta::days(days),
+            ..payment(1)
+        };
+        let found = [on(2, "DH1001"), on(1, "DH1002")];
+        assert_eq!(store.add(&found, job).unwrap().len(), 2);
+        assert!(store.add(&found, job).unwrap().is_empty());
     }
 
     #[test]
@@ -350,6 +393,17 @@ mod tests {
         let day = Utc::now() - TimeDelta::days(1)..Utc::now();
         assert_eq!(ids(&store.between(day).unwrap()), ["2"]);
         assert!(store.add(&[payment(1)], job).unwrap().is_empty());
+
+        // Neither does one that is no JSON at all, for the scans and the statistics.
+        let broken = "UPDATE payments SET payment = '{' WHERE transaction_id = '1'";
+        store.db.connection.lock().unwrap().execute(broken, []).unwrap();
+        assert_eq!(store.add(&[payment(1), payment(3)], job).unwrap().len(), 1);
+        let today = vn_now().date_naive();
+        let totals = store.totals(today - TimeDelta::days(1), today).unwrap();
+        assert_eq!(totals.iter().map(|day| day.count).sum::<i64>(), 2);
+        let broken = "UPDATE jobs SET payment = '{' WHERE id LIKE '1%'";
+        store.db.connection.lock().unwrap().execute(broken, []).unwrap();
+        assert_eq!(Jobs::new(store.db.clone()).list(10, None).unwrap().len(), 2);
     }
 
     #[test]
@@ -380,7 +434,7 @@ mod tests {
         );
         // The next scan shows them again.
         assert!(store.add(&scan, job).unwrap().is_empty());
-        assert_eq!(Jobs::new(store.db.clone()).list(10).unwrap().len(), 3);
+        assert_eq!(Jobs::new(store.db.clone()).list(10, None).unwrap().len(), 3);
 
         // Three days after the last one is far enough, a moment less is not.
         let last = scan[2].date;

@@ -18,7 +18,7 @@ pub struct Conditions {
     pub content_regex: String,
     pub account_regex: String,
     #[serde(skip)]
-    compiled: [Option<Arc<Regex>>; 2],
+    compiled: [Arc<Regex>; 2],
 }
 
 #[derive(Deserialize)]
@@ -29,12 +29,12 @@ struct Patterns {
 }
 
 impl TryFrom<Patterns> for Conditions {
-    type Error = &'static str;
-    fn try_from(patterns: Patterns) -> Result<Self, Self::Error> {
+    type Error = AppError;
+    fn try_from(patterns: Patterns) -> Result<Self> {
         if patterns.content_regex.is_empty() || patterns.account_regex.is_empty() {
-            return Err("The regex must not be empty");
+            return Err(AppError::bad_request("The regex must not be empty"));
         }
-        Ok(Self::new(patterns.content_regex, patterns.account_regex))
+        Self::new(patterns.content_regex, patterns.account_regex)
     }
 }
 
@@ -73,19 +73,16 @@ fn multiline(pattern: &str) -> String {
 }
 
 impl Conditions {
-    pub(crate) fn new(content_regex: String, account_regex: String) -> Self {
-        let compiled = [&content_regex, &account_regex].map(|pattern| {
-            let regex = Regex::new(&multiline(pattern));
-            if regex.is_err() {
-                tracing::warn!("Invalid regex in a payment condition");
-            }
-            regex.ok().map(Arc::new)
-        });
-        Self {
+    pub(crate) fn new(content_regex: String, account_regex: String) -> Result<Self> {
+        let compile = |pattern: &str| match Regex::new(&multiline(pattern)) {
+            Ok(regex) => Ok(Arc::new(regex)),
+            Err(_) => Err(AppError::bad_request(format!("Invalid regex: {pattern}"))),
+        };
+        Ok(Self {
+            compiled: [compile(&content_regex)?, compile(&account_regex)?],
             content_regex,
             account_regex,
-            compiled,
-        }
+        })
     }
 
     /// From the dashboard: blank matches everything, a missing one stays as it was in `old`, and a
@@ -95,20 +92,10 @@ impl Conditions {
             let text = text.as_ref().or(old).map(|text| text.trim());
             text.filter(|s| !s.is_empty()).unwrap_or(".*").to_owned()
         };
-        let conditions = Conditions::new(
+        Self::new(
             pattern(content, old.map(|old| &old.content_regex)),
             pattern(account, old.map(|old| &old.account_regex)),
-        );
-        for (regex, pattern) in conditions
-            .compiled
-            .iter()
-            .zip([&conditions.content_regex, &conditions.account_regex])
-        {
-            if regex.is_none() {
-                return Err(AppError::bad_request(format!("Invalid regex: {pattern}")));
-            }
-        }
-        Ok(conditions)
+        )
     }
 
     /// Same as JavaScript `new RegExp(pattern, 'gmi')` on content and account.
@@ -121,11 +108,9 @@ impl Conditions {
     }
 
     fn finds(&self, pattern: usize, value: &str) -> bool {
-        self.compiled[pattern].as_ref().is_some_and(|regex| {
-            regex.is_match(value).unwrap_or_else(|_| {
-                tracing::warn!("Could not run the regex of a payment condition");
-                false
-            })
+        self.compiled[pattern].is_match(value).unwrap_or_else(|_| {
+            tracing::error!("A regex of a webhook or bot is too slow for a payment, which it does not get");
+            false
         })
     }
 }
@@ -133,13 +118,14 @@ impl Conditions {
 /// Anyone can try tokens at `POST /api/public/check`, so a new one must be too long to guess.
 const MIN_TOKEN: usize = 16;
 
-/// Whether a token given for `old` may go to `new`: the same server and port, or the same server
-/// from now on through https.
+/// Whether a token given for `old` may go to `new`: the same server and port, from now on perhaps
+/// through https.
 fn same_server(old: &str, new: &str) -> bool {
     let (Ok(old), Ok(new)) = (url::Url::parse(old), url::Url::parse(new)) else {
         return false;
     };
-    let safer = old.scheme() == "http" && new.scheme() == "https";
+    // The usual port of either scheme is None.
+    let safer = old.scheme() == "http" && new.scheme() == "https" && old.port() == new.port();
     new.has_host() && old.host() == new.host() && (safer || old.origin() == new.origin())
 }
 
@@ -227,7 +213,7 @@ impl Webhooks {
                 .to_owned();
             let invalid = || {
                 AppError::internal(format!(
-                    "config.yml is invalid: webhooks.{name} needs name, url, token and valid conditions"
+                    "config.yml is invalid: webhooks.{name} needs name, url, token and conditions with valid regexes"
                 ))
             };
             if entry.get("conditions").is_some_and(|c| !c.is_mapping()) {
@@ -290,7 +276,7 @@ impl Webhooks {
         if editing.is_some() && existing.is_none() {
             return Err(AppError::not_found("Webhook not found"));
         }
-        if editing.is_none() && existing.is_some() {
+        if editing.is_none() && (existing.is_some() || self.config.has("webhooks", name)?) {
             return Err(AppError::bad_request("Webhook name already exists"));
         }
         let old_url = existing.as_ref().map(|hook| hook.url.as_str());
@@ -499,6 +485,9 @@ mod tests {
         for (old, new, same) in [
             ("https://a.test/x", "https://a.test/y", true),
             ("http://a.test/x", "https://a.test/x", true),
+            ("http://a.test:4000/x", "https://a.test:4000/x", true),
+            ("http://a.test:4000/x", "https://a.test/x", false),
+            ("http://a.test/x", "https://a.test:8443/x", false),
             ("http://a.test:4000/x", "http://a.test:4000/y", true),
             ("https://a.test/x", "http://a.test/x", false),
             ("https://a.test/x", "https://a.test:8443/x", false),
@@ -548,6 +537,7 @@ mod tests {
             "token: private",
             "url: x, token: ''",
             "url: x, token: private, conditions: {account_regex: x}",
+            "url: x, token: private, conditions: {content_regex: '(', account_regex: x}",
             "url: x, token: private, typo: y",
             "url: x, token: 42",
         ] {
@@ -567,24 +557,21 @@ mod tests {
             gate: GateType::Mbbank,
             account_receiver: "ABC".into(),
         };
-        for (pattern, expected) in [
-            ("^pay-(?=ab)AB$", true),
-            ("x.pay", false),
-            ("(", false),
-            ("(?<=pay-)ab", true),
-        ] {
-            let conditions = Conditions::new(pattern.into(), "^abc$".into());
+        for (pattern, expected) in [("^pay-(?=ab)AB$", true), ("x.pay", false), ("(?<=pay-)ab", true)] {
+            let conditions = Conditions::new(pattern.into(), "^abc$".into()).unwrap();
             assert_eq!(conditions.matches(&p), expected);
             assert_eq!(conditions.matches(&p), expected);
         }
-        assert!(!Conditions::new(".*".into(), "^b".into()).matches(&p));
+        assert!(Conditions::new("(".into(), ".*".into()).is_err());
+        assert!(Conditions::new(".*".into(), "(".into()).is_err());
+        assert!(!Conditions::new(".*".into(), "^b".into()).unwrap().matches(&p));
         for sep in ['\r', '\n', '\u{2028}', '\u{2029}'] {
             let p = Payment {
                 content: format!("x{sep}a.b{sep}y"),
                 ..p.clone()
             };
-            assert!(Conditions::new(r"^a\.[b.]$".into(), ".*".into()).matches(&p));
-            assert!(!Conditions::new("x.a".into(), ".*".into()).matches(&p));
+            let matches = |pattern: &str| Conditions::new(pattern.into(), ".*".into()).unwrap().matches(&p);
+            assert!(matches(r"^a\.[b.]$") && !matches("x.a"));
         }
     }
 
@@ -595,7 +582,11 @@ mod tests {
         let mut wrong = vec![];
         for case in recorded["patterns"].as_array().unwrap() {
             let pattern = case["pattern"].as_str().unwrap();
-            let conditions = Conditions::new(pattern.into(), ".*".into());
+            let Ok(conditions) = Conditions::new(pattern.into(), ".*".into()) else {
+                // JavaScript refuses these as well.
+                assert!(["(", "[z"].contains(&pattern), "{pattern}");
+                continue;
+            };
             for (content, hit) in recorded["contents"]
                 .as_array()
                 .unwrap()

@@ -3,9 +3,9 @@ use super::{refused, session_ended, Bank, GateContext, LoginRefused};
 use crate::{
     browser::{wait, Tab},
     http,
-    types::{integer, parse_vn, vn_now, GateType, Payment},
+    types::{integer, parse_vn, readable, vn_now, GateType, Payment},
 };
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use async_trait::async_trait;
 use chrono::Days;
 use serde_json::{json, Value};
@@ -114,7 +114,9 @@ fn login_session(data: &Value) -> Result<(String, String)> {
         (Some(session), Some(device)) if !session.is_empty() && !device.is_empty() => {
             Ok((session.into(), device.into()))
         }
-        _ => bail!("MBBank login response is missing session information"),
+        _ => Err(refused(
+            "MBBank login response is missing session information".into(),
+        )),
     }
 }
 
@@ -135,9 +137,9 @@ fn payments(data: &Value) -> Result<Vec<Payment>> {
             Some(Payment {
                 transaction_id: format!("mbbank-{}", row["refNo"].as_str().filter(|s| !s.is_empty())?),
                 amount: integer(&row["creditAmount"])?,
-                content: row["description"].as_str()?.into(),
-                date: parse_vn(row["transactionDate"].as_str()?, "%d/%m/%Y %H:%M:%S")?,
+                content: row["description"].as_str().unwrap_or_default().into(),
                 account_receiver: row["accountNo"].as_str()?.into(),
+                date: readable(parse_vn(row["transactionDate"].as_str()?, "%d/%m/%Y %H:%M:%S"))?,
                 gate: GateType::Mbbank,
             })
         })
@@ -180,7 +182,8 @@ impl Bank for MbBank {
                         self.session = None;
                         return Err(refusal);
                     }
-                    _ => {}
+                    Err(error) => tracing::error!("MBBank could not log in again: {error}"),
+                    Ok(()) => {}
                 }
             }
         }
@@ -231,8 +234,13 @@ mod tests {
             let err = login_session(&json!({"result":{"ok":false,"responseCode":"GW1","message":msg}}))
                 .unwrap_err();
             assert_eq!(err.to_string(), "MBBank login failed (GW1): Invalid captcha");
+            // A captcha that was read wrong is worth another try.
+            assert!(!err.is::<LoginRefused>());
         }
-        assert!(login_session(&json!({"result":{"ok":true},"sessionId":"s"})).is_err());
+        let wrong = json!({"result":{"ok":false,"responseCode":"GW21","message":"Sai mật khẩu"}});
+        assert!(login_session(&wrong).unwrap_err().is::<LoginRefused>());
+        let incomplete = login_session(&json!({"result":{"ok":true},"sessionId":"s"}));
+        assert!(incomplete.unwrap_err().is::<LoginRefused>());
         assert!(payments(&json!({})).is_err());
         assert!(payments(&json!({"result":{"ok":true}})).unwrap().is_empty());
     }

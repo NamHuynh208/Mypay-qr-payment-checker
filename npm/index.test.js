@@ -69,6 +69,33 @@ test('remembers transfers through a store, in the format of the old version', as
   await second.simulatePayment({ amount: 2000, content: 'b' });
   await second.stop();
   assert.equal(JSON.parse(data.get('payments')).length, 2);
+
+  // Banks use a reference again after months, so the ids of old transfers stay as they are.
+  const days = (count) => new Date(Date.now() - count * 864e5).toISOString();
+  const known = [
+    { ...saved, transaction_id: 'X#20260101-5', amount: 5, date: days(30) },
+    { ...saved, transaction_id: 'X', date: days(120) },
+  ];
+  data.set('payments', JSON.stringify(known));
+  const third = await start({ store });
+  await third.simulatePayment({ amount: 3000, content: 'c' });
+  await third.stop();
+  const ids = JSON.parse(data.get('payments')).map((payment) => payment.transaction_id);
+  assert.deepEqual(ids.slice(1), ['X#20260101-5', 'X']);
+});
+
+test('stores a transfer only after it was reported', async () => {
+  const steps = [];
+  const mypay = await start({
+    onPayment: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      steps.push('reported');
+    },
+    store: { get: async () => null, set: async (_, value) => steps.push(JSON.parse(value).length) },
+  });
+  await mypay.simulatePayment({ amount: 1000, content: 'a' });
+  await mypay.stop();
+  assert.deepEqual(steps, ['reported', 1]);
 });
 
 test('survives a failing onPayment and a failing store', async (t) => {

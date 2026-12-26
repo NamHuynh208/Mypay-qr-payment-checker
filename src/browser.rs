@@ -549,7 +549,7 @@ impl Tab {
                 while let Some(event) = responses.next().await {
                     let response = &event.response;
                     if path == "/getCaptchaImage"
-                        && event.r#type == network::ResourceType::Document
+                        && (event.r#type == network::ResourceType::Document || response.url.contains(path))
                         && response.status == 403
                     {
                         bail!("MBBank rejected the browser with HTTP 403");

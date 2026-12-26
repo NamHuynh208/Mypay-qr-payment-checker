@@ -68,7 +68,7 @@
     "amount": {
      "type": "integer",
      "minimum": 2000,
-     "maximum": 9007199254740991,
+     "maximum": 9999999999999,
      "description": "Amount in VND"
     },
     "gatewayName": {

@@ -2,7 +2,7 @@ use super::{
     config::DEFAULT_VCB_USER_AGENT, refused, session_ended, vcb_captcha, vcb_crypto, Bank, GateContext,
 };
 use crate::http::{self, Client};
-use crate::types::{integer, parse_vn, parse_vnd, vn_now, GateType, Payment};
+use crate::types::{integer, parse_vn, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use chrono::Duration;
@@ -302,7 +302,7 @@ fn payment(row: &Value, account: &str) -> Option<Payment> {
         transaction_id: format!("vcbbank-{reference}"),
         content: row["Description"].as_str().unwrap_or_default().into(),
         amount: parse_vnd(row["Amount"].as_str()?)?,
-        date: parse_vn(&format!("{date} {time}"), "%Y-%m-%d %H%M%S")?,
+        date: readable(parse_vn(&format!("{date} {time}"), "%Y-%m-%d %H%M%S"))?,
         gate: GateType::Vcbbank,
         account_receiver: account.into(),
     })

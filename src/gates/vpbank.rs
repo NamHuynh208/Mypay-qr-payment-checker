@@ -1,6 +1,6 @@
 use super::{refused, Bank, GateContext};
 use crate::http;
-use crate::types::{js_string, parse_vn_strict, parse_vnd, GateType, Payment};
+use crate::types::{js_string, parse_vn_strict, parse_vnd, readable, GateType, Payment};
 use anyhow::{bail, Result};
 use async_trait::async_trait;
 use fancy_regex::Regex;
@@ -132,17 +132,17 @@ fn parse_item(item: &str, own_account: &str) -> Option<Payment> {
     let account = parts.next()?.trim();
     let amount = AMOUNT.captures(parts.next()?.trim()).ok()??;
     let content = parts.nth(1).unwrap_or_default().trim();
-    let date = parse_vn_strict(time.trim(), "%d/%m/%Y %H:%M:%S")
-        .or_else(|| parse_vn_strict(&format!("{}:00", time.trim()), "%d/%m/%Y %H:%M:%S"))?;
     let is_number = !account.is_empty() && account.bytes().all(|byte| byte.is_ascii_digit());
     if is_number && account != own_account {
         return None;
     }
+    let date = parse_vn_strict(time.trim(), "%d/%m/%Y %H:%M:%S")
+        .or_else(|| parse_vn_strict(&format!("{}:00", time.trim()), "%d/%m/%Y %H:%M:%S"));
     Some(Payment {
         transaction_id: format!("vpbank-{}", hex::encode(Sha256::digest(item))),
         amount: parse_vnd(&js_string(&amount[1].into()))?,
         content: content.into(),
-        date,
+        date: readable(date)?,
         gate: GateType::Vpbank,
         account_receiver: own_account.into(),
     })

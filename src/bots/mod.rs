@@ -12,18 +12,25 @@ use crate::payments::Payments;
 use crate::settings::{random_hex, same_secret, Settings};
 use crate::types::{vn_day_start, vn_now, vn_zone, GateType, Payment};
 use crate::webhooks::Conditions;
-use chrono::{TimeDelta, Timelike, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Timelike, Utc};
 use mail::Mailbox;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::Duration;
-use text::{gate_state, summary, Language, PaymentText};
+use text::{gate_state, one_line, shorten, summary, Language, PaymentText};
 use tokio::time::sleep;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 const LINK_LIFETIME: Duration = Duration::from_secs(15 * 60);
+/// Minutes until an alert or report that could not be sent is tried again.
+const RETRIES: [u64; 4] = [1, 5, 15, 45];
+/// The longest messages. The description stands in a payment message twice, on Discord with a
+/// backslash in front of many characters.
+const TELEGRAM_LIMIT: usize = 4096;
+const DISCORD_LIMIT: usize = 2000;
+const DESCRIPTION_LIMIT: usize = 400;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "UPPERCASE")]
@@ -120,6 +127,12 @@ impl BotConfig {
             _ => return Ok(()),
         };
         Err(AppError::bad_request(missing))
+    }
+
+    /// Whether this chat may know about a payment.
+    fn covers(&self, payment: &Payment) -> bool {
+        self.min_amount.is_none_or(|least| payment.amount >= least)
+            && self.conditions.as_ref().is_none_or(|c| c.matches(payment))
     }
 
     fn info(&self) -> BotInfo {
@@ -252,6 +265,8 @@ pub struct Bots {
     app: OnceLock<(Weak<GateManager>, Arc<Payments>)>,
     listeners: Mutex<HashMap<String, Listener>>,
     link: Mutex<Option<Link>>,
+    /// The newest alert of each gateway. An older one that still waits is no longer true.
+    alerts: Mutex<HashMap<String, Arc<()>>>,
 }
 
 impl Bots {
@@ -269,6 +284,7 @@ impl Bots {
             app: OnceLock::new(),
             listeners: Mutex::default(),
             link: Mutex::default(),
+            alerts: Mutex::default(),
         })
     }
 
@@ -284,7 +300,7 @@ impl Bots {
                 .unwrap_or("?")
                 .to_owned();
             let invalid = || {
-                AppError::internal(format!("config.yml is invalid: bots.{name} needs type TELEGRAM, DISCORD or EMAIL, token, chat_chanel_id (or mail) and valid conditions"))
+                AppError::internal(format!("config.yml is invalid: bots.{name} needs type TELEGRAM, DISCORD or EMAIL, token, chat_chanel_id (or mail) and conditions with valid regexes"))
             };
             if entry.get("conditions").is_some_and(|c| !c.is_mapping()) {
                 return Err(invalid());
@@ -311,11 +327,12 @@ impl Bots {
         self.listen();
         let bots = self.clone();
         tokio::spawn(async move {
-            let mut hour = vn_now().hour();
+            let mut last = vn_now();
             loop {
                 // Looks at the clock every minute: a computer may sleep in between.
                 sleep(Duration::from_secs(60)).await;
-                if std::mem::replace(&mut hour, vn_now().hour()) != hour {
+                let now = vn_now();
+                for hour in hours_since(std::mem::replace(&mut last, now), now) {
                     bots.report(hour);
                 }
             }
@@ -361,6 +378,11 @@ impl Bots {
                 if let Some(chat) = filled(&input.chat_id) {
                     if chat != bot.chat_chanel_id {
                         bot.chat_name = None;
+                        // Whoever connects the new chat takes over. A channel has a name but does
+                        // not tell who that was.
+                        if filled(&input.admin_id).or(filled(&input.chat_name)).is_some() {
+                            bot.admin_ids.clear();
+                        }
                     }
                     bot.chat_chanel_id = chat;
                 }
@@ -378,14 +400,23 @@ impl Bots {
                 }
             }
             Platform::Email => {
-                if let Some(address) = filled(&input.address) {
+                let known = || bot.mail.as_ref().map(|mail| mail.address.clone());
+                if let Some(address) = filled(&input.address).or_else(known) {
                     let password = filled(&input.token);
                     let old = bot.mail.take();
                     let moved = old.as_ref().is_none_or(|old| old.address != address);
-                    let (host, port) = match (filled(&input.host), &old) {
-                        (Some(host), _) => (host.to_ascii_lowercase(), input.port.unwrap_or(465)),
-                        (None, Some(old)) if !moved => (old.host.clone(), old.port),
-                        _ => mail::find_server(&mail::domain_of(&address)).await?,
+                    let host = filled(&input.host).map(|host| host.to_ascii_lowercase());
+                    let (host, port) = match (host, &old) {
+                        (host, Some(old))
+                            if !moved
+                                && host
+                                    .as_ref()
+                                    .is_none_or(|host| host.eq_ignore_ascii_case(&old.host)) =>
+                        {
+                            (old.host.clone(), input.port.unwrap_or(old.port))
+                        }
+                        (Some(host), _) => (host, input.port.unwrap_or(465)),
+                        (None, _) => mail::find_server(&mail::domain_of(&address)).await?,
                     };
                     let same_address = old.as_ref().filter(|_| !moved);
                     let mut to: Vec<String> = match (&input.to, same_address) {
@@ -461,13 +492,16 @@ impl Bots {
     }
 
     fn new_name(&self, wanted: Option<&str>, platform: Platform) -> Result<String> {
-        let items = self.items.read().unwrap();
-        let taken = |name: &str| items.iter().any(|bot| bot.name == name);
+        let taken =
+            |name: &str| -> Result<bool> { Ok(self.get(name).is_ok() || self.config.has("bots", name)?) };
         let wanted = wanted.unwrap_or_default().trim();
         if wanted.is_empty() {
             let kind = format!("{platform:?}").to_lowercase();
-            let mut names = (1..).map(|n| format!("{kind}_{n}"));
-            return Ok(names.find(|name| !taken(name)).expect("endless"));
+            let mut number = 1;
+            while taken(&format!("{kind}_{number}"))? {
+                number += 1;
+            }
+            return Ok(format!("{kind}_{number}"));
         }
         let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
         if !(3..=50).contains(&wanted.len()) || !wanted.chars().all(allowed) {
@@ -475,7 +509,7 @@ impl Bots {
                 "The name must be 3-50 letters, digits, hyphens or underscores",
             ));
         }
-        if taken(wanted) {
+        if taken(wanted)? {
             return Err(AppError::bad_request("This name is already used"));
         }
         Ok(wanted.to_owned())
@@ -556,6 +590,8 @@ impl Bots {
         if self.app.get().is_none() {
             return;
         }
+        // Before the bots are read, or an older list could win over a newer one.
+        let mut listeners = self.listeners.lock().unwrap();
         let mut tokens: HashSet<String> = self
             .all()
             .iter()
@@ -563,7 +599,6 @@ impl Bots {
             .map(|bot| bot.token.clone())
             .collect();
         tokens.extend(self.link.lock().unwrap().iter().map(|link| link.token.clone()));
-        let mut listeners = self.listeners.lock().unwrap();
         listeners.retain(|token, _| tokens.remove(token));
         for token in tokens {
             let (secret, stop) = (random_hex(16), CancellationToken::new());
@@ -665,16 +700,17 @@ impl Bots {
         else {
             return;
         };
-        // A post in a channel has no author.
-        let user_id = id("/from/id");
+        // A post in a channel has no author. Anonymous administrators of every group in the world
+        // write with the same id, and so do channels that write in a group.
+        let user_id = id("/from/id").filter(|_| message.get("sender_chat").is_none());
         let Some(reply) = self
             .link_chat(token, text, &chat_id, user_id.clone(), message)
-            .or_else(|| self.command(token, text, &chat_id, user_id?))
+            .or_else(|| self.command(token, text, &chat_id, user_id.as_deref()))
         else {
             return;
         };
         let (bots, token) = (self.clone(), token.to_owned());
-        let body = json!({"chat_id": message["chat"]["id"], "text": reply});
+        let body = json!({"chat_id": message["chat"]["id"], "text": shorten(&reply, TELEGRAM_LIMIT)});
         tokio::spawn(async move {
             if let Err(e) = bots.api.telegram(&token, "sendMessage", body).await {
                 tracing::error!("Could not reply on Telegram: {e}");
@@ -693,9 +729,10 @@ impl Bots {
     ) -> Option<String> {
         let mut link = self.link.lock().unwrap();
         let code = text.split_whitespace().last()?;
+        // Once only: everybody in the group can read the code.
         let link = link
             .as_mut()
-            .filter(|link| link.token == token && link.code == code)?;
+            .filter(|link| link.token == token && link.code == code && link.chat.is_none())?;
         let name = ["title", "first_name", "username"]
             .iter()
             .find_map(|key| message["chat"][key].as_str());
@@ -710,31 +747,45 @@ impl Bots {
         )
     }
 
-    fn command(self: &Arc<Self>, token: &str, text: &str, chat_id: &str, user_id: String) -> Option<String> {
+    fn command(
+        self: &Arc<Self>,
+        token: &str,
+        text: &str,
+        chat_id: &str,
+        user_id: Option<&str>,
+    ) -> Option<String> {
         let bots = self.all();
         let bots: Vec<_> = bots
             .iter()
+            .map(|bot| &**bot)
             .filter(|bot| bot.platform == Platform::Telegram && bot.token == token)
             .collect();
-        let is_admin = |bot: &BotConfig| bot.admin_ids.iter().any(|id| id.0 == user_id);
-        let bot = bots
+        let is_admin = |bot: &BotConfig| bot.admin_ids.iter().any(|id| Some(&id.0[..]) == user_id);
+        // One chat can have several entries, such as one for each account.
+        let in_chat = |bot: &BotConfig| bot.chat_chanel_id == chat_id;
+        let is_here = bots.iter().any(|bot| in_chat(bot));
+        let entries: Vec<&BotConfig> = bots
             .iter()
-            .find(|bot| bot.chat_chanel_id == chat_id)
-            .or_else(|| bots.iter().find(|bot| is_admin(bot)))
-            .or(bots.first())?;
-        let admin = is_admin(bot);
-        // Whoever is in the chat already sees every payment.
-        let member = admin || bot.chat_chanel_id == chat_id;
+            .copied()
+            .filter(|bot| if is_here { in_chat(bot) } else { is_admin(bot) })
+            .collect();
+        let language = entries.first().or(bots.first())?.language;
+        let admin = entries.iter().any(|bot| is_admin(bot));
+        let member = !entries.is_empty();
+        // Whoever is in the chat already sees these payments.
+        let shown: Vec<_> = entries.iter().filter(|bot| admin || bot.payments).collect();
+        let sees_payments = !shown.is_empty();
+        let covers = |payment: &Payment| shown.iter().any(|bot| bot.covers(payment));
         let (gates, payments) = self.app.get()?;
         let gates = gates.upgrade()?;
-        let say = |english: &str, values: &[&str]| bot.language.t(english, values);
+        let say = |english: &str, values: &[&str]| language.t(english, values);
 
         let mut words = text.split_whitespace();
         // Groups write "/today@name_of_the_bot".
         let command = words.next()?.split('@').next()?.to_ascii_lowercase();
         Some(match &command[..] {
             "/chatid" => say("Your chat id: {}", &[chat_id]),
-            "/userid" => say("Your user id: {}", &[&user_id]),
+            "/userid" => say("Your user id: {}", &[user_id?]),
             "/stopcron" | "/pause" if admin => {
                 let minutes = words.next().and_then(parse_minutes).unwrap_or(5);
                 gates.stop_all_cron(minutes);
@@ -744,35 +795,54 @@ impl Bots {
                 gates.start_all_cron();
                 say("Scans are running again", &[])
             }
-            "/today" if member => self.summary_of(bot.language, 1).ok()?,
-            "/week" if member => self.summary_of(bot.language, 7).ok()?,
-            "/latest" if member => {
-                let payments = payments.list();
-                if payments.is_empty() {
+            "/stopcron" | "/pause" | "/startcron" | "/resume" if member => {
+                say("Only who connected this chat can do this.", &[])
+            }
+            "/today" if sees_payments => self.summary_of(language, covers, vn_now().date_naive(), 1).ok()?,
+            "/week" if sees_payments => self.summary_of(language, covers, vn_now().date_naive(), 7).ok()?,
+            "/latest" if sees_payments => {
+                let mut latest = payments.list();
+                latest.retain(covers);
+                if latest.len() < 5 {
+                    // They may be older than those in memory.
+                    latest = payments
+                        .between(DateTime::UNIX_EPOCH..Utc::now() + TimeDelta::days(1))
+                        .ok()?;
+                    latest.retain(covers);
+                }
+                if latest.is_empty() {
                     return Some(say("No transactions yet.", &[]));
                 }
-                let lines = payments.iter().take(5).map(|payment| {
+                let lines = latest.iter().take(5).map(|payment| {
                     let date = payment.date.with_timezone(&vn_zone()).format("%H:%M %d/%m");
                     format!(
                         "{date}  +{} · {}\n{}",
-                        bot.language.money(payment.amount),
+                        language.money(payment.amount),
                         payment.gate.bank().1,
-                        payment.content
+                        shorten(&one_line(&payment.content), DESCRIPTION_LIMIT)
                     )
                 });
                 lines.collect::<Vec<_>>().join("\n\n")
             }
+            "/today" | "/week" | "/latest" if member => {
+                say("This chat gets no messages about transactions.", &[])
+            }
             "/banks" if member => {
-                let lines = gates.targets().into_iter().map(|target| {
+                let mut targets = gates.targets();
+                targets.retain(|target| {
+                    let mut conditions = entries.iter().map(|bot| bot.conditions.as_ref());
+                    conditions.any(|c| c.is_none_or(|c| c.matches_account(&target.account_no)))
+                });
+                let lines = targets.into_iter().map(|target| {
                     let status = gates.status(&target.gateway_name);
                     let mut line = format!(
                         "{} · {} {}",
-                        gate_state(bot.language, status.state),
+                        gate_state(language, status.state),
                         target.bank_name,
                         target.account_no
                     );
                     if let Some(message) = status.message {
-                        line.push_str(&format!("\n{}", say(&message, &[])));
+                        line.push_str(&format!("\n{}", language.message(&message)));
                     }
                     line
                 });
@@ -805,29 +875,39 @@ impl Bots {
         }
     }
 
-    fn summary_of(&self, language: Language, days: i64) -> anyhow::Result<String> {
+    /// The transfers a chat may know about, in the days up to `last`.
+    fn summary_of(
+        &self,
+        language: Language,
+        covers: impl Fn(&Payment) -> bool,
+        last: NaiveDate,
+        days: i64,
+    ) -> anyhow::Result<String> {
         let (_, payments) = self
             .app
             .get()
             .ok_or_else(|| anyhow::anyhow!("Bots have not started"))?;
-        let today = vn_now().date_naive();
-        let first = today - TimeDelta::days(days - 1);
-        let range = vn_day_start(first)..vn_day_start(today + TimeDelta::days(1));
+        let first = last - TimeDelta::days(days - 1);
+        let range = vn_day_start(first)..vn_day_start(last + TimeDelta::days(1));
+        let date = last.format("%d/%m/%Y").to_string();
         let title = match days {
-            1 => language.t("Today, {}", &[&today.format("%d/%m/%Y").to_string()]),
+            1 if last == vn_now().date_naive() => language.t("Today, {}", &[&date]),
+            1 => date,
             _ => language.t("Last {} days", &[&days.to_string()]),
         };
         let mut payments = payments.between(range)?;
         // Fake money is no income.
-        payments.retain(|payment| payment.gate != GateType::Test);
+        payments.retain(|payment| payment.gate != GateType::Test && covers(payment));
         Ok(summary(language, &title, &payments))
     }
 
-    fn report(self: &Arc<Self>, hour: u32) {
+    /// The report of the day that is ending; at midnight that is the day before.
+    fn report(self: &Arc<Self>, time: DateTime<FixedOffset>) {
+        let day = (time - TimeDelta::hours(1)).date_naive();
         for bot in self.all() {
-            if bot.report_hour == Some(hour) {
-                match self.summary_of(bot.language, 1) {
-                    Ok(text) => self.tell(bot, text),
+            if bot.report_hour == Some(time.hour()) {
+                match self.summary_of(bot.language, |payment| bot.covers(payment), day, 1) {
+                    Ok(text) => self.tell(bot, text, || true),
                     Err(error) => tracing::error!("Could not write the daily report: {error}"),
                 }
             }
@@ -835,23 +915,42 @@ impl Bots {
     }
 
     /// Tells every bot that wants to know about the banks.
-    pub fn alert(self: &Arc<Self>, english: &str, values: &[&str]) {
+    pub fn alert(self: &Arc<Self>, english: &str, gateway: &str, reason: &str) {
+        let this = Arc::new(());
+        self.alerts.lock().unwrap().insert(gateway.into(), this.clone());
         for bot in self.all() {
             if bot.alerts {
-                // Reasons are written in English, like every message of the server.
-                let values: Vec<String> = values.iter().map(|value| bot.language.t(value, &[])).collect();
-                let values: Vec<&str> = values.iter().map(String::as_str).collect();
-                let text = bot.language.t(english, &values);
-                self.tell(bot, text);
+                let reason = bot.language.message(&one_line(reason));
+                let text = bot.language.t(english, &[gateway, &reason]);
+                let (bots, gateway, this) = (self.clone(), gateway.to_owned(), this.clone());
+                self.tell(bot, text, move || {
+                    Arc::ptr_eq(&bots.alerts.lock().unwrap()[&gateway], &this)
+                });
             }
         }
     }
 
-    fn tell(self: &Arc<Self>, bot: Arc<BotConfig>, text: String) {
+    /// Sends a text, again and again while it is still true.
+    fn tell(
+        self: &Arc<Self>,
+        bot: Arc<BotConfig>,
+        text: String,
+        is_true: impl Fn() -> bool + Send + 'static,
+    ) {
         let bots = self.clone();
+        let entry = |bot: &BotConfig| serde_norway::to_value(bot).ok();
         tokio::spawn(async move {
-            if let Err(e) = bots.send(&bot, &text).await {
+            for minutes in RETRIES.into_iter().map(Some).chain([None]) {
+                let Err(e) = bots.send(&bot, &text).await else {
+                    return;
+                };
                 tracing::error!("[{}] Could not send the notification: {e}", bot.name);
+                let Some(minutes) = minutes else { return };
+                sleep(Duration::from_secs(minutes * 60)).await;
+                // Changed or turned off meanwhile.
+                if !is_true() || !bots.all().iter().any(|known| entry(known) == entry(&bot)) {
+                    return;
+                }
             }
         });
     }
@@ -859,11 +958,7 @@ impl Bots {
     pub fn jobs_for(&self, payment: &Payment) -> Vec<NewJob> {
         self.all()
             .iter()
-            .filter(|bot| {
-                bot.payments
-                    && bot.min_amount.is_none_or(|least| payment.amount >= least)
-                    && bot.conditions.as_ref().is_none_or(|c| c.matches(payment))
-            })
+            .filter(|bot| bot.payments && bot.covers(payment))
             .map(|bot| NewJob {
                 kind: JobKind::Bot,
                 target: bot.name.clone(),
@@ -874,12 +969,17 @@ impl Bots {
 
     /// One delivery attempt of a payment message.
     pub async fn deliver(&self, name: &str, payment: &Payment) -> Result<()> {
-        self.send_payment(&*self.get(name)?, payment).await
+        let bot = self.get(name)?;
+        if !bot.enabled {
+            // Tried again, because it may be on again soon.
+            return Err(AppError::internal("This bot is turned off"));
+        }
+        self.send_payment(&bot, payment).await
     }
 
     async fn send_payment(&self, bot: &BotConfig, payment: &Payment) -> Result<()> {
         let parts = PaymentText::new(bot.language, payment);
-        let content = &payment.content;
+        let content = &shorten(&one_line(&payment.content), DESCRIPTION_LIMIT);
         let label = |english| bot.language.t(english, &[]);
         match bot.platform {
             Platform::Telegram => {
@@ -916,12 +1016,12 @@ impl Bots {
     async fn send(&self, bot: &BotConfig, text: &str) -> Result<()> {
         match bot.platform {
             Platform::Telegram => {
-                let body = json!({"chat_id": bot.chat_chanel_id, "text": text});
+                let body = json!({"chat_id": bot.chat_chanel_id, "text": shorten(text, TELEGRAM_LIMIT)});
                 let answer = self.api.telegram(&bot.token, "sendMessage", body).await;
                 answer.map(drop)
             }
             Platform::Discord => {
-                let body = json!({ "content": discord_text(text) });
+                let body = json!({ "content": shorten(&discord_text(text), DISCORD_LIMIT) });
                 self.api.discord(bot, body).await
             }
             Platform::Email => {
@@ -941,6 +1041,20 @@ const COMMANDS: [(&str, &str); 6] = [
     ("pause", "Pause the scans for some minutes"),
     ("resume", "Resume the scans"),
 ];
+
+/// The hours that have begun since `last`, newest first and each of the day once at most.
+fn hours_since(
+    last: DateTime<FixedOffset>,
+    now: DateTime<FixedOffset>,
+) -> impl Iterator<Item = DateTime<FixedOffset>> {
+    // The zone of Vietnam is a whole number of hours away.
+    let hour = |time: DateTime<FixedOffset>| time.timestamp().div_euclid(3600);
+    (hour(last) + 1..=hour(now))
+        .rev()
+        .take(24)
+        .filter_map(|hour| DateTime::from_timestamp(hour * 3600, 0))
+        .map(|time| time.with_timezone(&vn_zone()))
+}
 
 fn no_mailbox() -> AppError {
     AppError::internal("Enter the email address")
@@ -1037,9 +1151,13 @@ impl Api {
             401 | 404 => return Err(AppError::internal("Telegram does not accept this bot token")),
             403 => return Err(AppError::internal("The bot was blocked or removed from the chat")),
             400 if method == "sendMessage" => {
-                return Err(AppError::internal(
-                    "Telegram did not find this chat. Open the bot and press Start first",
-                ))
+                let answer: Value = response.json().await.unwrap_or_default();
+                let moved = answer["parameters"].get("migrate_to_chat_id").is_some();
+                return Err(AppError::internal(if moved {
+                    "This Telegram group has a new chat id. Connect it again"
+                } else {
+                    "Telegram did not find this chat. Open the bot and press Start first"
+                }));
             }
             409 => {
                 return Err(AppError::internal(
@@ -1125,6 +1243,7 @@ mod tests {
             "type: TELEGRAM",
             "type: DISCORD, chat_chanel_id: 123, admin_ids: [true]",
             "type: TELEGRAM, chat_chanel_id: 123, conditions: {}",
+            "type: TELEGRAM, chat_chanel_id: 123, conditions: {content_regex: '(', account_regex: x}",
             "type: TELEGRAM, chat_chanel_id: 123, report_hour: 24",
             "type: EMAIL",
             "type: EMAIL, mail: {address: 'a@b.test', host: smtp.b.test, port: 465, to: []}",
@@ -1213,7 +1332,20 @@ mod tests {
         );
         p.content = "unrelated".into();
         assert_eq!(bots.jobs_for(&p).len(), 1);
-        bots.alert("✅ Gateway {} works again", &["gate_1"]);
+        // A long description still fits, even if every character needs a backslash.
+        p.content = "*".repeat(3000);
+        bots.deliver("disc", &p).await.unwrap();
+        let body = rx.recv().await.unwrap().body;
+        assert!(body["content"].as_str().unwrap().chars().count() <= DISCORD_LIMIT);
+        assert!(
+            body["embeds"][0]["fields"][2]["value"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count()
+                <= 1024
+        );
+        bots.alert("✅ Gateway {} works again", "gate_1", "");
         for _ in 0..2 {
             let body = rx.recv().await.unwrap().body;
             assert_eq!(
@@ -1227,6 +1359,110 @@ mod tests {
         }
         let error = bots.send(&bots.get("tele").unwrap(), "fail").await.unwrap_err();
         assert!(!error.message.contains("secret"));
+        rx.recv().await.unwrap();
+
+        // An alert that did not arrive is sent again, until the bot is turned off.
+        let start = tokio::time::Instant::now();
+        bots.save(input(json!({"alerts":false})), Some("disc"))
+            .await
+            .unwrap();
+        bots.alert("fail", "gate_1", "");
+        bots.alert("fail", "gate_2", "");
+        for minutes in [0, 0, 1, 1] {
+            assert_eq!(rx.recv().await.unwrap().body["text"], "fail");
+            assert_eq!(start.elapsed().as_secs() / 60, minutes);
+        }
+        // Another bot changes, and the first gateway works again: its old alert is no longer true.
+        bots.save(input(json!({"language":"vi"})), Some("disc"))
+            .await
+            .unwrap();
+        bots.alert("✅ Gateway {} works again", "gate_1", "");
+        assert_ne!(rx.recv().await.unwrap().body["text"], "fail");
+        assert_eq!(rx.recv().await.unwrap().body["text"], "fail");
+        assert_eq!(start.elapsed().as_secs() / 60, 6);
+        bots.save(input(json!({"enabled":false})), Some("tele"))
+            .await
+            .unwrap();
+        assert!(bots.deliver("tele", &p).await.is_err());
+        sleep(Duration::from_secs(3600)).await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn every_hour_of_the_day_is_reported_once_even_after_sleeping() {
+        let time = |text: &str| text.parse::<DateTime<FixedOffset>>().unwrap();
+        let hours = |last: &str, now: &str| {
+            hours_since(time(last), time(now))
+                .map(|hour| hour.format("%d %H").to_string())
+                .collect::<Vec<_>>()
+        };
+        let evening = "2026-05-01T20:59:30+07:00";
+        assert!(hours(evening, "2026-05-01T20:59:59+07:00").is_empty());
+        assert_eq!(hours(evening, "2026-05-01T21:00:29+07:00"), ["01 21"]);
+        assert_eq!(
+            hours(evening, "2026-05-02T00:10:00+07:00"),
+            ["02 00", "01 23", "01 22", "01 21"]
+        );
+        assert_eq!(hours(evening, "2026-05-09T08:00:00+07:00").len(), 24);
+        assert!(hours(evening, "2026-04-01T00:00:00+07:00").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_sees_only_the_payments_it_is_told_about() {
+        let (bots, _rx) = setup(true).await;
+        let (gates, store) = (gates(), payments());
+        let payment = |id: &str, content: &str, account: &str| Payment {
+            transaction_id: id.into(),
+            content: content.into(),
+            amount: 1000,
+            date: Utc::now(),
+            gate: GateType::Mbbank,
+            account_receiver: account.into(),
+        };
+        let both = [payment("1", "PAY1", "1"), payment("2", "other\nline", "2")];
+        store.add(&both, |_| vec![]).unwrap();
+        bots.app.set((Arc::downgrade(&gates), store)).ok().unwrap();
+        let ask = |text: &str, chat: &str, user| bots.command("secret", text, chat, user);
+        let latest = ask("/latest", "-123", Some("5")).unwrap();
+        assert!(latest.contains("PAY1") && !latest.contains("other"), "{latest}");
+        let today = vn_now().date_naive();
+        let sum = |name: &str, day| {
+            let bot = bots.get(name).unwrap();
+            bots.summary_of(Language::En, |payment| bot.covers(payment), day, 1)
+                .unwrap()
+        };
+        assert!(sum("tele", today).contains("1 transfers"));
+        assert!(sum("disc", today).contains("2 transfers"));
+        let yesterday = today - TimeDelta::days(1);
+        assert!(sum("disc", yesterday).starts_with(&format!("📊 {}\n", yesterday.format("%d/%m/%Y"))));
+
+        // Only alerts go to this chat, so it may not ask for payments either.
+        let edit = json!({"payments":false});
+        bots.save(input(edit), Some("tele")).await.unwrap();
+        assert!(ask("/latest", "-123", Some("5"))
+            .unwrap()
+            .contains("no messages about"));
+        assert!(ask("/latest", "-123", Some("123")).unwrap().contains("PAY1"));
+        assert!(ask("/pause", "-123", Some("5"))
+            .unwrap()
+            .contains("Only who connected"));
+        assert!(ask("/latest", "-9", Some("5")).is_none());
+        assert!(ask("/help", "-123", None).is_some());
+        assert!(ask("/userid", "-123", None).is_none());
+
+        // Another entry for the same chat, for payments with another description.
+        let add = json!({"type":"TELEGRAM","token":TOKEN,"chatId":"-123","contentRegex":"^other"});
+        let name = bots.save(input(add), None).await.unwrap().name;
+        let mut items = bots.items.write().unwrap();
+        let entry = items.iter_mut().find(|bot| bot.name == name).unwrap();
+        Arc::make_mut(entry).token = "secret".into();
+        drop(items);
+        let latest = ask("/latest", "-123", Some("5")).unwrap();
+        assert!(
+            latest.contains("other line") && !latest.contains("PAY1"),
+            "{latest}"
+        );
+        assert!(ask("/week", "-123", Some("5")).unwrap().contains("1 transfers"));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1246,6 +1482,10 @@ mod tests {
         bots.telegram_update("secret", secret, &message(999, "/stopCron"));
         // Only the chat itself and its owner may read payments.
         bots.telegram_update("secret", secret, &message(999, "/today"));
+        // Telegram gives every anonymous administrator the same id.
+        let mut anonymous = message(123, "/stopCron");
+        anonymous["message"]["sender_chat"] = json!({"id":42});
+        bots.telegram_update("secret", secret, &anonymous);
         for (user, cmd, reply) in [
             (999, "/chatid", "Your chat id: 42"),
             (999, "/userid", "Your user id: 999"),
@@ -1340,6 +1580,10 @@ mod tests {
             .contains("Đã kết nối"));
         let chat = bots.link_state(code).unwrap()["chat"].clone();
         assert_eq!(chat, json!({"id":"-7","name":"Shop","adminId":"9"}));
+        // Somebody else in the group cannot use the code again.
+        let update = json!({"message":{"chat":{"id":8},"from":{"id":8},"text":code}});
+        bots.telegram_update(TOKEN, Some(&secret), &update);
+        assert_eq!(bots.link_state(code).unwrap()["chat"], chat);
 
         let new = json!({"type":"TELEGRAM","token":TOKEN,"chatId":"-7","chatName":"Shop","adminId":"9","language":"vi"});
         let info = bots.save(input(new), None).await.unwrap();
@@ -1386,6 +1630,16 @@ mod tests {
         bots.save(input(edit), Some("tele")).await.unwrap();
         let tele = bots.get("tele").unwrap();
         assert_eq!(tele.conditions.as_ref().unwrap().content_regex, "^Pay");
+        for (edit, admins) in [
+            (json!({"chatId":"-123","adminId":"9"}), 3),
+            (json!({"chatId":"-5"}), 3),
+            (json!({"chatId":"-6","adminId":"9"}), 1),
+            // A channel does not tell who connected it.
+            (json!({"chatId":"-7","chatName":"News","adminId":""}), 0),
+        ] {
+            bots.save(input(edit), Some("tele")).await.unwrap();
+            assert_eq!(bots.get("tele").unwrap().admin_ids.len(), admins);
+        }
         // Only the token of a Telegram bot may go to Telegram.
         let link = serde_json::from_value(json!({"name":"disc"})).unwrap();
         let error = bots.start_link(link).await.unwrap_err();
@@ -1416,6 +1670,14 @@ mod tests {
             assert!(error.message.contains(reason), "{}", error.message);
         }
         assert_eq!(bots.list().len(), 2);
+
+        // An entry that is written by hand while Mypay runs stays.
+        let by_hand = json!({"type":"DISCORD","token":"mine","chat_chanel_id":"7"});
+        let by_hand = serde_json::from_value(by_hand).unwrap();
+        bots.config.set("bots", "discord_1", Some(by_hand)).await.unwrap();
+        let new = json!({"type":"DISCORD","discordUrl":url});
+        assert_eq!(bots.save(input(new), None).await.unwrap().name, "discord_2");
+        assert_eq!(bots.get("discord_1").unwrap().token, "mine");
         while let Ok(call) = rx.try_recv() {
             assert!(!call.path.contains("new-token_1"), "{}", call.path);
         }
@@ -1439,6 +1701,13 @@ mod tests {
         let blank = json!({"address":"me@shop.test","to":" "});
         bots.save(input(blank), Some("email_1")).await.unwrap();
         assert_eq!(to(&bots), ["me@shop.test"]);
+        let only = json!({"to":"c@x.test"});
+        bots.save(input(only), Some("email_1")).await.unwrap();
+        assert_eq!(to(&bots), ["c@x.test"]);
+        let known = bots.get("email_1").unwrap().mail.clone().unwrap();
+        let same = json!({"address":"me@shop.test","host":"127.0.0.1"});
+        let same = bots.save(input(same), Some("email_1")).await.unwrap();
+        assert_eq!(same.mail.unwrap().port, known.port);
         let moved = json!({"address":"me@shop.test","host":"evil.test"});
         let error = bots.save(input(moved), Some("email_1")).await.err().unwrap();
         assert!(error.message.contains("password"));

@@ -188,6 +188,14 @@
     "gate": "OCB"
    },
    {
+    "transaction_id": "ocb-O5",
+    "amount": 10000,
+    "content": "MYPAY 1",
+    "date": "2026-10-23T17:00:00.000Z",
+    "account_receiver": "123456789",
+    "gate": "OCB"
+   },
+   {
     "transaction_id": "ocb-O7",
     "amount": 10000,
     "content": "MYPAY 1",
@@ -732,6 +740,7 @@
    }
   ],
   "error": "OCB refused the login: wrong username or password",
+  "refused": true,
   "connected": false
  },
  {

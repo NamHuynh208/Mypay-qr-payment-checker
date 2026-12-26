@@ -250,13 +250,6 @@ fn parse_number(value: &Value) -> Option<f64> {
     }
 }
 
-fn first_raw_date(row: &serde_json::Map<String, Value>) -> Option<&str> {
-    ["transactionDate", "valueDate", "bookingDate"]
-        .into_iter()
-        .filter_map(|key| row.get(key).and_then(Value::as_str))
-        .find(|value| !value.is_empty())
-}
-
 fn map_transactions(rows: &[Value], account_receiver: &str, now: DateTime<FixedOffset>) -> Vec<Payment> {
     rows.iter()
         .filter_map(|item| {
@@ -274,7 +267,8 @@ fn map_transactions(rows: &[Value], account_receiver: &str, now: DateTime<FixedO
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let date = types::bank_date(first_raw_date(row), now);
+            let dates = [&item["transactionDate"], &item["valueDate"], &item["bookingDate"]];
+            let date = types::bank_date(dates, now)?;
             Some(Payment {
                 transaction_id: format!("tpbank-{id}"),
                 amount,
@@ -483,7 +477,7 @@ mod tests {
                     "id": "2",
                     "amount": "10000",
                     "creditDebitIndicator": "CRDT",
-                    "transactionDate": "",
+                    "transactionDate": "not-a-date",
                     "valueDate": "2026-06-12",
                     "bookingDate": "2026-06-09"
                 }),
@@ -500,7 +494,7 @@ mod tests {
                 json!({ "id": "", "creditDebitIndicator": "CRDT", "amount": "10000" }),
                 json!({ "id": "4", "creditDebitIndicator": "CRDT", "amount": "abc" }),
                 json!({ "id": "5", "creditDebitIndicator": "CRDT", "amount": "100.5" }),
-                // bad date falls back to now
+                // Without a readable date it would be a new transfer at every scan.
                 json!({
                     "id": "6",
                     "amount": "5000",
@@ -512,7 +506,7 @@ mod tests {
             now,
         );
 
-        assert_eq!(payments.len(), 3);
+        assert_eq!(payments.len(), 2);
         assert_eq!(payments[0].transaction_id, "tpbank-1");
         assert_eq!(
             payments[0]
@@ -528,9 +522,7 @@ mod tests {
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             "2026-06-11T17:00:00.000Z"
         );
-        assert_eq!(payments[2].transaction_id, "tpbank-6");
-        assert_eq!(payments[2].content, "");
-        assert_eq!(payments[2].date, now.to_utc());
+        assert_eq!(payments[1].content, "");
     }
 
     #[tokio::test]

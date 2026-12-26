@@ -2,7 +2,7 @@ use super::login::{ChallengeKind, Owner, LOGIN_REQUIRED};
 use super::{refused, Bank, GateContext};
 use crate::http;
 use crate::settings::random_hex;
-use crate::types::{js_string, parse_iso, parse_vn_strict, parse_vnd, vn_now, GateType, Payment};
+use crate::types::{js_string, parse_iso, parse_vn_strict, parse_vnd, readable, vn_now, GateType, Payment};
 use anyhow::{bail, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -139,20 +139,20 @@ impl VietinBank {
 
     fn map_transaction(&self, item: &Value, account: &str) -> Option<Payment> {
         let amount = parse_vnd(&js_string(&item["amount"])).filter(|amount| *amount > 0)?;
-        let time = js_string(&item["processDate"]);
-        let time = time.trim();
-        let date = parse_vn_strict(time, "%d-%m-%Y %H:%M:%S")
-            .or_else(|| parse_vn_strict(time, "%d/%m/%Y %H:%M:%S"))
-            .or_else(|| parse_iso(time))?;
         let id = js_string(&item["trxId"]);
         if !js_string(&item["dorC"]).eq_ignore_ascii_case("C") || item["currency"] != "VND" || id.is_empty() {
             return None;
         }
+        let time = js_string(&item["processDate"]);
+        let time = time.trim();
+        let date = parse_vn_strict(time, "%d-%m-%Y %H:%M:%S")
+            .or_else(|| parse_vn_strict(time, "%d/%m/%Y %H:%M:%S"))
+            .or_else(|| parse_iso(time));
         Some(Payment {
             transaction_id: format!("vietinbank-{id}"),
             amount,
             content: js_string(&item["remark"]),
-            date,
+            date: readable(date)?,
             gate: GateType::Vietinbank,
             account_receiver: account.into(),
         })

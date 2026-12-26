@@ -482,7 +482,8 @@
     }
    }
   ],
-  "error": "VCB login failed (20231): Trình duyệt chưa xác thực. VCB has not verified this device_id; get a new one on the VCB website as described in docs/banks.md"
+  "error": "VCB login failed (20231): Trình duyệt chưa xác thực. VCB has not verified this device_id; get a new one on the VCB website as described in docs/banks.md",
+  "refused": true
  },
  {
   "name": "history refused",

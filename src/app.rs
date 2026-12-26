@@ -56,6 +56,7 @@ impl App {
         let bots = Arc::new(Bots::load(&config, settings.clone())?);
         let jobs = Arc::new(Jobs::new(db.clone()));
         let hub = Arc::new(Hub {
+            db: db.clone(),
             payments: payments.clone(),
             webhooks: webhooks.clone(),
             bots: bots.clone(),
@@ -94,6 +95,7 @@ impl App {
 
 /// Turns transfers seen by the gateways into stored payments and notifications.
 struct Hub {
+    db: Arc<Db>,
     payments: Arc<Payments>,
     webhooks: Arc<Webhooks>,
     bots: Arc<Bots>,
@@ -115,11 +117,25 @@ impl Events for Hub {
         result.is_ok()
     }
 
+    fn stored(&self, payment: &Payment) -> Payment {
+        self.payments.stored(payment)
+    }
+
+    fn login_refused(&self, name: &str, refusal: Option<(&str, &str)>) {
+        if let Err(error) = self.db.set_refusal(name, refusal) {
+            tracing::error!("Could not remember that {name} refused the login: {error}");
+        }
+    }
+
+    fn refused_before(&self, name: &str, details: &str) -> Option<String> {
+        self.db.refusal(name, details).unwrap_or_default()
+    }
+
     fn gate_failing(&self, name: &str, error: &str) {
-        self.bots.alert("⚠️ Gateway {} has a problem: {}", &[name, error]);
+        self.bots.alert("⚠️ Gateway {} has a problem: {}", name, error);
     }
 
     fn gate_recovered(&self, name: &str) {
-        self.bots.alert("✅ Gateway {} works again", &[name]);
+        self.bots.alert("✅ Gateway {} works again", name, "");
     }
 }

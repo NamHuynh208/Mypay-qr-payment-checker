@@ -197,18 +197,15 @@ impl Web {
                 pretty(webhook)
             }
             "update_webhook" => {
-                let name = text("name");
-                let current = app.webhooks.list().into_iter().find(|hook| hook.name == name);
-                let current =
-                    current.ok_or_else(|| crate::error::AppError::not_found("Webhook not found"))?;
+                // Fields that are left out keep their value.
                 let input = WebhookInput {
                     name: None,
-                    url: own("url").or(Some(current.url)),
+                    url: own("url"),
                     token: own("token"),
-                    content_regex: own("contentRegex").or(Some(current.content_regex)),
-                    account_regex: own("accountRegex").or(Some(current.account_regex)),
+                    content_regex: own("contentRegex"),
+                    account_regex: own("accountRegex"),
                 };
-                pretty(app.webhooks.save(input, Some(name)).await?)
+                pretty(app.webhooks.save(input, Some(text("name"))).await?)
             }
             "delete_webhook" => {
                 app.webhooks.remove(text("name")).await?;
@@ -219,7 +216,7 @@ impl Web {
                 let enabled = arguments.get("enabled") == Some(&Value::Bool(true));
                 pretty(self.toggle_bank(text("name"), enabled).await?)
             }
-            "scan_gateway" => pretty(&*self.manual_scan(text("name")).await?),
+            "scan_gateway" => pretty(&self.manual_scan(text("name")).await?),
             "simulate_payment" => pretty(app.gates.simulate_payment(amount, text("content"))?),
             _ => unreachable!("{tool} is listed in mcp_tools.json but not written"),
         })

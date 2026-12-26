@@ -733,7 +733,8 @@
     }
    }
   ],
-  "error": "TPBank login failed: Request failed with status code 400"
+  "error": "TPBank login failed: Request failed with status code 400",
+  "refused": true
  },
  {
   "name": "login without token",

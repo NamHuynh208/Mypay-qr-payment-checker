@@ -30,14 +30,16 @@ impl CaptchaSolver for HttpCaptchaSolver {
             .post(format!("{base_url}/resolver"))
             .form(&[("body", base64_image)])
             .send()
-            .await?
+            .await
+            .map_err(wreq::Error::without_uri)?
             .text()
-            .await?;
+            .await
+            .map_err(wreq::Error::without_uri)?;
         match answer.split_once('|') {
             Some((status, text)) if status.contains("OK") => {
                 Ok(text.split('|').next().unwrap_or_default().to_string())
             }
-            _ => bail!("Captcha error {answer}"),
+            _ => bail!("Captcha error {}", answer.chars().take(200).collect::<String>()),
         }
     }
 }

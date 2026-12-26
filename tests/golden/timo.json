@@ -573,6 +573,7 @@
    }
   ],
   "error": "Timo refused the login: wrong phone number or password",
+  "refused": true,
   "connected": false
  },
  {
@@ -744,7 +745,7 @@
     }
    }
   ],
-  "error": "Unexpected response from Timo (HTTP 502)",
+  "error": "Request failed with status code 502",
   "connected": false
  }
 ]

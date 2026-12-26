@@ -404,6 +404,7 @@
    }
   ],
   "error": "VietinBank refused the login: wrong username or password",
+  "refused": true,
   "connected": false
  },
  {
