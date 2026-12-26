@@ -50,7 +50,11 @@ impl std::fmt::Debug for ProxyConfig {
 impl ProxyConfig {
     /// scheme://ip:port, without credentials.
     pub fn server(&self) -> String {
-        format!("{}://{}:{}", self.schema, self.ip, self.port)
+        let ip = match self.ip.parse::<std::net::Ipv6Addr>() {
+            Ok(ip) => format!("[{ip}]"),
+            Err(_) => self.ip.clone(),
+        };
+        format!("{}://{ip}:{}", self.schema.trim().to_ascii_lowercase(), self.port)
     }
 
     /// Written percent-encoded in config.yml when they hold special characters.
@@ -59,9 +63,13 @@ impl ProxyConfig {
             let text = percent_encoding::percent_decode_str(text);
             text.decode_utf8_lossy().into_owned()
         };
-        (!self.username.is_empty()).then(|| (plain(&self.username), plain(&self.password)))
+        (!self.username.is_empty() || !self.password.is_empty())
+            .then(|| (plain(&self.username), plain(&self.password)))
     }
 }
+
+/// The HTTP library leaves a proxy of any other kind out without a word.
+const SCHEMAS: [&str; 6] = ["http", "https", "socks4", "socks4a", "socks5", "socks5h"];
 
 /// Proxies from config.yml, loaded once at startup.
 #[derive(Default)]
@@ -82,8 +90,8 @@ impl Proxies {
         }
     }
 
-    /// The proxy, after asking its provider for a new IP when that is due. An unknown one is an
-    /// error: without it the bank would see the address that the proxy hides.
+    /// The proxy, after asking its provider for a new IP when that is due. An unknown or wrongly
+    /// written one is an error: without it the bank would see the address that the proxy hides.
     pub async fn get(&self, name: Option<&str>) -> Result<Option<ProxyConfig>> {
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             return Ok(None);
@@ -93,18 +101,26 @@ impl Proxies {
             .iter()
             .find(|(proxy, _)| proxy.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| AppError::internal(format!("There is no proxy {name} in config.yml")))?;
+        if !SCHEMAS.contains(&proxy.schema.trim().to_ascii_lowercase().as_str()) {
+            return Err(AppError::internal(format!(
+                "The schema of proxy {name} in config.yml must be http, https, socks4 or socks5"
+            )));
+        }
         if !proxy.change_url.is_empty() && proxy.change_interval_in_sec > 0.0 {
             let mut changed_at = changed_at.lock().await;
             let last = changed_at.get_or_insert_with(Instant::now);
             if last.elapsed() > Duration::from_secs_f64(proxy.change_interval_in_sec) {
                 *last = Instant::now();
                 let result = async {
-                    let answer = crate::http::client(None)?.get(&proxy.change_url).send().await?;
-                    crate::http::check_status(answer)
+                    let request = crate::http::client(None)?.get(&proxy.change_url);
+                    // The address often holds the key of the account at the provider.
+                    crate::http::check_status(request.send().await.map_err(wreq::Error::without_uri)?)
                 };
                 match result.await {
                     Ok(_) => tracing::info!("Refresh ip of proxy {} success", proxy.name),
-                    Err(_) => tracing::error!("Error while refresh ip of proxy {}", proxy.name),
+                    Err(error) => {
+                        tracing::error!("Error while refresh ip of proxy {}: {error}", proxy.name)
+                    }
                 }
             }
         }
@@ -120,12 +136,48 @@ mod tests {
     async fn an_unknown_proxy_is_an_error() {
         let proxy = ProxyConfig {
             name: "home".into(),
+            schema: "http".into(),
             ..Default::default()
         };
         let proxies = Proxies::new(vec![proxy]);
         assert!(proxies.get(None).await.unwrap().is_none());
         assert_eq!(proxies.get(Some("Home")).await.unwrap().unwrap().name, "home");
         assert!(proxies.get(Some("hoem")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_wrongly_written_proxy_never_lets_a_request_through() {
+        let page = crate::browser::tests::serve(axum::Router::new().fallback(|| async { "direct" })).await;
+        for (schema, ip, server) in [
+            ("", "127.0.0.1", None),
+            ("htp", "127.0.0.1", None),
+            ("SOCKS5", "127.0.0.1", Some("socks5://127.0.0.1:1")),
+            ("http", "", Some("http://:1")),
+            ("http", "::1", Some("http://[::1]:1")),
+        ] {
+            let proxies = Proxies::new(vec![ProxyConfig {
+                name: "home".into(),
+                schema: schema.into(),
+                ip: ip.into(),
+                port: "1".into(),
+                ..Default::default()
+            }]);
+            let proxy = proxies.get(Some("home")).await.ok().flatten();
+            assert_eq!(proxy.as_ref().map(ProxyConfig::server).as_deref(), server);
+            if let Some(client) = proxy.and_then(|proxy| crate::http::client(Some(&proxy)).ok()) {
+                assert!(client.get(&page).send().await.is_err(), "{schema} {ip}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_password_without_a_username_is_sent_too() {
+        let proxy = ProxyConfig {
+            password: "p%40ss".into(),
+            ..Default::default()
+        };
+        assert_eq!(proxy.credentials(), Some(("".into(), "p@ss".into())));
+        assert_eq!(ProxyConfig::default().credentials(), None);
     }
 
     #[tokio::test]
@@ -141,6 +193,7 @@ mod tests {
         let base = crate::browser::tests::serve(axum::Router::new().fallback(change)).await;
         let proxies = Proxies::new(vec![ProxyConfig {
             name: "home".into(),
+            schema: "http".into(),
             change_url: base,
             change_interval_in_sec: 0.3,
             ..Default::default()

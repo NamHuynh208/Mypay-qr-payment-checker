@@ -266,4 +266,6 @@ gateways:
 
 If `change_url` is set, Mypay calls it every `change_interval_in_sec` seconds to ask the provider for a new IP address. Restart Mypay after changing `proxies`.
 
+`schema` is `http`, `https`, `socks4` or `socks5`. With any other value the bank is not called at all, so that it never sees your own address.
+
 MB Bank, ACB and Techcombank use a browser, which always talks plain HTTP to the proxy, also with `schema: 'https'`. The username and password of the proxy are then not encrypted on the way to it; the connection to the bank is.

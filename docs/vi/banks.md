@@ -266,4 +266,6 @@ gateways:
 
 Nếu đặt `change_url`, Mypay gọi địa chỉ này mỗi `change_interval_in_sec` giây để xin nhà cung cấp đổi IP. Khởi động lại Mypay sau khi sửa `proxies`.
 
+`schema` là `http`, `https`, `socks4` hoặc `socks5`. Với giá trị khác, Mypay không gọi ngân hàng nữa, để ngân hàng không bao giờ thấy địa chỉ thật của bạn.
+
 MB Bank, ACB và Techcombank dùng trình duyệt, vốn luôn nói HTTP thường với proxy, kể cả khi đặt `schema: 'https'`. Khi đó tên đăng nhập và mật khẩu của proxy không được mã hóa trên đường tới proxy; kết nối tới ngân hàng thì vẫn được mã hóa.

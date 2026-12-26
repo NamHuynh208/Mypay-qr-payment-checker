@@ -511,6 +511,7 @@
   "This bot is turned off": "Bot này đang tắt",
   "This Telegram group has a new chat id. Connect it again": "Nhóm Telegram này đã đổi mã chat. Hãy kết nối lại",
   "There is no proxy {} in config.yml": "config.yml không có proxy {}",
+  "The schema of proxy {} in config.yml must be http, https, socks4 or socks5": "schema của proxy {} trong config.yml phải là http, https, socks4 hoặc socks5",
   "No gateway is turned on": "Chưa bật ngân hàng nào",
   "Gate not found": "Không tìm thấy cổng ngân hàng",
   "Error while fetching transaction history": "Không lấy được lịch sử giao dịch",
