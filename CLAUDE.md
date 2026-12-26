@@ -321,6 +321,8 @@ is not a credential.
   `fetch()` sends it a scroll event. It also loads itself again after a login: `eval_again()`.
 - The history stays old until `refresh()` asks the bank to look for new transfers (`REFRESH`), as
   its own page does before it reads.
+- The bank ends every session 30 minutes after the login: the last refresh token already expires then. Only a new
+  approval helps.
 
 ### VPBank (`src/gates/vpbank.rs`)
 

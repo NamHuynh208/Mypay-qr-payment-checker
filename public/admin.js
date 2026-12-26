@@ -26,7 +26,7 @@ const bankNames = {
 };
 const bankHints = {
   VCBBANK: t('The username is the phone number you registered with VCB Digibank. Mypay also needs the Device ID of a browser you have saved at Vietcombank.'),
-  TECHCOMBANK: t('The username is not your phone number. Keep “Scan all the time” on in Settings, or Techcombank logs out after 5 minutes.'),
+  TECHCOMBANK: t('The username is not your phone number. Techcombank asks for a new approval every 30 minutes, or after 5 minutes when “Scan all the time” is off in Settings.'),
   VPBANK:
     t('In the VPBank NEO app, turn on balance-change sharing and get the share code and PIN. No bank password needed.'),
   BIDV: t('The username is your phone number. After saving, press “Connect”. Opening the BIDV app on your phone ends this session.'),

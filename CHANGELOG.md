@@ -4,6 +4,10 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard and the guides say that Techcombank asks for a new approval every 30 minutes. The bank ends every session then, whatever Mypay does.
+
 ### Fixed
 
 - The first login to ACB on a new device could fail when Mypay pressed a button while the bank's page was still loading.

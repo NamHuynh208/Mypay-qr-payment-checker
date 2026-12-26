@@ -118,7 +118,7 @@
   "Simulated": "Giả lập",
   "Show me step by step, with pictures": "Xem hướng dẫn từng bước có hình",
   "The username is the phone number you registered with VCB Digibank. Mypay also needs the Device ID of a browser you have saved at Vietcombank.": "Tên đăng nhập là số điện thoại bạn đăng ký VCB Digibank. Mypay còn cần Device ID của một trình duyệt bạn đã lưu ở Vietcombank.",
-  "The username is not your phone number. Keep “Scan all the time” on in Settings, or Techcombank logs out after 5 minutes.": "Tên đăng nhập không phải số điện thoại. Luôn bật “Quét liên tục” trong Cài đặt, nếu không Techcombank sẽ đăng xuất sau 5 phút.",
+  "The username is not your phone number. Techcombank asks for a new approval every 30 minutes, or after 5 minutes when “Scan all the time” is off in Settings.": "Tên đăng nhập không phải số điện thoại. Techcombank yêu cầu bạn duyệt lại sau mỗi 30 phút, hoặc sau 5 phút nếu tắt “Quét liên tục” trong Cài đặt.",
   "Press “Get the Device ID for me” below. A Vietcombank window opens on the computer that runs Mypay. With Docker or on a server, open vcbdigibank.vietcombank.com.vn in your own browser instead.": "Bấm “Lấy Device ID giúp tôi” ở dưới. Cửa sổ Vietcombank sẽ mở trên máy đang chạy Mypay. Nếu chạy bằng Docker hoặc trên server, hãy tự mở vcbdigibank.vietcombank.com.vn bằng trình duyệt của bạn.",
   "Log in there. The username is your registered phone number.": "Đăng nhập ở đó. Tên đăng nhập là số điện thoại bạn đã đăng ký.",
   "Enter the OTP if Vietcombank asks for it. If it comes from the VCB Digibank app, update that app to its newest version first.": "Nhập mã OTP nếu Vietcombank hỏi. Nếu lấy mã từ app VCB Digibank, hãy cập nhật app đó lên bản mới nhất trước.",

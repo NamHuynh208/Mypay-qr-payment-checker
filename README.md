@@ -163,7 +163,7 @@ Vietcombank và Techcombank đã được thử trọn vẹn: khoản chuyển t
 | TPBank                | Chỉ với dữ liệu mẫu                          | Device ID, dashboard lấy giúp được                    |
 | ACB                   | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
 | MB Bank               | Chỉ với dữ liệu mẫu                          | Bạn tự nhập captcha, hoặc dịch vụ giải captcha của bạn |
-| Techcombank           | Khoản chuyển thật đã tới webhook             | Duyệt trong ứng dụng, có thể lại sau mỗi 30 phút      |
+| Techcombank           | Khoản chuyển thật đã tới webhook             | Duyệt trong ứng dụng, lặp lại sau mỗi 30 phút         |
 | VPBank                | Chỉ với dữ liệu mẫu                          | Mã chia sẻ biến động số dư, không cần mật khẩu        |
 | VietinBank, BIDV, OCB | Chỉ với dữ liệu mẫu                          | Bấm **Kết nối** rồi nhập captcha hoặc OTP             |
 | Timo                  | Chỉ với dữ liệu mẫu                          | OTP lần đầu; chặn IP của một số server nước ngoài     |

@@ -244,7 +244,7 @@ Your `login_id` is not your phone number. The **Add bank** dialog shows how to f
 
 The request ends after about 2 minutes. Mypay then waits 5 minutes before it sends a new one, and longer each time you miss it; save the bank again to get one at once. You approve a login each time Mypay restarts or you save this bank.
 
-The bank's page logs out after 5 minutes without a hand on it, so Mypay scrolls it a little at every scan. Keep **Scan all the time** on, with an interval under 5 minutes, or you have to approve a new login much more often. In our test the bank still ended the session after about 30 minutes: Mypay then logs in again by itself, and you approve it in the app. While the session is open, whoever controls the machine can look into your account.
+The bank's page logs out after 5 minutes without a hand on it, so Mypay scrolls it a little at every scan. Keep **Scan all the time** on, with an interval under 5 minutes, or you have to approve a new login much more often. The bank ends every session 30 minutes after the login, whatever Mypay does: Mypay then logs in again by itself, and you approve it in the app. Transfers that arrive in between are found after that. While the session is open, whoever controls the machine can look into your account.
 
 If you do not want to store the password, run Mypay outside Docker on a machine with a display (`TECHCOMBANK_HEADLESS=false`) and remove the `login_id` and `password` lines completely, rather than leaving them as `''`. Mypay then opens the browser and you log in yourself.
 
