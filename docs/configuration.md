@@ -25,7 +25,6 @@ Banks, webhooks, bots and proxies are configured in `config/config.yml` or on th
 | `CHROME_SANDBOX`                 | `true`              | `false` starts Chromium on Linux without its sandbox. The Docker image sets this by itself where the sandbox is not possible. |
 | `TECHCOMBANK_HEADLESS`           | `false`             | `true` hides the Techcombank browser (Docker sets `true`). `false` opens a browser window and only works outside Docker. |
 | `TECHCOMBANK_LOGIN_TIMEOUT_MS`   | `300000`            | How long to wait for you to approve the Techcombank login, in milliseconds. |
-| `ACB_SAFEKEY_CONSOLE`            | `false`             | Enter the six-digit ACB SafeKey in the terminal. |
 | `ACB_MANUAL_LOGIN`               | `false`             | Open the ACB browser for manual verification. Needs a display and only works outside Docker. |
 | `SERVICE_DOMAIN`                 | Not set             | HTTPS domain that Telegram calls. Without it, bots use polling. |
 | `PAYMENT_CONFIG_PATH`            | `config/config.yml` | Path of the YAML settings file. `mypay.db` and `mypay.env` are stored in the same folder. |

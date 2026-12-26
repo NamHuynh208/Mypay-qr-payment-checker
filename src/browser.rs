@@ -245,11 +245,7 @@ impl Tab {
         })
         .await?;
         let (headless, width, height) = match cx.config.gate_type {
-            GateType::Acbbank => (
-                !cx.settings.acb_manual_login || cx.settings.acb_safekey_console,
-                1365,
-                768,
-            ),
+            GateType::Acbbank => (!cx.settings.acb_manual_login, 1365, 768),
             GateType::Techcombank => (cx.settings.techcombank_headless, 1365, 768),
             _ => (true, 1280, 720),
         };

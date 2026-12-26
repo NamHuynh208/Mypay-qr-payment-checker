@@ -14,9 +14,6 @@ services:
       # Mount the directory because Mypay replaces config.yml by rename.
       - ./config:/app/config
       - ./.browser-data:/app/.browser-data
-    # ACB SafeKey is typed in the terminal: docker attach
-    stdin_open: true
-    tty: true
     ports:
       - 127.0.0.1:${PORT:-3001}:3001
     # Lets a webhook reach a shop running on this computer: http://host.docker.internal:<port>

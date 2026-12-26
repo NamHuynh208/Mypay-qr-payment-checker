@@ -10,17 +10,13 @@ use async_trait::async_trait;
 use chrono::Days;
 use scraper::{Html, Selector};
 use serde_json::json;
-use std::{
-    io::{self, IsTerminal, Write},
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
 use url::Url;
 use wreq::cookie::Jar;
 
 const SESSION_ERROR: &str = "ACB session is not initialized";
-const DEVICE_ERROR:&str = "ACB requires new-device verification. Restart once with ACB_MANUAL_LOGIN=true or ACB_SAFEKEY_CONSOLE=true";
+const DEVICE_ERROR:&str = "ACB requires new-device verification. Press Connect on the dashboard, or restart once with ACB_MANUAL_LOGIN=true";
 const CAPTCHA: &str = "/Captcha.jpg";
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -35,83 +31,12 @@ pub struct Acb {
     outage: bool,
 }
 
-#[cfg(unix)]
-struct Echo(String);
-#[cfg(unix)]
-impl Echo {
-    fn off() -> Result<Self> {
-        use std::process::{Command, Stdio};
-        let saved = Command::new("stty").arg("-g").stdin(Stdio::inherit()).output()?;
-        ensure!(saved.status.success(), "Could not read the terminal settings");
-        let guard = Self(String::from_utf8(saved.stdout)?.trim().to_string());
-        ensure!(
-            Command::new("stty").arg("-echo").status()?.success(),
-            "Could not hide the ACB SafeKey input"
-        );
-        Ok(guard)
-    }
-}
-#[cfg(unix)]
-impl Drop for Echo {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("stty").arg(&self.0).status();
-    }
-}
-
 fn valid_code(line: &str) -> bool {
     line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit())
 }
 
-async fn safekey() -> Result<String> {
-    static TERMINAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _lock = TERMINAL.lock().await;
-    ensure!(io::stdin().is_terminal() && io::stdout().is_terminal(),"ACB Safekey requires an interactive terminal. Run the service attached to a terminal or use browser verification.");
-    #[cfg(unix)]
-    let _echo = Echo::off()?;
-    #[cfg(windows)]
-    eprintln!("Warning: the ACB SafeKey digits will be visible on screen.");
-    loop {
-        print!("Enter the 6-digit ACB SafeKey, then press Enter: ");
-        io::stdout().flush()?;
-        #[cfg(unix)]
-        let line = {
-            // A cancellable reader avoids leaving a blocking stdin task consuming the next OTP.
-            let output = tokio::process::Command::new("head")
-                .args(["-n", "1"])
-                .stdin(std::process::Stdio::inherit())
-                .kill_on_drop(true)
-                .output()
-                .await?;
-            println!();
-            ensure!(
-                output.status.success() && !output.stdout.is_empty(),
-                "Could not read the ACB SafeKey"
-            );
-            String::from_utf8(output.stdout).map_err(|_| anyhow!("Invalid ACB SafeKey"))?
-        };
-        #[cfg(not(unix))]
-        let line = {
-            use tokio::io::{AsyncBufReadExt, BufReader, Stdin};
-            // Kept for good: a prompt that timed out leaves a read behind, which takes the next line.
-            static INPUT: std::sync::LazyLock<tokio::sync::Mutex<BufReader<Stdin>>> =
-                std::sync::LazyLock::new(|| tokio::sync::Mutex::new(BufReader::new(tokio::io::stdin())));
-            let mut line = String::new();
-            ensure!(
-                INPUT.lock().await.read_line(&mut line).await? > 0,
-                "Could not read the ACB SafeKey"
-            );
-            line
-        };
-        let code = line.trim_end_matches(['\r', '\n']);
-        if valid_code(code) {
-            return Ok(code.into());
-        }
-    }
-}
-
 async fn verify(tab: &Tab, cx: &GateContext, owner: Option<&Owner>) -> Result<()> {
-    let by_code = cx.settings.acb_safekey_console || owner.is_some();
-    if !by_code && !cx.settings.acb_manual_login {
+    if owner.is_none() && !cx.settings.acb_manual_login {
         return Err(refused(DEVICE_ERROR.into()));
     }
     tab.until_visible("#safekey").await?;
@@ -119,21 +44,19 @@ async fn verify(tab: &Tab, cx: &GateContext, owner: Option<&Owner>) -> Result<()
         tab.click("#safekey").await?;
     }
     tab.click("#button").await?;
-    if by_code {
+    if let Some(owner) = owner {
         tab.until_visible("#digit-1").await?;
-        let code = match owner {
-            Some(owner) => {
-                let message = "Enter the 6-digit ACB SafeKey";
-                owner.ask(ChallengeKind::Otp, message, None).await?
-            }
-            None => wait(Duration::from_secs(300), "the ACB SafeKey", safekey()).await?,
-        };
+        let message = "Enter the 6-digit ACB SafeKey";
+        let code = owner.ask(ChallengeKind::Otp, message, None).await?;
         submit_code(tab, &code).await?;
     } else {
         tracing::info!("Complete ACB Safekey verification in the opened browser window");
     }
     let approved = wait(
-        if by_code { WAIT } else { Duration::from_secs(300) },
+        match owner {
+            Some(_) => WAIT,
+            None => Duration::from_secs(300),
+        },
         "ACB Safekey verification",
         async {
             while !tab.text().await.unwrap_or_default().contains(&cx.config.account) {
@@ -177,7 +100,7 @@ impl Acb {
         }
     }
 
-    /// The owner types the captcha and the SafeKey when there is no captcha service.
+    /// The owner types the SafeKey, and the captcha when there is no captcha service.
     async fn sign_in(&self, cx: &GateContext, owner: Option<&Owner>) -> Result<Session> {
         let tab = Tab::open(cx).await?;
         let mut captcha = tab.response(CAPTCHA, 30).await?;
@@ -191,8 +114,8 @@ impl Acb {
                 }
             })?;
             let answer = match owner {
-                Some(owner) => owner.ask_captcha(&image).await?,
-                None => cx.captcha.solve(&image).await?,
+                Some(owner) if !cx.captcha.available() => owner.ask_captcha(&image).await?,
+                _ => cx.captcha.solve(&image).await?,
             };
             tab.fill("#user-name", cx.config.login_id()).await?;
             tab.fill("#password", cx.config.password()).await?;
@@ -230,7 +153,7 @@ impl Acb {
             }
             if text.contains("thiết bị hoặc trình duyệt mới") {
                 verify(&tab, cx, owner).await.map_err(|error| match owner {
-                    // Every scan would send the password and ask for another SafeKey.
+                    // Every scan would send the password and open another window.
                     None if !error.is::<LoginRefused>() => LoginRefused {
                         message: error.to_string(),
                         for_good: false,
@@ -399,6 +322,10 @@ impl Bank for Acb {
         self.session.is_some()
     }
     async fn login(&mut self, cx: &GateContext, owner: &Owner) -> Result<()> {
+        // With a captcha service a scan may have logged in meanwhile, and drops a dead session itself.
+        if cx.captcha.available() && self.session.is_some() && !self.outage {
+            return Ok(());
+        }
         self.session = Some(self.sign_in(cx, Some(owner)).await?);
         sleep(Duration::from_secs(1)).await;
         Ok(())
@@ -544,19 +471,29 @@ mod tests {
     }
     #[tokio::test]
     async fn the_owner_types_the_captcha_and_safekey() -> Result<()> {
+        owner_logs_in(false).await
+    }
+    #[tokio::test]
+    async fn the_owner_types_only_the_safekey_with_a_captcha_service() -> Result<()> {
+        owner_logs_in(true).await
+    }
+    async fn owner_logs_in(service: bool) -> Result<()> {
         const NEW_DEVICE: &str = r#"thiết bị hoặc trình duyệt mới<input type=checkbox id=safekey>
             <div id=digits hidden><input id=digit-1><input id=digit-2><input id=digit-3><input id=digit-4><input id=digit-5><input id=digit-6></div>
             <button id=button onclick="if(digits.hidden) digits.hidden=!safekey.checked;
                 else if([...digits.children].map(e=>e.value).join('')==='012345') document.body.innerHTML='<a href=detail>123456789</a>'">Tiếp tục</button>"#;
         let (mut cx, _dir) = context(GateType::Acbbank);
-        cx.captcha = Arc::new(NoCaptchaService);
+        if !service {
+            cx.captcha = Arc::new(NoCaptchaService);
+        }
+        let captcha = if service { "1234" } else { "ab12" };
         let mut bank = Acb::new();
         bank.base = serve(
             router()
                 .route(
                     "/login",
-                    post(|Form(body): Form<HashMap<String, String>>| async move {
-                        assert_eq!(body["code"], "ab12");
+                    post(move |Form(body): Form<HashMap<String, String>>| async move {
+                        assert_eq!(body["code"], captcha);
                         Html(NEW_DEVICE)
                     }),
                 )
@@ -570,16 +507,23 @@ mod tests {
         )
         .await
             + "/";
-        // A scan never logs in.
-        assert_eq!(bank.history(&cx).await.unwrap_err().to_string(), LOGIN_REQUIRED);
+        // A scan never gets past this without the owner.
+        let error = bank.history(&cx).await.unwrap_err().to_string();
+        assert_eq!(error, if service { DEVICE_ERROR } else { LOGIN_REQUIRED });
         let owner = Owner::default();
         let (login, _) = tokio::join!(bank.login(&cx, &owner), async {
-            let captcha = answer(&owner, ChallengeKind::Captcha, "ab12").await;
-            assert!(captcha.image.unwrap().starts_with("data:image/png;base64,iVBOR"));
+            if !service {
+                let question = answer(&owner, ChallengeKind::Captcha, captcha).await;
+                assert!(question.image.unwrap().starts_with("data:image/png;base64,iVBOR"));
+            }
             answer(&owner, ChallengeKind::Otp, "012345").await;
         });
         login?;
         assert!(bank.has_session());
+        if service {
+            // Nothing to do, so nobody is asked again.
+            return bank.login(&cx, &owner).await;
+        }
         // The bank ended the session: back to the owner, without another login.
         assert!(bank.history(&cx).await.is_err());
         assert!(!bank.has_session());
@@ -624,7 +568,9 @@ mod tests {
         let (cx, _dir) = context(GateType::Acbbank);
         let mut bank = Acb::new();
         bank.base=serve(router().route("/login",post(||async{Html("thiết bị hoặc trình duyệt mới")})).route("/verify",get(||async{Html(r#"<input type=hidden id=EdtOtp><input id=digit-1><input id=digit-2><input id=digit-3><input id=digit-4><input id=digit-5><input id=digit-6><button id=button onclick="if([...document.querySelectorAll('input:not([type])')].map(e=>e.value).join('')===EdtOtp.value) document.body.innerHTML='<b id=ok>approved</b>'">submit</button>"#)}))).await+"/";
-        assert_eq!(bank.prepare(&cx).await.unwrap_err().to_string(), DEVICE_ERROR);
+        let error = bank.prepare(&cx).await.unwrap_err();
+        assert!(error.is::<LoginRefused>());
+        assert_eq!(error.to_string(), DEVICE_ERROR);
         let tab = Tab::open(&cx).await?;
         tab.goto(&format!("{}verify", bank.base), 5).await?;
         assert!(submit_code(&tab, "12a456").await.is_err());

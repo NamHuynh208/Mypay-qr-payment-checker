@@ -95,7 +95,6 @@ Nhật ký nằm trong `mypay.log`. Lệnh `uninstall` giữ lại dữ liệu; 
 | Áp dụng thay đổi trong `config/`              | `docker compose restart app`                  |
 | Áp dụng thay đổi trong `.env`                 | `docker compose up -d`                        |
 | Tắt, và không tự chạy nữa                     | `docker compose down`                         |
-| Nhập SafeKey của ACB (thoát: Ctrl+P, Ctrl+Q)  | `docker attach "$(docker compose ps -q app)"` |
 
 Sau khi sửa mã nguồn, chạy `docker compose up -d --build` để dùng bản mới.
 

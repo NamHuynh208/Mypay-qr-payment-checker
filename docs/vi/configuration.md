@@ -25,7 +25,6 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `CHROME_SANDBOX`                 | `true`              | `false` chạy Chromium trên Linux không có sandbox. Image Docker tự đặt giá trị này ở nơi không dùng được sandbox. |
 | `TECHCOMBANK_HEADLESS`           | `false`             | `true` ẩn trình duyệt Techcombank (Docker đặt `true`). `false` mở cửa sổ trình duyệt và chỉ chạy được ngoài Docker. |
 | `TECHCOMBANK_LOGIN_TIMEOUT_MS`   | `300000`            | Thời gian chờ bạn duyệt đăng nhập Techcombank, tính bằng mili giây. |
-| `ACB_SAFEKEY_CONSOLE`            | `false`             | Nhập SafeKey 6 số của ACB trong cửa sổ lệnh. |
 | `ACB_MANUAL_LOGIN`               | `false`             | Mở trình duyệt ACB để tự xác thực. Cần có màn hình và chỉ chạy được ngoài Docker. |
 | `SERVICE_DOMAIN`                 | Chưa đặt            | Tên miền HTTPS để Telegram gọi tới. Không đặt thì bot tự hỏi Telegram (polling). |
 | `PAYMENT_CONFIG_PATH`            | `config/config.yml` | Đường dẫn file cài đặt YAML. `mypay.db` và `mypay.env` nằm cùng thư mục. |

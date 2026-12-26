@@ -530,7 +530,7 @@
   "MBBank captcha image is missing": "MB Bank không trả về ảnh captcha",
   "MBBank login response is invalid": "MB Bank trả về kết quả đăng nhập không hợp lệ",
   "MBBank login response is missing session information": "MB Bank trả về kết quả đăng nhập thiếu thông tin phiên",
-  "ACB requires new-device verification. Restart once with ACB_MANUAL_LOGIN=true or ACB_SAFEKEY_CONSOLE=true": "ACB yêu cầu xác thực thiết bị mới. Hãy khởi động lại một lần với ACB_MANUAL_LOGIN=true hoặc ACB_SAFEKEY_CONSOLE=true",
+  "ACB requires new-device verification. Press Connect on the dashboard, or restart once with ACB_MANUAL_LOGIN=true": "ACB yêu cầu xác thực thiết bị mới. Bấm Kết nối trên dashboard, hoặc khởi động lại một lần với ACB_MANUAL_LOGIN=true",
   "ACB Safekey verification failed": "Xác thực ACB SafeKey thất bại",
   "ACB Safekey verification failed: {}": "Xác thực ACB SafeKey thất bại: {}",
   "ACB account link was not found after login": "Đăng nhập xong nhưng không thấy liên kết tài khoản ACB",

@@ -539,8 +539,11 @@ impl GateManager {
     /// Starts a login that the owner finishes through `answer_login` or their app.
     pub fn start_login(self: &Arc<Self>, name: &str) -> Result<LoginState> {
         let gate = self.interactive(name)?;
-        // After a failed scan the session may be gone, even if the bank did not say so.
-        let connected = gate.connected.load(Ordering::SeqCst) && gate.failed.lock().unwrap().is_none();
+        // After a failed scan the session may be gone, even if the bank did not say so. Where scans
+        // log in too, only the bank knows whether it has one.
+        let connected = gate.needs_owner
+            && gate.connected.load(Ordering::SeqCst)
+            && gate.failed.lock().unwrap().is_none();
         if connected {
             // A login may fail after the bank opened the session, before keep-alive began.
             *gate.login_error.lock().unwrap() = None;
@@ -551,7 +554,7 @@ impl GateManager {
         } else if !gate.connecting.swap(true, Ordering::SeqCst) {
             *gate.login_error.lock().unwrap() = None;
             // Scans do not wait for the owner.
-            gate.connected.store(false, Ordering::SeqCst);
+            gate.connected.store(!gate.needs_owner, Ordering::SeqCst);
             self.set_status(&gate, GateState::Connecting, None);
             let manager = self.clone();
             let gate = gate.clone();
@@ -566,10 +569,12 @@ impl GateManager {
                         return Err(AppError::internal(message));
                     }
                     let result = gate.unless_closed(bank.login(&context, &gate.owner)).await;
-                    gate.connected.store(bank.has_session(), Ordering::SeqCst);
+                    let connected = !gate.needs_owner || bank.has_session();
+                    gate.connected.store(connected, Ordering::SeqCst);
                     match result {
-                        // The owner decides when to try again, unless the details are wrong.
-                        Err(error) if !is_for_good(&error) => Err(error.into()),
+                        // The owner decides when to try again, unless the details are wrong or
+                        // scans would log in as well.
+                        Err(error) if gate.needs_owner && !is_for_good(&error) => Err(error.into()),
                         result => manager.check_login(&gate, result),
                     }
                 };
@@ -607,12 +612,14 @@ impl GateManager {
 
     fn interactive(&self, name: &str) -> Result<Arc<Gate>> {
         self.find(name)
-            .filter(|gate| gate.needs_owner)
+            // With a captcha service, ACB only needs its owner for the SafeKey of a new device.
+            .filter(|gate| gate.needs_owner || gate.config.gate_type == GateType::Acbbank)
             .ok_or_else(|| AppError::not_found("The gateway is off or does not use step-by-step login"))
     }
 
     fn keep_alive(self: &Arc<Self>, gate: &Arc<Gate>) {
-        if gate.keep_alive_started.swap(true, Ordering::SeqCst) {
+        // A bank that scans can log in to must not be scanned while its scans are off.
+        if !gate.needs_owner || gate.keep_alive_started.swap(true, Ordering::SeqCst) {
             return;
         }
         let (manager, gate) = (self.clone(), gate.clone());
@@ -1193,6 +1200,89 @@ mod tests {
     #[async_trait]
     impl Bank for BrokenBank {
         async fn prepare(&mut self, _: &GateContext) -> anyhow::Result<()> {
+    /// ACB with a captcha service: scans log in, but the SafeKey of a new device needs the owner.
+    #[derive(Default)]
+    struct NewDevice {
+        trusted: bool,
+        logins: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl Bank for NewDevice {
+        async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {
+            self.logins.fetch_add(1, Ordering::SeqCst);
+            if self.trusted {
+                return Ok(vec![]);
+            }
+            Err(crate::gates::refused("new device".into()))
+        }
+        async fn login(&mut self, _: &GateContext, owner: &Owner) -> anyhow::Result<()> {
+            let code = owner.ask(ChallengeKind::Otp, "SafeKey?", None).await?;
+            anyhow::ensure!(code == "123456", "wrong SafeKey");
+            self.trusted = true;
+            Ok(())
+        }
+    }
+    struct Service;
+    #[async_trait]
+    impl CaptchaSolver for Service {
+        async fn solve(&self, _: &str) -> anyhow::Result<String> {
+            Ok("1234".into())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_owner_verifies_acb_although_a_service_reads_the_captcha() {
+        let mut settings = Settings::for_embedding("config.yml".into());
+        settings.gateway_prelogin = false;
+        let log = Arc::new(Log::default());
+        let manager = GateManager::new(
+            Arc::new(settings),
+            Arc::new(Service),
+            Proxies::default(),
+            log.clone(),
+        );
+        assert!(!manager.needs_owner(GateType::Acbbank));
+        let bank = NewDevice::default();
+        let logins = bank.logins.clone();
+        manager.add_for_test(GateConfig::for_test(GateType::Acbbank), Box::new(bank));
+        let login = |code: &'static str| {
+            let manager = manager.clone();
+            async move {
+                assert!(manager.start_login("gate_1").unwrap().connecting);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                // Neither waits for the owner nor sends the password.
+                assert_eq!(manager.scan("gate_1").await.unwrap_err().message, LOGIN_REQUIRED);
+                let id = manager.login_state("gate_1").unwrap().challenge.unwrap().id;
+                assert!(manager.answer_login("gate_1", &id, code).unwrap());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                manager.login_state("gate_1").unwrap()
+            }
+        };
+
+        let error = manager.scan("gate_1").await.unwrap_err().message;
+        assert!(error.starts_with("new device. Mypay waits"), "{error}");
+        // A wrong code does not end the pause of the scans.
+        assert_eq!(login("000000").await.error.as_deref(), Some("wrong SafeKey"));
+        assert_eq!(manager.scan("gate_1").await.unwrap_err().message, error);
+        assert_eq!(logins.load(Ordering::SeqCst), 1);
+
+        let state = login("123456").await;
+        assert!(state.connected && state.error.is_none());
+        assert_eq!(manager.status("gate_1").state, GateState::Ready);
+        assert!(manager.scan("gate_1").await.is_ok());
+        assert_eq!(logins.load(Ordering::SeqCst), 2);
+        // Scans that are off stay off.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(logins.load(Ordering::SeqCst), 2);
+
+        manager.close();
+        manager.add_for_test(
+            GateConfig::for_test(GateType::Mbbank),
+            Box::new(NewDevice::default()),
+        );
+        assert!(manager.start_login("gate_1").unwrap_err().is_not_found());
+    }
+
             panic!("a bug")
         }
         async fn history(&mut self, _: &GateContext) -> anyhow::Result<Vec<Payment>> {

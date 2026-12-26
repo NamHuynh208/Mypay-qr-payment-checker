@@ -492,7 +492,7 @@ function renderBanks() {
               ${statusBadge(bank.status)}
               <div class="actions">
                 ${
-                  bank.enabled && bank.needsOwner
+                  bank.enabled && (bank.needsOwner || bank.type === 'ACBBANK')
                     ? `<button class="btn primary small" data-bank-login="${escapeHtml(
                         bank.name,
                       )}" type="button">${t('Connect')}</button>`

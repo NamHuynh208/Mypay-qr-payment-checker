@@ -197,13 +197,7 @@ gateways:
 
 Giống MB Bank, bạn nhập captcha trên dashboard, hoặc chạy dịch vụ giải captcha. Hồ sơ trình duyệt được lưu trong `.browser-data/acb-<tên gateway>`. Khi ACB báo thiết bị mới, dashboard hỏi thêm 6 số SafeKey.
 
-Khi dùng dịch vụ giải captcha, xác thực thiết bị hoặc trình duyệt mới như sau:
-
-1. Dừng Mypay (với bản ứng dụng: `./mypay uninstall`).
-2. Đặt `ACB_SAFEKEY_CONSOLE=true` trong `.env`.
-3. Chạy Mypay trong cửa sổ lệnh: với bản ứng dụng, chạy `./mypay` trong thư mục của nó. Với Docker, chạy `docker compose up -d`, rồi `docker attach "$(docker compose ps -q app)"` (thoát bằng Ctrl+P, Ctrl+Q).
-4. Gõ 6 số SafeKey rồi bấm Enter.
-5. Đăng nhập được rồi thì có thể tắt biến này. Với bản ứng dụng, bấm Ctrl+C và chạy `./mypay install`.
+Khi dùng dịch vụ giải captcha, Mypay tự đăng nhập, nhưng thiết bị hoặc trình duyệt mới vẫn cần bạn xác thực một lần: bấm **Kết nối** rồi nhập SafeKey.
 
 Ngoài Docker, trên máy có màn hình, `ACB_MANUAL_LOGIN=true` mở cửa sổ trình duyệt để bạn tự làm. Khi phiên hết hạn và có dịch vụ giải captcha, Mypay đăng nhập lại và thử đọc lịch sử thêm một lần. Không có dịch vụ đó thì bấm **Kết nối** lại.
 

@@ -95,7 +95,6 @@ The log is in `mypay.log`. `uninstall` keeps your data; delete the folder and th
 | Apply changes made in `config/`               | `docker compose restart app`                  |
 | Apply changes made in `.env`                  | `docker compose up -d`                        |
 | Turn it off, and no longer start by itself    | `docker compose down`                         |
-| Enter an ACB SafeKey (leave: Ctrl+P, Ctrl+Q)  | `docker attach "$(docker compose ps -q app)"` |
 
 After changing the source code, run `docker compose up -d --build` to use it.
 

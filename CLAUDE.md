@@ -277,9 +277,9 @@ is not a credential.
 
 - Uses the persistent profile `.browser-data/acb-<gateway-name>`.
 - Solves the captcha through `CAPTCHA_API_BASE_URL` (at most 3 attempts).
-- `ACB_SAFEKEY_CONSOLE=true` reads a six-digit OTP from the terminal.
-- `ACB_MANUAL_LOGIN=true` opens the browser for manual verification (when the console
-  option is off).
+- A new device needs the SafeKey. With a captcha service scans log in by themselves and stop there
+  (`DEVICE_ERROR`), so the owner can press "Connect" for ACB in both cases.
+- `ACB_MANUAL_LOGIN=true` opens the browser for manual verification.
 - After login, the cookies are moved to a `wreq::cookie::Jar`.
 - If the history is missing (no `#table1`), it drops the session, logs in again and
   retries exactly once, but never right after a login in the same scan.

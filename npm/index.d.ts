@@ -119,7 +119,10 @@ export type Mypay = {
     message?: string;
     updatedAt: Date;
   }>;
-  /** VietinBank, BIDV, OCB and Timo need their owner to log in. */
+  /**
+   * VietinBank, BIDV, OCB and Timo need their owner to log in, as do MB Bank and ACB without
+   * `solveCaptcha`. ACB asks for its SafeKey here in both cases.
+   */
   startLogin(gatewayName: string): Promise<LoginState>;
   getLoginState(gatewayName: string): Promise<LoginState>;
   answerLogin(gatewayName: string, id: string, value: string): Promise<boolean>;

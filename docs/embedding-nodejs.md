@@ -66,7 +66,7 @@ Show `request.qrUrl` to the customer and read the status with `await mypay.getPa
 - **`store`** remembers reported transactions across restarts. Pass an object with async `get(key)` and `set(key, value)`; Mypay reads and writes a JSON string under the key `payments`. Payment requests still live in memory only.
 - **`autoScan: true`** scans all the time. By default Mypay only scans while a request is waiting.
 - **`solveCaptcha(base64)`** lets MB Bank and ACB log in by themselves. It must return the text in the image. Without it, log in to these two like VietinBank below, and again when the session ends. Vietcombank captchas are read locally.
-- **Browser:** MB Bank, ACB and Techcombank need Chrome or Chromium. Set `CHROME_PATH` if it is not found. Techcombank opens a window; without a display, set `TECHCOMBANK_HEADLESS=true`. To verify a new ACB device, set `ACB_MANUAL_LOGIN=true` and use the browser window, because the embedded version cannot read a SafeKey from the terminal. Keep `.browser-data/` private and add it to `.gitignore`.
+- **Browser:** MB Bank, ACB and Techcombank need Chrome or Chromium. Set `CHROME_PATH` if it is not found. Techcombank opens a window; without a display, set `TECHCOMBANK_HEADLESS=true`. To verify a new ACB device, call `startLogin()` and answer with the SafeKey, or set `ACB_MANUAL_LOGIN=true` and use the browser window. Keep `.browser-data/` private and add it to `.gitignore`.
 - **VietinBank, BIDV, OCB and Timo:** call `await mypay.startLogin(name)`, then `await mypay.getLoginState(name)`. For a captcha or OTP, call `await mypay.answerLogin(name, challenge.id, value)`. For `approve`, approve in the bank app.
 
 All types are in [index.d.ts](../npm/index.d.ts).

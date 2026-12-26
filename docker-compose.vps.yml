@@ -26,7 +26,4 @@ services:
     # Lets a webhook reach a shop running on this computer: http://host.docker.internal:<port>
     extra_hosts:
       - host.docker.internal:host-gateway
-    # ACB SafeKey is typed in the terminal: docker attach
-    stdin_open: true
-    tty: true
     shm_size: "1gb"
