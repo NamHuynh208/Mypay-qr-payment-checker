@@ -229,23 +229,12 @@ impl Ocb {
     }
 
     async fn api_get(&mut self, cx: &GateContext, path: &str) -> Result<Value> {
-        // Refresh ahead of expiry, so a scan never starts with a dying token.
-        if Utc::now() > self.expires_at - chrono::Duration::seconds(30) {
-            let refresh = self.refresh_token.clone();
-            self.request_tokens(
-                cx,
-                &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
-            )
-            .await?;
-        }
-        let token = self.access_token.as_deref().context(EXPIRED)?;
-        let response = http::client(cx.proxy.as_ref())?
-            .get(format!("{}/api/{path}", self.origin))
-            .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await?;
+        let response = self.api_request(cx, path, false).await?;
+        // Only the owner can log in again, so a refused token is renewed once before that.
+        let response = match response.status().as_u16() {
+            401 => self.api_request(cx, path, true).await?,
+            _ => response,
+        };
         match response.status().as_u16() {
             200 => Ok(serde_json::from_slice(&response.bytes().await?).unwrap_or_default()),
             401 => {
@@ -255,6 +244,26 @@ impl Ocb {
             status if status >= 500 => bail!("Request failed with status code {status}"),
             status => bail!("OCB returned HTTP {status}"),
         }
+    }
+
+    async fn api_request(&mut self, cx: &GateContext, path: &str, renew: bool) -> Result<wreq::Response> {
+        // Refresh ahead of expiry, so a scan never starts with a dying token.
+        if renew || Utc::now() > self.expires_at - chrono::Duration::seconds(30) {
+            let refresh = self.refresh_token.clone();
+            self.request_tokens(
+                cx,
+                &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+            )
+            .await?;
+        }
+        let token = self.access_token.as_deref().context(EXPIRED)?;
+        Ok(http::client(cx.proxy.as_ref())?
+            .get(format!("{}/api/{path}", self.origin))
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await?)
     }
 
     fn map_transaction(&self, item: &Value, account: &str) -> Option<Payment> {
@@ -479,6 +488,51 @@ mod tests {
             })
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_renewed_before_the_owner_is_called() {
+        use axum::{
+            http::{HeaderMap, StatusCode},
+            routing::{get, post},
+            Json, Router,
+        };
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DOWN: AtomicBool = AtomicBool::new(true);
+        let (cx, _dir) = crate::browser::tests::context(GateType::Ocb);
+        let history = |headers: HeaderMap| async move {
+            let status = match headers["authorization"] == "Bearer new" {
+                true => StatusCode::OK,
+                false => StatusCode::UNAUTHORIZED,
+            };
+            (status, Json(json!([])))
+        };
+        let token = || async {
+            let status = match DOWN.load(Ordering::SeqCst) {
+                true => StatusCode::BAD_GATEWAY,
+                false => StatusCode::OK,
+            };
+            (status, Json(json!({ "access_token": "new" })))
+        };
+        let bank = Router::new()
+            .route(
+                "/api/transaction-manager/client-api/v3/transactions",
+                get(history),
+            )
+            .route(&format!("{OIDC_PATH}/token"), post(token));
+        let base = crate::browser::tests::serve(bank).await;
+        let mut bank = Ocb {
+            origin: base.clone(),
+            issuer: base,
+            access_token: Some("revoked".into()),
+            expires_at: Utc::now() + chrono::Duration::hours(1),
+            arrangement_id: Some("1".into()),
+            ..Ocb::new()
+        };
+        assert!(bank.history(&cx).await.is_err());
+        assert!(bank.has_session(), "an outage does not end the session");
+        DOWN.store(false, Ordering::SeqCst);
+        assert!(bank.history(&cx).await.unwrap().is_empty());
     }
 
     #[test]

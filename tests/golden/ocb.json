@@ -563,6 +563,26 @@
      },
      "body": "{}"
     }
+   },
+   {
+    "request": {
+     "method": "POST",
+     "url": "https://identity-omni.ocb.com.vn/auth/realms/backbase/protocol/openid-connect/token",
+     "headers": {
+      "accept": "text/html, application/json",
+      "content-type": "application/x-www-form-urlencoded",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+      "cookie": "SID=abc=1; B=2"
+     },
+     "body": "grant_type=refresh_token&refresh_token=ref-1&client_id=bb-web-client"
+    },
+    "response": {
+     "status": 400,
+     "headers": {
+      "content-type": "application/json"
+     },
+     "body": "{}"
+    }
    }
   ],
   "error": "The OCB session has expired, press \"Connect\" to log in again",

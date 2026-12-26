@@ -130,7 +130,8 @@ impl Timo {
         }
 
         let device_id = js_string(&result["data"]["timoDeviceId"]);
-        if result["code"] != 200 || device_id.is_empty() {
+        let token = js_string(&result["data"]["token"]);
+        if result["code"] != 200 || device_id.is_empty() || token.is_empty() {
             let reason = match result["code"].as_i64() {
                 Some(401) => {
                     return Err(refused(
@@ -143,7 +144,7 @@ impl Timo {
             bail!("Timo refused the login: {reason}");
         }
         self.session = Some(Session {
-            token: js_string(&result["data"]["token"]),
+            token,
             device_key: format!("{device_id}{SIGNATURE}"),
         });
         Ok(())
@@ -278,6 +279,19 @@ mod tests {
         };
         assert!(bank.history(&cx).await.is_err());
         assert!(bank.has_session());
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_a_token_is_no_login() {
+        use axum::{routing::post, Json, Router};
+        let (cx, _dir) = crate::browser::tests::context(GateType::Timo);
+        let answer = || async { Json(json!({"code": 200, "data": {"timoDeviceId": "key"}})) };
+        let mut bank = Timo {
+            base: crate::browser::tests::serve(Router::new().route("/login", post(answer))).await,
+            ..Timo::new(&cx.config)
+        };
+        assert!(bank.login(&cx, &Owner::default()).await.is_err());
+        assert!(!bank.has_session());
     }
 
     #[test]
