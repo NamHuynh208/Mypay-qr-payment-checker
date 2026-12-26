@@ -407,8 +407,9 @@ input[type='search']::-webkit-search-cancel-button {
   white-space: nowrap;
 }
 
+/* The amount always fits: the little chart beside it gives way. */
 .stat > div {
-  min-width: 0;
+  min-width: min-content;
   flex: 1;
 }
 
@@ -445,7 +446,9 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .stat > .mini-bars {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .mini-bars span {
@@ -463,7 +466,7 @@ input[type='search']::-webkit-search-cancel-button {
   width: 70px;
   height: 32px;
   color: var(--chart);
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .squiggle {
@@ -471,7 +474,7 @@ input[type='search']::-webkit-search-cancel-button {
   height: 40px;
   stroke: rgba(255, 255, 255, 0.85);
   stroke-width: 3.5;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .chip-ok {
