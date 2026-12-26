@@ -355,9 +355,17 @@ mod tests {
         base
     }
 
+    /// Lets the workers go on for a moment of real time, without moving the paused clock.
+    async fn go_on() {
+        std::thread::sleep(Duration::from_millis(1));
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    }
+
     async fn settle(jobs: &Jobs, attempts: u32) -> Vec<JobInfo> {
         for _ in 0..2000 {
-            tokio::task::yield_now().await;
+            go_on().await;
             let rows = jobs.list(20, None).unwrap();
             if !rows.is_empty() && rows.iter().all(|j| j.state == Done || j.attempts == attempts) {
                 return rows;
@@ -568,14 +576,20 @@ mod tests {
             }
         }
         jobs.start(hooks.clone(), bots);
+        let done = || {
+            let rows = jobs.list(20, None).unwrap();
+            let done = rows
+                .iter()
+                .filter(|job| job.target == "shop" && job.state == Done);
+            done.count()
+        };
         for _ in 0..2000 {
-            tokio::task::yield_now().await;
+            if done() == 8 && hanging.load(Ordering::Relaxed) >= 5 {
+                break;
+            }
+            go_on().await;
         }
-        let rows = jobs.list(20, None).unwrap();
-        let done = rows
-            .iter()
-            .filter(|job| job.target == "shop" && job.state == Done);
-        assert_eq!(done.count(), 8);
+        assert_eq!(done(), 8);
         // Not too many at once either.
         assert_eq!(hanging.load(Ordering::Relaxed), 5);
     }
