@@ -2,7 +2,7 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.2] - 2026-12-26
 
 ### Changed
 
@@ -196,6 +196,7 @@ The first version, written in NestJS. It ran on the author's own server before t
 - The MCP server at `POST /mcp`.
 - Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
-[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.2.1...main
+[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.2.2...main
+[0.2.2]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.2
 [0.2.1]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.1
 [0.2.0]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.0

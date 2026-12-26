@@ -7,7 +7,7 @@ Dùng `createMypay()` trong backend chạy Node.js 20.12 trở lên. Gói npm t�
 Tải file `mypay-<version>.tgz` từ [GitHub Release](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases), đặt vào thư mục ứng dụng rồi chạy:
 
 ```bash
-npm install ./mypay-0.2.1.tgz
+npm install ./mypay-0.2.2.tgz
 ```
 
 Với Next.js, thêm `serverExternalPackages: ['mypay']` vào cấu hình Next.js và chỉ import gói này ở phía server.
