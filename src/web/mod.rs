@@ -67,6 +67,8 @@ async fn handle(State(web): State<Arc<Web>>, request: Request) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // The server of the fonts need not know where the dashboard is.
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     // Windows PowerShell reads JSON without a charset as Latin-1.
     if headers
         .get(header::CONTENT_TYPE)
@@ -227,13 +229,12 @@ impl Web {
                     .await?;
                 ok(json!({ "paid": payment.is_some(), "payment": payment }))
             }
-            // Telegram: the bot itself checks the token and secret.
+            // Telegram: the bots check the secret themselves.
             ("POST", ["bot", _]) => {
                 let secret = headers
                     .get("x-telegram-bot-api-secret-token")
                     .and_then(|secret| secret.to_str().ok());
-                let (token, update) = (param(1)?, read(headers, body).await?);
-                app.bots.telegram_update(&token, secret, &update);
+                app.bots.telegram_update(secret, &read(headers, body).await?);
                 created(json!({ "status": "ok" }))
             }
 
@@ -410,7 +411,7 @@ fn ok(value: impl Serialize) -> Response {
 }
 
 fn created(value: impl Serialize) -> Response {
-    (StatusCode::CREATED, Json(value)).into_response()
+    (StatusCode::CREATED, ok(value)).into_response()
 }
 
 fn redirect(to: &'static str) -> Response {

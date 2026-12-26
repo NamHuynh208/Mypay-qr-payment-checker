@@ -622,7 +622,8 @@ impl Bots {
         let webhook = self
             .domain
             .as_ref()
-            .map(|domain| json!({"url": format!("https://{domain}/bot/{token}"), "secret_token": secret}));
+            // Without the token, which a proxy in front of Mypay would write to its log.
+            .map(|domain| json!({"url": format!("https://{domain}/bot/telegram"), "secret_token": secret}));
         let mut ready = false;
         let mut offset = 0;
         let mut delay = 1;
@@ -671,19 +672,20 @@ impl Bots {
         }
     }
 
-    /// POST /bot/{token} from Telegram; ignored unless token and secret match.
-    pub fn telegram_update(self: &Arc<Self>, token: &str, secret: Option<&str>, update: &Value) {
+    /// POST /bot/telegram from Telegram. The secret, random for each bot, says which one it is for.
+    pub fn telegram_update(self: &Arc<Self>, secret: Option<&str>, update: &Value) {
         let (Some(_), Some(secret)) = (&self.domain, secret) else {
             return;
         };
-        let known = self
-            .listeners
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(known, listener)| same_secret(known, token) & same_secret(&listener.secret, secret));
-        if known {
-            self.handle(token, update);
+        let token = {
+            let listeners = self.listeners.lock().unwrap();
+            let mut known = listeners.iter();
+            known
+                .find(|(_, listener)| same_secret(&listener.secret, secret))
+                .map(|(token, _)| token.clone())
+        };
+        if let Some(token) = token {
+            self.handle(&token, update);
         }
     }
 
@@ -1472,20 +1474,20 @@ mod tests {
         bots.start(&gates, payments());
         let call = rx.recv().await.unwrap();
         assert_eq!(call.path, "/botsecret/setWebhook");
-        assert_eq!(call.body["url"], "https://example.test/bot/secret");
+        assert_eq!(call.body["url"], "https://example.test/bot/telegram");
         let secret = call.body["secret_token"].as_str();
         assert!(secret.is_some());
         let message =
             |user: i64, text: &str| json!({"message":{"chat":{"id":42},"from":{"id":user},"text":text}});
-        bots.telegram_update("secret", None, &message(123, "/userid"));
-        bots.telegram_update("other", secret, &message(123, "/userid"));
-        bots.telegram_update("secret", secret, &message(999, "/stopCron"));
+        bots.telegram_update(None, &message(123, "/userid"));
+        bots.telegram_update(Some("other"), &message(123, "/userid"));
+        bots.telegram_update(secret, &message(999, "/stopCron"));
         // Only the chat itself and its owner may read payments.
-        bots.telegram_update("secret", secret, &message(999, "/today"));
+        bots.telegram_update(secret, &message(999, "/today"));
         // Telegram gives every anonymous administrator the same id.
         let mut anonymous = message(123, "/stopCron");
         anonymous["message"]["sender_chat"] = json!({"id":42});
-        bots.telegram_update("secret", secret, &anonymous);
+        bots.telegram_update(secret, &anonymous);
         for (user, cmd, reply) in [
             (999, "/chatid", "Your chat id: 42"),
             (999, "/userid", "Your user id: 999"),
@@ -1494,7 +1496,7 @@ mod tests {
             (789, "/startCron", "Scans are running again"),
             (123, "/latest@shop_bot", "No transactions yet."),
         ] {
-            bots.telegram_update("secret", secret, &message(user, cmd));
+            bots.telegram_update(secret, &message(user, cmd));
             let call = rx.recv().await.unwrap();
             assert_eq!(call.body, json!({"chat_id":42,"text":reply}));
         }
@@ -1569,7 +1571,7 @@ mod tests {
         let secret = call.body["secret_token"].as_str().unwrap().to_owned();
         let write = |text: String| {
             let update = json!({"message":{"chat":{"id":-7,"title":"Shop"},"from":{"id":9},"text":text}});
-            bots.telegram_update(TOKEN, Some(&secret), &update);
+            bots.telegram_update(Some(&secret), &update);
         };
         write("/start wrong".into());
         assert!(bots.link_state(code).unwrap()["chat"].is_null());
@@ -1582,7 +1584,7 @@ mod tests {
         assert_eq!(chat, json!({"id":"-7","name":"Shop","adminId":"9"}));
         // Somebody else in the group cannot use the code again.
         let update = json!({"message":{"chat":{"id":8},"from":{"id":8},"text":code}});
-        bots.telegram_update(TOKEN, Some(&secret), &update);
+        bots.telegram_update(Some(&secret), &update);
         assert_eq!(bots.link_state(code).unwrap()["chat"], chat);
 
         let new = json!({"type":"TELEGRAM","token":TOKEN,"chatId":"-7","chatName":"Shop","adminId":"9","language":"vi"});

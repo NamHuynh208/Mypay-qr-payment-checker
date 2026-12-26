@@ -37,7 +37,7 @@ Commands, for the connected chat:
 
 Everybody in a connected group can read the payments with these commands. They only show payments that this notification reports: none if **New payments** is off, and only those that fit its conditions. (The daily report comes whenever you chose an hour for it. When Mypay restarts in the minute it is due, there is none that day.) `/pause` and `/resume` (also `/stopCron` and `/startCron`) only work for the person who connected the bot and for users in `admin_ids`. Connecting another chat replaces them with the person who connected it, or with nobody when that chat is a channel, which does not tell who wrote. When the pause ends, scanning starts even if it was turned off in **Settings**.
 
-Only one program can read a Telegram bot, so do not use the same bot for something else. Without `SERVICE_DOMAIN`, Mypay asks Telegram for messages. With it, Mypay registers `https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>`; the domain needs valid HTTPS and must point to Mypay.
+Only one program can read a Telegram bot, so do not use the same bot for something else. Without `SERVICE_DOMAIN`, Mypay asks Telegram for messages. With it, Mypay registers `https://<SERVICE_DOMAIN>/bot/telegram`; the domain needs valid HTTPS and must point to Mypay.
 
 ## Discord
 

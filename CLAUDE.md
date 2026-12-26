@@ -201,7 +201,7 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
 
 - `src/web/mod.rs`: the router, token and session guards, `check_same_site`,
   `/payments`, `/api/payment-requests/*`, `/gateways/*`, `/api/public/check`,
-  `/bot/:token`, `/demo`, `/admin/queues`.
+  `/bot/telegram`, `/demo`, `/admin/queues`.
 - `src/web/auth.rs`: `AdminAuth` and `CfAccess`. With both `CF_ACCESS_TEAM_DOMAIN` and
   `CF_ACCESS_AUD`, only Cloudflare Access is used (the `Cf-Access-Jwt-Assertion` JWT is
   verified). Otherwise `ADMIN_PASSWORD` is used (a `mypay_session` cookie signed with HMAC

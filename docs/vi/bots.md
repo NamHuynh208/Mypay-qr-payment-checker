@@ -37,7 +37,7 @@ Các lệnh dùng trong cuộc trò chuyện đã kết nối:
 
 Mọi người trong nhóm đã kết nối đều đọc được giao dịch bằng các lệnh này. Lệnh chỉ hiện những giao dịch mà thông báo này được gửi: tắt **Có tiền về** thì không có gì, có điều kiện thì chỉ những giao dịch khớp. (Báo cáo hằng ngày thì vẫn đến khi bạn đã chọn giờ. Nếu Mypay khởi động lại đúng phút gửi thì hôm đó không có báo cáo.) Riêng `/pause` và `/resume` (cũng là `/stopCron` và `/startCron`) chỉ dành cho người đã kết nối bot và những người trong `admin_ids`. Khi kết nối một chat khác, danh sách này được thay bằng người vừa kết nối, hoặc để trống nếu đó là một kênh, vì kênh không cho biết ai đã viết. Hết giờ tạm dừng, Mypay quét lại kể cả khi việc quét đã bị tắt trong **Cài đặt**.
 
-Mỗi bot Telegram chỉ một chương trình đọc được, nên đừng dùng chung bot này cho việc khác. Không có `SERVICE_DOMAIN`, Mypay tự hỏi Telegram xem có tin mới không. Có `SERVICE_DOMAIN`, Mypay đăng ký địa chỉ `https://<SERVICE_DOMAIN>/bot/<BOT_TOKEN>`; tên miền phải có HTTPS hợp lệ và trỏ về Mypay.
+Mỗi bot Telegram chỉ một chương trình đọc được, nên đừng dùng chung bot này cho việc khác. Không có `SERVICE_DOMAIN`, Mypay tự hỏi Telegram xem có tin mới không. Có `SERVICE_DOMAIN`, Mypay đăng ký địa chỉ `https://<SERVICE_DOMAIN>/bot/telegram`; tên miền phải có HTTPS hợp lệ và trỏ về Mypay.
 
 ## Discord
 

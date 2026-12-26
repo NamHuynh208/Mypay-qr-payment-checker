@@ -351,6 +351,7 @@ async fn pages_and_files() {
         assert_eq!(file.status, 200, "{path}");
         assert_eq!(file.header("content-type"), format!("{kind}; charset=utf-8"));
         assert_eq!(file.header("x-content-type-options"), "nosniff");
+        assert_eq!(file.header("referrer-policy"), "same-origin");
         // Cloudflare turns the tag into a weak one.
         let tag = format!("W/{}", file.header("etag"));
         let again = server.send("GET", path, &[("if-none-match", &tag)], "").await;
@@ -955,11 +956,14 @@ async fn loose_and_broken_input() {
         let path = format!("/gateways/stop-gate?{query}");
         assert_eq!(server.get(&path).await.status, status, "{query}");
     }
-    let telegram = server.call("POST", "/bot/123", json!({ "update_id": 1 })).await;
+    let telegram = server
+        .call("POST", "/bot/telegram", json!({ "update_id": 1 }))
+        .await;
     assert_eq!(
         (telegram.status, telegram.json()),
         (201, json!({ "status": "ok" }))
     );
+    assert_eq!(telegram.header("cache-control"), "no-store");
     assert_eq!(server.get("/api/payment-requests/%ff").await.status, 400);
 }
 
