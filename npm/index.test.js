@@ -156,3 +156,30 @@ test('calls fail after stop, and a missing program is reported', async (t) => {
   process.env.MYPAY_BINARY = './does-not-exist';
   await assert.rejects(start(), /could not start/);
 });
+
+test('reports the state of a login, and never calls a bank past a wrong proxy', async () => {
+  const mypay = await start({
+    gateways: [{ ...gateway, name: 'vt_1', type: 'VIETINBANK', proxy: 'home' }],
+    proxies: [{ name: 'home', schema: 'htp', ip: '127.0.0.1', port: '1' }],
+  });
+  assert.ok((await mypay.getStatus('vt_1')).updatedAt instanceof Date);
+  assert.equal(await mypay.answerLogin('vt_1', 'unknown', '1'), false);
+  let login = await mypay.startLogin('vt_1');
+  while (login.connecting) login = await mypay.getLoginState('vt_1');
+  assert.match(login.error, /schema of proxy home/);
+  assert.equal(login.connected, false);
+});
+
+test('output that is not JSON does not end the app', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const before = process.env.MYPAY_BINARY;
+  after(() => {
+    process.env.MYPAY_BINARY = before;
+    delete process.env.NODE_OPTIONS;
+  });
+  // Node itself, as a program that writes something else.
+  const script = encodeURIComponent('console.log("{oops"); process.exit(3)');
+  process.env.MYPAY_BINARY = process.execPath;
+  process.env.NODE_OPTIONS = `--import=data:text/javascript,${script}`;
+  await assert.rejects(start(), /code 3/);
+});

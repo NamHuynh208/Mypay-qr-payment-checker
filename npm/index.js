@@ -123,7 +123,18 @@ async function createMypay(options) {
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
     const lines = (buffered + chunk).split('\n');
     buffered = lines.pop();
-    for (const line of lines) if (line.startsWith('{')) receive(JSON.parse(line));
+    for (const line of lines) {
+      if (!line.startsWith('{')) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        // An error thrown here would end the whole app.
+        console.error('Mypay: ignored a line of output that is not JSON');
+        continue;
+      }
+      receive(message);
+    }
   });
   child.stdin.on('error', () => {}); // 'exit' reports it
   const exited = new Promise((resolve) => {

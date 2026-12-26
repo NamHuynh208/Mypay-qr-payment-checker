@@ -25,7 +25,7 @@ export type Payment = {
 
 export type PaymentTarget = {
   gatewayName: string;
-  type: string;
+  type: GateType | 'TEST';
   bankId: string;
   bankName: string;
   accountNo: string;
@@ -66,6 +66,7 @@ export type GatewayOptions = {
 
 export type ProxyOptions = {
   name: string;
+  /** http, https, socks4 or socks5 */
   schema: string;
   ip: string;
   port: string;
@@ -115,7 +116,7 @@ export type Mypay = {
   getPaymentRequest(id: string): Promise<CheckoutRequest>;
   verifyPaymentRequest(id: string): Promise<CheckoutRequest>;
   getStatus(gatewayName: string): Promise<{
-    state: string;
+    state: 'idle' | 'connecting' | 'ready' | 'scanning' | 'error' | 'disabled';
     message?: string;
     updatedAt: Date;
   }>;
