@@ -2,6 +2,8 @@
 
 Đọc [nhật ký thay đổi](../../CHANGELOG.md) và sao lưu `config/`, `.browser-data/` trước khi nâng cấp. Chọn lúc vắng khách: các yêu cầu thanh toán đang chờ sẽ mất khi khởi động lại.
 
+Sau bản 0.2.3, Mypay mã hóa mật khẩu trong `config.yml`. Muốn quay về 0.2.3 trở về trước, hãy [giải mã trước](installation.md#mật-khẩu-được-mã-hóa).
+
 ## Từ 0.1 lên 0.2
 
 Mypay chuyển từ Redis sang SQLite (`config/mypay.db`). `config.yml` và `mypay.env` giữ nguyên. **Nếu bạn bỏ qua bước nhập giao dịch**, lần quét đầu tiên sẽ báo lại các khoản chuyển gần đây tới webhook và bot. Web của bạn phải bỏ qua `transaction_id` đã xử lý để không giao hàng hai lần.

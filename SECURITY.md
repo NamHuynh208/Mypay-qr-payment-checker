@@ -14,7 +14,7 @@ Only the latest release and the `main` branch receive security fixes.
 
 ## Running Mypay safely
 
-- Keep `config/` and `.browser-data/` private. They hold bank passwords, tokens and sessions in plain text.
+- Keep `config/` and `.browser-data/` private. Passwords and tokens in `config.yml` are [encrypted](docs/installation.md#encrypted-passwords), but `mypay.env` (dashboard password, API token), the transactions and the bank sessions are plain text, and with Docker the key is in `.browser-data/`. Someone who can run programs as you can read everything.
 - On a computer that other people also have an account on, run Mypay in Docker if you use MB Bank, ACB or Techcombank. Without Docker, the other accounts can reach the Chrome that Mypay controls.
 - Use a secondary bank account that only receives payments.
 - Do not expose port 3001 directly. Use HTTPS through a tunnel or reverse proxy.

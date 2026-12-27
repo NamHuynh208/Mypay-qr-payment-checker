@@ -27,7 +27,7 @@ Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers
 > - Mypay does not use an official bank API. A bank can change its website and break Mypay, or lock your login.
 > - Using it may break your bank's terms of service. Vietcombank, for example, does not let customers enter their login details in unofficial apps. Read your bank's terms first.
 > - Use it only with your own accounts. Do not run it as a service for other people: that may need a payment license. See the [disclaimer](#disclaimer).
-> - Bank passwords are stored as plain text in `config/config.yml` on your machine. Anyone who can read that file can log in to your bank.
+> - Bank passwords are stored on your machine, [encrypted](docs/installation.md#encrypted-passwords) in `config/config.yml`. That protects a leaked copy of the file, not a machine that someone else controls: Mypay must be able to read the passwords, and so can they.
 > - Use a secondary account that holds little money and only receives payments.
 
 ## Features

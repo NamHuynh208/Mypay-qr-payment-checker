@@ -2,6 +2,8 @@
 
 Read the [changelog](../CHANGELOG.md) and back up `config/` and `.browser-data/` before you upgrade. Pick a quiet moment: payment requests that are still waiting are lost on restart.
 
+After 0.2.3, Mypay encrypts the passwords in `config.yml`. To go back to 0.2.3 or earlier, [decrypt them first](installation.md#encrypted-passwords).
+
 ## From 0.1 to 0.2
 
 Mypay moved from Redis to SQLite (`config/mypay.db`). `config.yml` and `mypay.env` stay as they are. **If you skip the transaction import**, the first scan reports recent transfers to your webhooks and bots again. Your website must ignore a `transaction_id` it has already handled, so that nothing is delivered twice.

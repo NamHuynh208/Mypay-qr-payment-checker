@@ -25,7 +25,7 @@ Tất cả đều quản lý được trên dashboard.
 
 ## File cài đặt
 
-File mặc định là `config/config.yml`. File này chứa thông tin đăng nhập ngân hàng và không được Git theo dõi.
+File mặc định là `config/config.yml`. File này chứa thông tin đăng nhập ngân hàng và không được Git theo dõi. Bạn cứ ghi mật khẩu dạng chữ thường, Mypay sẽ [mã hóa](installation.md#mật-khẩu-được-mã-hóa) ở lần khởi động sau. Việc này cũng xóa các ghi chú trong file.
 
 ```yml
 bots: {}

@@ -5,6 +5,7 @@
 Đọc cuối file `mypay.log` (ứng dụng) hoặc chạy `docker compose logs --tail 50 app` (Docker). Dòng bắt đầu bằng `Mypay could not start:` cho biết cần sửa gì.
 
 - **Không mở được `localhost:3001`:** với bản ứng dụng, chạy lại `./mypay install`. Với Docker, kiểm tra Docker Desktop đang chạy, rồi chạy `docker compose ps`. Nếu chương trình khác đang dùng cổng 3001, thêm `PORT=3002` vào `.env` rồi chạy lại `./mypay install` hoặc `docker compose up -d`.
+- **`Could not decrypt ... in config.yml`:** khóa bị mất hoặc thuộc về máy khác. Xem [Mật khẩu được mã hóa](installation.md#mật-khẩu-được-mã-hóa).
 - **Quên mật khẩu dashboard:** mở `config/mypay.env`, hoặc chạy `docker compose exec app cat config/mypay.env`.
 - **Nhập sai mật khẩu quá nhiều lần:** chờ một phút, hoặc dùng trình duyệt bạn từng đăng nhập.
 - **Webhook không tới được web chạy cùng máy:** bên trong Docker, `localhost` là chính container. Dùng `http://host.docker.internal:<port>/...`.

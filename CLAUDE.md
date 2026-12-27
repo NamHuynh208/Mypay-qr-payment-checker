@@ -48,6 +48,7 @@ Commands of the `mypay` binary:
   Task Scheduler (`src/service.rs`), which start the internal command `mypay background`.
 - `mypay embed`: JSON-lines engine on stdin/stdout for the `npm/` package.
 - `mypay import-payments`: load a JSON list of transactions from stdin into `config/mypay.db`.
+- `mypay decrypt-config`: write the secrets in `config.yml` as plain text again (`PaymentConfig::unprotect`).
 - `mypay healthcheck`: exit 0 if the server on `PORT` answers `/login`. Docker runs it as root, so
   it must not create files.
 - `mypay --version`: print the version.
@@ -100,7 +101,12 @@ are missing (except with Cloudflare Access or `ADMIN_AUTH_DISABLED=true`).
 - `src/settings.rs`: reads and validates environment variables (`Settings::from_vars`,
   `Settings::for_embedding`), `prepare_env`.
 - `src/payment_config.rs`: reads and writes `config/config.yml` through a temporary file
-  and an atomic rename (`write_private`, mode `0600` on Unix).
+  and an atomic rename (`write_private`, mode `0600` on Unix). The fields in `SECRETS` are stored as
+  `{encrypted: ...}`; add new secret fields there. Older versions refuse that form instead of
+  sending it to a bank, so keep it a mapping.
+- `src/secrets.rs`: the key of `config.yml` (`KeyPlace`: DPAPI, macOS keychain, or a file) and
+  AES-256-GCM (`Vault`). Only `src/main.rs` sets `Settings::config_key`, so tests never touch a real
+  key. A key is never replaced. `protect()` runs after a good start, so a failed update can go back.
 - `src/db.rs`: opens `config/mypay.db` (mode `0600`, `journal_mode=DELETE`,
   `synchronous=FULL` to be safe on Docker bind mounts).
 - `src/error.rs`: `AppError`. Status 500 is always logged internally and only returns

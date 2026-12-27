@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium fonts-noto-core ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 # Reachable from outside the container; docker-compose.yml decides from where.
-ENV CHROME_PATH=/usr/bin/chromium MYPAY_HOST=0.0.0.0
+# The key must outlive the container, and not lie next to the config.yml that it opens.
+ENV CHROME_PATH=/usr/bin/chromium MYPAY_HOST=0.0.0.0 MYPAY_KEY_FILE=/app/.browser-data/config.key
 WORKDIR /app
 COPY --from=build /mypay /usr/local/bin/mypay
 COPY LICENSE ./

@@ -1,5 +1,8 @@
 use anyhow::{bail, Context};
-use mypay::{app::App, db::Db, embed, payments::Payments, settings, settings::Settings, types::Payment, web};
+use mypay::{
+    app::App, db::Db, embed, payment_config::PaymentConfig, payments::Payments, secrets::KeyPlace, settings,
+    settings::Settings, types::Payment, web,
+};
 use std::process::ExitCode;
 use std::sync::Arc;
 use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -13,6 +16,8 @@ const HELP: &str = "Mypay - confirms VietQR transfers to your own bank account
   mypay uninstall        stop it and undo install, the data stays
   mypay import-payments  load the old version's JSON transactions from stdin,
                          so webhooks do not report them twice
+  mypay decrypt-config   write the passwords in config.yml as plain text again,
+                         to move to another computer or an earlier version
   mypay healthcheck      exit 0 if the server is running
   mypay embed            used by the npm package";
 
@@ -27,6 +32,7 @@ fn main() -> ExitCode {
         Some("uninstall") => service::uninstall(),
         Some("background") => background(),
         Some("import-payments") => import_payments(),
+        Some("decrypt-config") => decrypt_config(),
         Some("healthcheck") => healthcheck(),
         Some("embed") => {
             log_to(std::io::stderr, true);
@@ -48,6 +54,7 @@ fn main() -> ExitCode {
             let what = match command.as_deref() {
                 Some("install") => "Mypay could not be installed",
                 Some("uninstall") => "Mypay could not be turned off",
+                Some("decrypt-config") => "config.yml stays as it is",
                 _ => "Mypay could not start",
             };
             eprintln!("\n{what}: {error:#}");
@@ -66,8 +73,10 @@ fn env_vars() -> std::collections::HashMap<String, String> {
 fn load_settings() -> anyhow::Result<Settings> {
     let mut vars = env_vars();
     settings::prepare_env(&std::env::current_dir()?, &mut vars)?;
-    Settings::from_vars(&vars)
-        .context("Check the .env file (sample: .env.example) and config/mypay.env, then try again")
+    let mut settings = Settings::from_vars(&vars)
+        .context("Check the .env file (sample: .env.example) and config/mypay.env, then try again")?;
+    settings.config_key = KeyPlace::find(&vars, &settings.config_path);
+    Ok(settings)
 }
 
 /// Mypay types the bank passwords into Chrome, so no RUST_LOG may log what it sends there.
@@ -114,6 +123,10 @@ fn serve(in_background: bool) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("Could not open port {port}, another program may be using it"))?;
         let app = App::start(settings)?;
+        // Only after a good start: an update that fails leaves a file the old version can read.
+        if let Err(error) = app.config.protect().await {
+            tracing::warn!("The passwords in config.yml are not encrypted. {error}");
+        }
         if app.gates.is_simulator_on() {
             tracing::warn!(
                 "The simulator is on: anyone who can open the dashboard can create fake transactions. Turn it off before selling for real."
@@ -198,6 +211,14 @@ fn import_payments() -> anyhow::Result<()> {
         "Imported {added} transactions, skipped {} already stored",
         payments.len() - added
     );
+    Ok(())
+}
+
+fn decrypt_config() -> anyhow::Result<()> {
+    let settings = load_settings()?;
+    let config = PaymentConfig::new(&settings.config_path).with_key(settings.config_key);
+    block_on(async move { Ok(config.unprotect().await?) })?;
+    println!("The passwords in config.yml are plain text now. The next start of Mypay encrypts them again.");
     Ok(())
 }
 

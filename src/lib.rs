@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod payment_config;
 pub mod payments;
 pub mod proxy;
+pub mod secrets;
 pub mod settings;
 pub mod types;
 pub mod web;

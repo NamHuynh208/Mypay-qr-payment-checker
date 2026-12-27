@@ -79,6 +79,21 @@ Dữ liệu nằm trong thư mục `mypay`: `config/` (`config.yml`, `mypay.env`
 
 Nếu máy này còn có tài khoản của người khác, hãy dùng bản Docker cho MB Bank, ACB và Techcombank. Khi không dùng Docker, chương trình của họ có thể truy cập vào Chrome mà Mypay đang điều khiển trong lúc nó mở.
 
+### Mật khẩu được mã hóa
+
+Mypay mã hóa thông tin đăng nhập ngân hàng, token và mật khẩu proxy trong `config.yml` khi khởi động và mỗi lần bạn lưu trên dashboard. Người chỉ có được một bản sao của file đó thì không đọc được. Khóa nằm ở chỗ khác:
+
+| Nơi chạy Mypay       | Khóa |
+| -------------------- | ---- |
+| Ứng dụng trên Windows | `config/config.key`, chỉ tài khoản Windows của bạn trên máy này mở được |
+| Ứng dụng trên macOS  | Trong keychain của bạn, tên là Mypay |
+| Ứng dụng trên Linux  | `~/.config/mypay/config.key` |
+| Docker               | `.browser-data/config.key` |
+
+- **Docker:** bản sao lưu có cả `config/` lẫn `.browser-data/` thì cũng có luôn khóa. Hãy cất riêng hai thư mục, hoặc đặt `MYPAY_KEY_FILE` tới một file trong thư mục khác mà bạn gắn vào container. Thư mục đó phải còn nguyên khi container được thay.
+- **Mất khóa:** Mypay không khởi động và báo giá trị nào không đọc được. Hãy trả khóa về chỗ cũ, hoặc ghi lại mật khẩu và token trong `config.yml`.
+- **Chuyển sang máy khác, quay về bản cũ, hoặc đổi giữa ứng dụng và Docker:** trước tiên hãy đưa mật khẩu về dạng chữ thường. Tắt ứng dụng bằng `./mypay uninstall`, rồi chạy `./mypay decrypt-config`. Với Docker, chạy `docker compose down`, rồi `docker compose run --rm app mypay decrypt-config`. Lần khởi động sau sẽ mã hóa lại. Bản 0.2.3 trở về trước không khởi động được với file đã mã hóa.
+
 ### Bản ứng dụng
 
 | Việc cần làm                               | Lệnh                  |

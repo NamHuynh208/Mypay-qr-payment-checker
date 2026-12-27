@@ -1,3 +1,4 @@
+use crate::secrets::KeyPlace;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,6 +18,9 @@ pub struct Settings {
     pub port: u16,
     /// Folder holding config.yml, mypay.env and mypay.db.
     pub config_path: PathBuf,
+    /// Encrypts the secrets in config.yml. Only the program sets it, so that tests and the
+    /// embedded version never touch the key of this computer.
+    pub config_key: Option<KeyPlace>,
     /// Saved browser profiles and trusted device ids.
     pub browser_data_dir: PathBuf,
     /// Captcha service for MB Bank and ACB: POST {url}/resolver.
@@ -119,6 +123,7 @@ impl Settings {
             host: *address.ip(),
             port: address.port(),
             config_path: config_path(vars),
+            config_key: None,
             browser_data_dir: PathBuf::from(".browser-data"),
             captcha_api_base_url: text("CAPTCHA_API_BASE_URL")
                 .map(|url| url.trim_end_matches('/').to_string()),

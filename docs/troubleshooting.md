@@ -5,6 +5,7 @@
 Read the end of `mypay.log` (app) or run `docker compose logs --tail 50 app` (Docker). The line that starts with `Mypay could not start:` says what to fix.
 
 - **`localhost:3001` does not open:** with the app, run `./mypay install` again. With Docker, check that Docker Desktop is running, then run `docker compose ps`. If another program uses port 3001, add `PORT=3002` to `.env` and run `./mypay install` or `docker compose up -d` again.
+- **`Could not decrypt ... in config.yml`:** the key is missing or belongs to another computer. See [Encrypted passwords](installation.md#encrypted-passwords).
 - **Forgotten dashboard password:** open `config/mypay.env`, or run `docker compose exec app cat config/mypay.env`.
 - **Too many wrong passwords:** wait one minute, or use a browser you have logged in with before.
 - **Webhooks do not reach a website on the same machine:** inside Docker, `localhost` is the container itself. Use `http://host.docker.internal:<port>/...`.

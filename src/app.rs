@@ -38,7 +38,7 @@ struct SimulatorSetting {
 impl App {
     /// Reads config.yml, opens the database and starts the background work.
     pub fn start(mut settings: Settings) -> anyhow::Result<Arc<Self>> {
-        let config = PaymentConfig::new(&settings.config_path);
+        let config = PaymentConfig::new(&settings.config_path).with_key(settings.config_key.clone());
         if let Some(simulator) = config.setting::<SimulatorSetting>("simulator")? {
             settings.simulator = simulator.enabled;
         }

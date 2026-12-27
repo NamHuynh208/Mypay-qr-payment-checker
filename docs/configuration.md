@@ -28,6 +28,7 @@ Banks, webhooks, bots and proxies are configured in `config/config.yml` or on th
 | `ACB_MANUAL_LOGIN`               | `false`             | Open the ACB browser for manual verification. Needs a display and only works outside Docker. |
 | `SERVICE_DOMAIN`                 | Not set             | HTTPS domain that Telegram calls. Without it, bots use polling. |
 | `PAYMENT_CONFIG_PATH`            | `config/config.yml` | Path of the YAML settings file. `mypay.db` and `mypay.env` are stored in the same folder. |
+| `MYPAY_KEY_FILE`                 | Depends on the system | File with the key for the [encrypted passwords](installation.md#encrypted-passwords). Mypay creates it if it is missing. |
 | `CF_ACCESS_TEAM_DOMAIN`          | Empty               | Cloudflare Access team domain, for example `your-team.cloudflareaccess.com`. |
 | `CF_ACCESS_AUD`                  | Empty               | Application Audience (AUD) tag of the Access application. |
 | `ADMIN_AUTH_DISABLED`            | `false`             | `true` removes the dashboard login. For local use only, never on a public server. The dashboard then only opens at `localhost`, an IP address, a name of your home network such as `my-pc.local`, or `SERVICE_DOMAIN`. |

@@ -79,6 +79,21 @@ Your data is in the `mypay` folder: `config/` (`config.yml`, `mypay.env`, `mypay
 
 If other people also have an account on this computer, use Docker for MB Bank, ACB and Techcombank. Without Docker, their programs can reach the Chrome that Mypay controls while it is open.
 
+### Encrypted passwords
+
+Mypay encrypts the bank logins, tokens and proxy passwords in `config.yml` when it starts and whenever you save on the dashboard. Someone who only gets a copy of that file cannot read them. The key is somewhere else:
+
+| Where Mypay runs | The key |
+| ---------------- | ------- |
+| App on Windows   | `config/config.key`, which only your Windows account on this computer can open |
+| App on macOS     | In your keychain, under the name Mypay |
+| App on Linux     | `~/.config/mypay/config.key` |
+| Docker           | `.browser-data/config.key` |
+
+- **Docker:** a backup that holds both `config/` and `.browser-data/` also holds the key. Keep the two apart, or set `MYPAY_KEY_FILE` to a file in another folder that you mount into the container. That folder must stay when the container is replaced.
+- **Lost key:** Mypay does not start and says which value it cannot read. Put the key back, or write the passwords and tokens in `config.yml` again.
+- **Another computer, an earlier version, or a change between app and Docker:** first write the passwords as plain text again. Stop the app with `./mypay uninstall`, then run `./mypay decrypt-config`. With Docker, run `docker compose down`, then `docker compose run --rm app mypay decrypt-config`. The next start encrypts them again. Version 0.2.3 and earlier do not start with an encrypted file.
+
 ### App
 
 | Task                                       | Command               |

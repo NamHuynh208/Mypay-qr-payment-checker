@@ -28,6 +28,7 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `ACB_MANUAL_LOGIN`               | `false`             | Mở trình duyệt ACB để tự xác thực. Cần có màn hình và chỉ chạy được ngoài Docker. |
 | `SERVICE_DOMAIN`                 | Chưa đặt            | Tên miền HTTPS để Telegram gọi tới. Không đặt thì bot tự hỏi Telegram (polling). |
 | `PAYMENT_CONFIG_PATH`            | `config/config.yml` | Đường dẫn file cài đặt YAML. `mypay.db` và `mypay.env` nằm cùng thư mục. |
+| `MYPAY_KEY_FILE`                 | Tùy hệ điều hành    | File chứa khóa của [mật khẩu đã mã hóa](installation.md#mật-khẩu-được-mã-hóa). Chưa có thì Mypay tự tạo. |
 | `CF_ACCESS_TEAM_DOMAIN`          | Trống               | Tên miền nhóm của Cloudflare Access, ví dụ `your-team.cloudflareaccess.com`. |
 | `CF_ACCESS_AUD`                  | Trống               | Mã Application Audience (AUD) của ứng dụng Access. |
 | `ADMIN_AUTH_DISABLED`            | `false`             | `true` bỏ đăng nhập dashboard. Chỉ dùng trên máy cá nhân, không bao giờ trên server công khai. Khi đó dashboard chỉ mở được qua `localhost`, địa chỉ IP, tên trong mạng nhà như `my-pc.local`, hoặc `SERVICE_DOMAIN`. |

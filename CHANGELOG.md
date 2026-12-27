@@ -4,6 +4,16 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+The first start encrypts the passwords in `config.yml`, which removes the comments in that file. To go back to 0.2.3 or earlier afterwards, run `mypay decrypt-config` first.
+
+### Security
+
+- Bank logins, webhook and bot tokens and proxy passwords in `config.yml` are now encrypted (AES-256-GCM), so a leaked copy of the file is useless. The key is protected by Windows or the keychain of macOS, and is a separate file on Linux and in Docker. See [Encrypted passwords](docs/installation.md#encrypted-passwords).
+
+### Added
+
+- `mypay decrypt-config` writes the passwords as plain text again, to move to another computer. `MYPAY_KEY_FILE` chooses another file for the key.
+
 ## [0.2.3] - 2026-12-26
 
 If you use Timo, press **Connect** after the update and enter one more OTP.

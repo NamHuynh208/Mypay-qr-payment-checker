@@ -25,7 +25,7 @@ You can manage all of them on the dashboard.
 
 ## Settings file
 
-The default file is `config/config.yml`. It contains your bank logins and is ignored by Git.
+The default file is `config/config.yml`. It contains your bank logins and is ignored by Git. Write a password as plain text, Mypay [encrypts it](installation.md#encrypted-passwords) at the next start. That also removes the comments in the file.
 
 ```yml
 bots: {}

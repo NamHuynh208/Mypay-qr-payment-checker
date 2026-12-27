@@ -1,5 +1,6 @@
 //! Reads and writes config.yml.
 use crate::error::{AppError, Result};
+use crate::secrets::{KeyPlace, Vault};
 use serde::de::DeserializeOwned;
 use serde_norway::{Mapping, Value};
 use std::fs::{File, OpenOptions};
@@ -11,17 +12,87 @@ use std::sync::Arc;
 pub struct PaymentConfig {
     path: PathBuf,
     write_lock: Arc<tokio::sync::Mutex<()>>,
+    /// None writes the secrets as they are.
+    vault: Option<Arc<Vault>>,
 }
+
+/// What config.yml holds as `{encrypted: ...}`. A value written by hand is encrypted at the next
+/// start. Version 0.2.3 and earlier refuse such a file, and so never send the text to a bank.
+const SECRETS: [(&str, &[&str]); 4] = [
+    ("gateways", &["login_id", "password", "token", "device_id"]),
+    ("webhooks", &["token"]),
+    ("bots", &["token", "password"]),
+    ("proxies", &["password", "change_url"]),
+];
 
 impl PaymentConfig {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
             write_lock: Arc::default(),
+            vault: None,
         }
     }
 
+    pub fn with_key(mut self, place: Option<KeyPlace>) -> Self {
+        self.vault = place.map(|place| Arc::new(Vault::new(place)));
+        self
+    }
+
+    /// Encrypts what an earlier version or the owner wrote. The file is only written if needed,
+    /// because that removes its comments.
+    pub async fn protect(&self) -> Result<()> {
+        let Some(vault) = &self.vault else {
+            return Ok(());
+        };
+        let _guard = self.write_lock.lock().await;
+        let mut found = false;
+        let mut config = self.read_file()?;
+        for_secrets(&mut config, |_, value| {
+            found |= is_plain(value);
+            Ok(())
+        })?;
+        if !found {
+            return Ok(());
+        }
+        vault.prepare().map_err(|error| {
+            AppError::internal(format!("Could not use the key in {}: {error:#}", vault.place))
+        })?;
+        self.write(&self.read()?)
+    }
+
+    /// For another computer or an earlier version. The next start encrypts again.
+    pub async fn unprotect(&self) -> Result<()> {
+        let _guard = self.write_lock.lock().await;
+        self.write_file(&self.read()?)
+    }
+
     fn read(&self) -> Result<Mapping> {
+        let mut config = self.read_file()?;
+        for_secrets(&mut config, |field, value| {
+            let Some(text) = encrypted(value) else {
+                return Ok(());
+            };
+            let plain = match &self.vault {
+                Some(vault) => vault
+                    .decrypt(field, text)
+                    .map_err(|error| format!("{error:#} ({})", vault.place)),
+                None => Err("there is no key".to_owned()),
+            };
+            let plain = plain.and_then(|json| {
+                serde_json::from_slice::<Value>(&json).map_err(|_| "the value is damaged".to_owned())
+            });
+            *value = plain.map_err(|reason| {
+                AppError::internal(format!(
+                    "Could not decrypt {field} in config.yml: {reason}. Put the right key back, or write the value again in place of {{encrypted: ...}}"
+                ))
+            })?;
+            Ok(())
+        })?;
+        Ok(config)
+    }
+
+    fn read_file(&self) -> Result<Mapping> {
         let text = std::fs::read_to_string(&self.path).map_err(|error| {
             AppError::internal(format!("Could not read {}: {error}", self.path.display()))
         })?;
@@ -107,8 +178,38 @@ impl PaymentConfig {
         self.write(&config)
     }
 
-    /// Temporary file, then rename: a crash cannot leave half a config.
     fn write(&self, config: &Mapping) -> Result<()> {
+        let Some(vault) = &self.vault else {
+            return self.write_file(config);
+        };
+        // Saving a bank must work without a key too, as it did before there was one. Nothing in
+        // the file is encrypted then, or reading it would have failed.
+        if let Err(error) = vault.prepare() {
+            tracing::warn!(
+                "Passwords in config.yml are not encrypted, no key in {}: {error:#}",
+                vault.place
+            );
+            return self.write_file(config);
+        }
+        let mut config = config.clone();
+        for_secrets(&mut config, |field, value| {
+            if is_plain(value) {
+                // As JSON, because a password of digits may be written as a number.
+                let text = serde_json::to_vec(value)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|json| vault.encrypt(field, &json))
+                    .map_err(|error| {
+                        AppError::internal(format!("Could not encrypt config.yml: {error:#}"))
+                    })?;
+                *value = Value::Mapping(Mapping::from_iter([("encrypted".into(), text.into())]));
+            }
+            Ok(())
+        })?;
+        self.write_file(&config)
+    }
+
+    /// Temporary file, then rename: a crash cannot leave half a config.
+    fn write_file(&self, config: &Mapping) -> Result<()> {
         let fail = |error: std::io::Error| {
             AppError::internal(format!("Could not write {}: {error}", self.path.display()))
         };
@@ -125,6 +226,31 @@ impl PaymentConfig {
         }
         written.map_err(fail)
     }
+}
+
+/// Calls `change` with the name of each field in `SECRETS`, like `gateways.password`, and its value.
+fn for_secrets(config: &mut Mapping, mut change: impl FnMut(&str, &mut Value) -> Result<()>) -> Result<()> {
+    for (section, fields) in SECRETS {
+        let Some(Value::Mapping(entries)) = config.get_mut(section) else {
+            continue;
+        };
+        for entry in entries.values_mut().filter_map(Value::as_mapping_mut) {
+            for field in fields {
+                if let Some(value) = entry.get_mut(*field) {
+                    change(&format!("{section}.{field}"), value)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encrypted(value: &Value) -> Option<&str> {
+    value.as_mapping()?.get("encrypted")?.as_str()
+}
+
+fn is_plain(value: &Value) -> bool {
+    value.is_number() || value.as_str().is_some_and(|text| !text.is_empty())
 }
 
 /// A list, the other way to write several entries, must be neither ignored nor overwritten.
@@ -240,6 +366,97 @@ mod tests {
         for empty in ["bots", "proxies", "gateways"] {
             assert!(config.section(empty).unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn secrets_are_encrypted_in_the_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        let text = "# mine
+gateways:
+  b: {type: TPBANK, login_id: login-1, password: 'pass-1', device_id: device-1, account: '456'}
+  a: {type: VCBBANK, password: 123456789, token: ''}
+webhooks:
+  hook: {url: 'http://a', token: hook-token}
+bots:
+  mail: {type: EMAIL, password: mail-pass}
+proxies:
+  p: {username: user, password: proxy-pass, change_url: 'http://change-key'}
+";
+        std::fs::write(&path, text).unwrap();
+        let plain = PaymentConfig::new(&path).read().unwrap();
+        let file = || std::fs::read_to_string(&path).unwrap();
+        let place = KeyPlace::File(dir.path().join("key"));
+        let config = PaymentConfig::new(&path).with_key(Some(place.clone()));
+        config.protect().await.unwrap();
+        let protected = file();
+        for secret in [
+            "login-1",
+            "pass-1",
+            "device-1",
+            "123456789",
+            "hook-token",
+            "mail-pass",
+            "proxy-pass",
+            "change-key",
+        ] {
+            assert!(!protected.contains(secret), "{secret} in {protected}");
+        }
+        assert!(
+            protected.contains("456") && protected.contains("http://a") && protected.contains("token: ''")
+        );
+        assert_eq!(config.read().unwrap(), plain);
+        // Nothing left to do: the file, and comments added since, stay as they are.
+        std::fs::write(&path, format!("# new\n{protected}")).unwrap();
+        config.protect().await.unwrap();
+        assert_eq!(file(), format!("# new\n{protected}"));
+
+        // After a restart, a change on the dashboard and one by hand.
+        let config = PaymentConfig::new(&path).with_key(Some(place.clone()));
+        let entry: Mapping = serde_norway::from_str("url: 'http://b'\ntoken: second-token").unwrap();
+        config.set("webhooks", "second", Some(entry)).await.unwrap();
+        assert!(!file().contains("second-token"));
+        assert_eq!(config.section("webhooks").unwrap()[1]["token"], "second-token");
+        assert_eq!(config.section("webhooks").unwrap()[0]["token"], "hook-token");
+        config.set("webhooks", "second", None).await.unwrap();
+
+        // For an earlier version, which has no key.
+        config.unprotect().await.unwrap();
+        assert_eq!(PaymentConfig::new(&path).read().unwrap(), plain);
+        config.protect().await.unwrap();
+
+        // Without the key nothing is lost, sent or replaced.
+        let before = file();
+        std::fs::rename(dir.path().join("key"), dir.path().join("lost")).unwrap();
+        for config in [
+            PaymentConfig::new(&path).with_key(Some(place)),
+            PaymentConfig::new(&path),
+        ] {
+            let error = config.section("gateways").unwrap_err();
+            assert!(
+                error.message.contains("Could not decrypt gateways.login_id"),
+                "{error}"
+            );
+            assert!(config.set("webhooks", "hook", None).await.is_err());
+            assert!(config.unprotect().await.is_err());
+        }
+        assert_eq!(file(), before);
+        assert!(!dir.path().join("key").exists());
+    }
+
+    #[tokio::test]
+    async fn banks_can_be_saved_where_no_key_can_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        let text = "# mine\ngateways:\n  a: {password: secret}\n";
+        std::fs::write(&path, text).unwrap();
+        // A file where the folder of the key should be.
+        let place = KeyPlace::File(path.join("key"));
+        let config = PaymentConfig::new(&path).with_key(Some(place));
+        assert!(config.protect().await.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        config.set("gateways", "b", Some(Mapping::new())).await.unwrap();
+        assert_eq!(config.section("gateways").unwrap()[0]["password"], "secret");
     }
 
     #[test]

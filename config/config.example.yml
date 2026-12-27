@@ -1,3 +1,5 @@
+# Write passwords and tokens as plain text: Mypay encrypts them when it starts.
+
 # Easier on the dashboard, page Notifications.
 bots:
   test_telegram_bot:
