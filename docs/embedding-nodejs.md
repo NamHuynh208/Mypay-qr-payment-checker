@@ -7,7 +7,7 @@ Use `createMypay()` in a backend with Node.js 20.12 or later. The npm package ru
 Download the `mypay-<version>.tgz` file from a [GitHub Release](https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases), put it in your app's folder and run:
 
 ```bash
-npm install ./mypay-0.2.3.tgz
+npm install ./mypay-0.3.0.tgz
 ```
 
 With Next.js, add `serverExternalPackages: ['mypay']` to the Next.js configuration and only import the package on the server.

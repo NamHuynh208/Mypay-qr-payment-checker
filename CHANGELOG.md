@@ -4,6 +4,8 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 The first start encrypts the passwords in `config.yml`, which removes the comments in that file. To go back to 0.2.3 or earlier afterwards, run `mypay decrypt-config` first.
 
 ### Security
@@ -225,7 +227,8 @@ The first version, written in NestJS. It ran on the author's own server before t
 - The MCP server at `POST /mcp`.
 - Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
-[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.2.3...main
+[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.3.0...main
+[0.3.0]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.3.0
 [0.2.3]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.3
 [0.2.2]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.2
 [0.2.1]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.1
