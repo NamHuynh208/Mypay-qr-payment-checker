@@ -134,11 +134,25 @@ fn payments(data: &Value) -> Result<Vec<Payment>> {
         .into_iter()
         .flatten()
         .filter_map(|row| {
+            let ref_no = row["refNo"].as_str().filter(|s| !s.is_empty())?;
+            let amount = integer(&row["creditAmount"])?;
+            let account_receiver = row["accountNo"].as_str()?;
+            match row["currency"].as_str().filter(|s| !s.is_empty()) {
+                Some(currency) if currency.eq_ignore_ascii_case("VND") => {}
+                Some(_) => return None,
+                None if amount > 0 => {
+                    tracing::error!(
+                        "Skipped a transfer without a currency: the bank may have changed its format"
+                    );
+                    return None;
+                }
+                None => return None,
+            }
             Some(Payment {
-                transaction_id: format!("mbbank-{}", row["refNo"].as_str().filter(|s| !s.is_empty())?),
-                amount: integer(&row["creditAmount"])?,
+                transaction_id: format!("mbbank-{ref_no}"),
+                amount,
                 content: row["description"].as_str().unwrap_or_default().into(),
-                account_receiver: row["accountNo"].as_str()?.into(),
+                account_receiver: account_receiver.into(),
                 date: readable(parse_vn(row["transactionDate"].as_str()?, "%d/%m/%Y %H:%M:%S"))?,
                 gate: GateType::Mbbank,
             })
@@ -270,7 +284,7 @@ mod tests {
                 assert_eq!(body["accountNo"],"123456789");
                 assert_eq!(body["deviceIdCommon"],"dev");
                 if body["sessionId"]=="expired" {return Json(json!({"result":{"responseCode":"GW200"}}));}
-                Json(json!({"result":{"ok":true},"transactionHistoryList":[{}, {"refNo":"01","creditAmount":"11000.00","description":"PAY","accountNo":"123456789","transactionDate":"14/12/2023 04:29:00"}]}))
+                Json(json!({"result":{"ok":true},"transactionHistoryList":[{}, {"refNo":"01","creditAmount":"11000.00","currency":"VND","description":"PAY","accountNo":"123456789","transactionDate":"14/12/2023 04:29:00"}]}))
             }))).await;
         bank.session = Some(("expired".into(), "dev".into()));
         assert_eq!(
@@ -321,5 +335,55 @@ mod tests {
         assert_eq!(bank.history(&cx).await?.len(), 1);
         assert_eq!(calls.load(SeqCst), 2);
         Ok(())
+    }
+
+    #[test]
+    fn rejects_non_vnd_and_missing_currency() {
+        let row = |ref_no: &str, amount: &str, currency: Value| {
+            let mut item = json!({
+                "refNo": ref_no,
+                "creditAmount": amount,
+                "description": "PAY123",
+                "accountNo": "123456789",
+                "transactionDate": "14/12/2023 04:29:00"
+            });
+            if !currency.is_null() {
+                item["currency"] = currency;
+            }
+            item
+        };
+        let data = json!({
+            "result": { "ok": true },
+            "transactionHistoryList": [
+                row("USD1", "50000", json!("USD")),
+                row("NONE1", "50000", json!(null)),
+                row("ZERO_NONE", "0", json!(null)),
+                row("VND1", "50000", json!("VND")),
+                row("VND2", "50000", json!("vnd")),
+            ]
+        });
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = std::sync::Mutex::new(file.reopen().unwrap());
+        let ids: Vec<_> = tracing::subscriber::with_default(
+            tracing_subscriber::fmt()
+                .with_writer(writer)
+                .with_ansi(false)
+                .finish(),
+            || {
+                payments(&data)
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| p.transaction_id)
+                    .collect()
+            },
+        );
+        assert_eq!(ids, vec!["mbbank-VND1", "mbbank-VND2"]);
+        let log = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(
+            log.matches("Skipped a transfer without a currency: the bank may have changed its format")
+                .count(),
+            1,
+            "{log}"
+        );
     }
 }
