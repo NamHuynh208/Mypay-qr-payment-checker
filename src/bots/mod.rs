@@ -972,6 +972,9 @@ impl Bots {
     /// One delivery attempt of a payment message.
     pub async fn deliver(&self, name: &str, payment: &Payment) -> Result<()> {
         let bot = self.get(name)?;
+        if !bot.payments || !bot.covers(payment) {
+            return Err(AppError::not_found("Bot no longer matches this payment"));
+        }
         if !bot.enabled {
             // Tried again, because it may be on again soon.
             return Err(AppError::internal("This bot is turned off"));

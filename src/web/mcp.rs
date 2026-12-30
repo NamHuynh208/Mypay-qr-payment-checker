@@ -208,8 +208,12 @@ impl Web {
                 pretty(app.webhooks.save(input, Some(text("name"))).await?)
             }
             "delete_webhook" => {
-                app.webhooks.remove(text("name")).await?;
-                pretty(json!({ "deleted": text("name") }))
+                let name = text("name");
+                app.webhooks.remove(name).await?;
+                if let Err(error) = app.jobs.cancel_target(crate::jobs::JobKind::Webhook, name) {
+                    tracing::error!("Could not cancel old jobs for webhook {name}: {error}");
+                }
+                pretty(json!({ "deleted": name }))
             }
             "test_webhook" => pretty(app.webhooks.test(text("name")).await?),
             "set_bank_enabled" => {
