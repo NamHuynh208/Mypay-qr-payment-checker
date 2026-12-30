@@ -33,6 +33,10 @@ pub enum Language {
     Vi,
 }
 
+/// Limits prevent untrusted upstream error text from overflowing the stack or stalling regex scans.
+const MAX_MESSAGE_BYTES: usize = 1024;
+const MAX_MESSAGE_DEPTH: u8 = 4;
+
 impl Language {
     /// The text in this language; each {} takes the next value.
     pub fn t(self, english: &str, values: &[&str]) -> String {
@@ -52,7 +56,15 @@ impl Language {
     /// A message of the server, where the values are already filled in, like `translateMessage()`
     /// on the dashboard.
     pub fn message(self, english: &str) -> String {
-        if self == Self::En || VI.contains_key(english) {
+        self.message_depth(english, 0)
+    }
+
+    fn message_depth(self, english: &str, depth: u8) -> String {
+        if self == Self::En
+            || depth >= MAX_MESSAGE_DEPTH
+            || english.len() > MAX_MESSAGE_BYTES
+            || VI.contains_key(english)
+        {
             return self.t(english, &[]);
         }
         let found = PATTERNS.iter().find_map(|(pattern, translation)| {
@@ -61,7 +73,7 @@ impl Language {
             Some((
                 translation,
                 values
-                    .map(|value| self.message(value.as_str()))
+                    .map(|value| self.message_depth(value.as_str(), depth + 1))
                     .collect::<Vec<_>>(),
             ))
         });
@@ -254,5 +266,25 @@ mod tests {
         assert_eq!(shorten("12345", 5), "12345");
         assert_eq!(shorten("123456", 5), "1234…");
         assert_eq!(shorten("💰💰💰", 5), "💰💰…");
+    }
+
+    #[test]
+    fn message_recursion_and_length_are_bounded() {
+        let normal = "Could not read the MB Bank history: Failed: code 500";
+        let translated = Language::Vi.message(normal);
+        assert!(translated.contains("mã 500"), "{translated}");
+
+        let nested = format!("{}x", "code ".repeat(20));
+        let bounded = Language::Vi.message(&nested);
+        assert!(bounded.contains("code "), "{bounded}");
+
+        let handle = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let huge = format!("{}x", "code ".repeat(3000));
+                assert_eq!(Language::Vi.message(&huge), huge);
+            })
+            .unwrap();
+        handle.join().unwrap();
     }
 }
