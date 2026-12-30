@@ -183,6 +183,17 @@ impl Jobs {
         self.wake();
         Ok(())
     }
+
+    /// Deletes queued and failed jobs for a webhook or bot that was removed.
+    /// Already-delivered (`done`) rows are preserved for history.
+    pub fn cancel_target(&self, kind: JobKind, target: &str) -> Result<usize> {
+        let conn = self.db.connection.lock().unwrap();
+        conn.execute(
+            "DELETE FROM jobs WHERE kind=? AND target=? AND state<>'done'",
+            [kind.name(), target],
+        )
+        .map_err(db_error)
+    }
 }
 
 fn db_error(error: rusqlite::Error) -> AppError {
@@ -624,5 +635,165 @@ mod tests {
         sleep(Duration::from_secs(2)).await;
         assert_eq!(settle(&jobs, 1).await[0].state, Done);
         assert_eq!(sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keeps_pending_jobs_on_retarget_and_cancels_on_delete() {
+        use std::sync::atomic::AtomicBool;
+        let fail_old = Arc::new(AtomicBool::new(true));
+        let fo = fail_old.clone();
+        let old_hits = Arc::new(AtomicUsize::new(0));
+        let oh = old_hits.clone();
+        let old_base = serve(Router::new().route(
+            "/hook",
+            post(move || {
+                let (fo, oh) = (fo.clone(), oh.clone());
+                async move {
+                    if fo.load(Ordering::SeqCst) {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    } else {
+                        oh.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::OK
+                    }
+                }
+            }),
+        ))
+        .await;
+        let new_hits = Arc::new(AtomicUsize::new(0));
+        let nh = new_hits.clone();
+        let new_base = serve(Router::new().route(
+            "/hook",
+            post(move || {
+                let nh = nh.clone();
+                async move {
+                    nh.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::OK
+                }
+            }),
+        ))
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        std::fs::write(
+            &path,
+            format!(
+                "webhooks:\n  shop: {{url: '{old_base}/hook', token: 'old-secret-token-1234', conditions: {{content_regex: '.*', account_regex: '.*'}}}}\nbots:\n  tg: {{type: TELEGRAM, token: '123:abc', chat_chanel_id: '1', enabled: true, payments: true, min_amount: 1000}}"
+            ),
+        )
+        .unwrap();
+        let cfg = PaymentConfig::new(&path);
+        let hooks = Arc::new(Webhooks::load(cfg.clone()).unwrap());
+        let bots = Arc::new(Bots::load(&cfg, Arc::new(Settings::for_embedding(path))).unwrap());
+        let db = Arc::new(Db::in_memory().unwrap());
+        let jobs = Jobs::new(db.clone());
+        let store = Payments::open(db.clone()).unwrap();
+        jobs.start(hooks.clone(), bots.clone());
+
+        let p = Payment {
+            content: "OLD_ORDER".into(),
+            ..payment()
+        };
+        store
+            .add(std::slice::from_ref(&p), |p| hooks.jobs_for(p))
+            .unwrap();
+        jobs.wake();
+        let rows = settle(&jobs, 1).await;
+        let job_id = rows[0].id.clone();
+
+        // Tightening content_regex makes the queued job fail immediately with 0 HTTP requests.
+        hooks
+            .save(
+                crate::webhooks::WebhookInput {
+                    content_regex: Some("^VIP_".into()),
+                    ..Default::default()
+                },
+                Some("shop"),
+            )
+            .await
+            .unwrap();
+        fail_old.store(false, Ordering::SeqCst);
+        jobs.retry(Webhook, &job_id).unwrap();
+        let rows = settle(&jobs, 1).await;
+        assert_eq!(rows[0].state, Failed);
+        assert_eq!(old_hits.load(Ordering::SeqCst), 0);
+
+        // Bot delivery rejects a queued payment when min_amount or payments flag no longer matches.
+        let err = bots
+            .deliver(
+                "tg",
+                &Payment {
+                    amount: 500,
+                    ..p.clone()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(err.is_not_found(), "{err:?}");
+
+        // Retargeting webhook to a different server keeps the queued job and delivers it to the new URL.
+        fail_old.store(true, Ordering::SeqCst);
+        let p_retarget = Payment {
+            transaction_id: "FT_RETARGET".into(),
+            content: "VIP_RETARGET".into(),
+            ..payment()
+        };
+        store
+            .add(std::slice::from_ref(&p_retarget), |p| hooks.jobs_for(p))
+            .unwrap();
+        jobs.wake();
+        let rows = settle(&jobs, 1).await;
+        let retarget_job_id = rows
+            .iter()
+            .find(|j| j.payment.transaction_id == "FT_RETARGET")
+            .unwrap()
+            .id
+            .clone();
+        hooks
+            .save(
+                crate::webhooks::WebhookInput {
+                    url: Some(format!("{new_base}/hook")),
+                    token: Some("new-secret-token-5678".into()),
+                    ..Default::default()
+                },
+                Some("shop"),
+            )
+            .await
+            .unwrap();
+        jobs.retry(Webhook, &retarget_job_id).unwrap();
+        let rows = settle(&jobs, 1).await;
+        let delivered = rows.iter().find(|j| j.id == retarget_job_id).unwrap();
+        assert_eq!(delivered.state, Done);
+        assert_eq!(new_hits.load(Ordering::SeqCst), 1);
+
+        // cancel_target drops waiting and failed rows for the target while preserving done rows and other targets.
+        let p2 = Payment {
+            transaction_id: "FT2".into(),
+            content: "VIP_ORDER".into(),
+            ..payment()
+        };
+        store
+            .add(&[p2], |p| {
+                vec![
+                    NewJob {
+                        kind: Webhook,
+                        target: "shop".into(),
+                        payment: p.clone(),
+                    },
+                    NewJob {
+                        kind: Webhook,
+                        target: "other".into(),
+                        payment: p.clone(),
+                    },
+                ]
+            })
+            .unwrap();
+        assert_eq!(jobs.cancel_target(Webhook, "shop").unwrap(), 2);
+        let remaining = jobs.list(10, None).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining
+            .iter()
+            .any(|j| j.id == retarget_job_id && j.state == Done));
+        assert!(remaining.iter().any(|j| j.target == "other"));
     }
 }

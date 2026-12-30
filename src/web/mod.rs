@@ -315,7 +315,11 @@ impl Web {
                 .save(read(headers, body).await?, Some(&param(3)?))
                 .await?),
             ("DELETE", ["api", "admin", "webhooks", _]) => {
-                app.webhooks.remove(&param(3)?).await?;
+                let name = param(3)?;
+                app.webhooks.remove(&name).await?;
+                if let Err(error) = app.jobs.cancel_target(JobKind::Webhook, &name) {
+                    tracing::error!("Could not cancel old jobs for webhook {name}: {error}");
+                }
                 ok(json!({ "deleted": true }))
             }
             ("POST", ["api", "admin", "webhooks", _, "test"]) => {
@@ -330,7 +334,11 @@ impl Web {
                 .save(read(headers, body).await?, Some(&param(3)?))
                 .await?),
             ("DELETE", ["api", "admin", "bots", _]) => {
-                app.bots.remove(&param(3)?).await?;
+                let name = param(3)?;
+                app.bots.remove(&name).await?;
+                if let Err(error) = app.jobs.cancel_target(JobKind::Bot, &name) {
+                    tracing::error!("Could not cancel old jobs for bot {name}: {error}");
+                }
                 ok(json!({ "deleted": true }))
             }
             ("POST", ["api", "admin", "bots", _, "test"]) => created(app.bots.test(&param(3)?).await?),
@@ -550,5 +558,254 @@ mod tests {
         let error = read_bytes(Body::from_stream(stalled)).await.unwrap_err();
         assert_eq!(error.status, StatusCode::REQUEST_TIMEOUT);
         assert_eq!(start.elapsed(), BODY_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn updates_keep_pending_jobs_and_deletes_cancel_them() {
+        use crate::jobs::{JobState, NewJob};
+        use crate::settings::Settings;
+        use axum::routing::post;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tower::ServiceExt;
+
+        async fn serve(router: Router) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            base
+        }
+
+        let old_base =
+            serve(Router::new().route("/hook", post(|| async { StatusCode::INTERNAL_SERVER_ERROR }))).await;
+        let new_hits = Arc::new(AtomicUsize::new(0));
+        let nh = new_hits.clone();
+        let new_base = serve(Router::new().route(
+            "/hook",
+            post(move || {
+                let nh = nh.clone();
+                async move {
+                    nh.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::OK
+                }
+            }),
+        ))
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yml");
+        std::fs::write(&config, "gateways: {}\n").unwrap();
+        let password = "admin-test-password";
+        let vars: HashMap<String, String> = [
+            ("GATEWAY_API_TOKEN", "api-token-api-token-api-token-123456"),
+            ("ADMIN_PASSWORD", password),
+            ("GATEWAY_PRELOGIN", "false"),
+            ("SIMULATOR", "true"),
+            ("PAYMENT_CONFIG_PATH", config.to_str().unwrap()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let app = App::start(Settings::from_vars(&vars).unwrap()).unwrap();
+        let router = super::router(app.clone());
+
+        let send = |method: &'static str, path: String, body: Value| {
+            let router = router.clone();
+            async move {
+                let req = axum::http::Request::builder()
+                    .method(method)
+                    .uri(&path)
+                    .header(header::AUTHORIZATION, format!("Bearer {password}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                let res = router.oneshot(req).await.unwrap();
+                let status = res.status();
+                let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                let text = String::from_utf8(bytes.to_vec()).unwrap();
+                (status, text)
+            }
+        };
+        let tool = |name: &'static str, arguments: Value| {
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            });
+            async move {
+                let (status, text) = send("POST", "/mcp".into(), body).await;
+                assert_eq!(status, StatusCode::OK, "{text}");
+                let val: Value = serde_json::from_str(&text).unwrap();
+                assert_ne!(val["result"]["isError"], true, "{text}");
+            }
+        };
+        let wait_job = |kind: JobKind, tx_id: &str, check: fn(JobState, u32) -> bool| {
+            let app = app.clone();
+            let tx_id = tx_id.to_string();
+            async move {
+                for _ in 0..200 {
+                    if let Some(job) = app
+                        .jobs
+                        .list(50, None)
+                        .unwrap()
+                        .into_iter()
+                        .find(|j| j.kind == kind && j.payment.transaction_id == tx_id)
+                    {
+                        if check(job.state, job.attempts) {
+                            return job;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                panic!(
+                    "job {tx_id} did not reach expected state: {:?}",
+                    app.jobs.list(50, None).unwrap()
+                );
+            }
+        };
+        let enqueue = |kind: JobKind, target: &str, tx_id: &str| {
+            let payment = Payment {
+                transaction_id: tx_id.into(),
+                content: "PAY 100".into(),
+                amount: 10_000,
+                date: chrono::Utc::now(),
+                gate: GateType::Test,
+                account_receiver: "123456".into(),
+            };
+            let target = target.to_string();
+            app.payments
+                .add(&[payment], |p| {
+                    vec![NewJob {
+                        kind,
+                        target: target.clone(),
+                        payment: p.clone(),
+                    }]
+                })
+                .unwrap();
+            app.jobs.wake();
+        };
+
+        // 1. REST PATCH webhook to another server keeps FT1 and delivers it to new_server.
+        let (status, text) = send(
+            "POST",
+            "/api/admin/webhooks".into(),
+            json!({
+                "name": "shop",
+                "url": format!("{old_base}/hook"),
+                "token": "old-secret-token-1234"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        enqueue(JobKind::Webhook, "shop", "FT1");
+        let ft1 = wait_job(JobKind::Webhook, "FT1", |s, a| s == JobState::Waiting && a >= 1).await;
+
+        let (status, text) = send(
+            "PATCH",
+            "/api/admin/webhooks/shop".into(),
+            json!({
+                "url": format!("{new_base}/hook"),
+                "token": "new-secret-token-5678"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(app
+            .jobs
+            .list(50, None)
+            .unwrap()
+            .iter()
+            .any(|j| j.id == ft1.id && j.state == JobState::Waiting));
+        app.jobs.retry(JobKind::Webhook, &ft1.id).unwrap();
+        wait_job(JobKind::Webhook, "FT1", |s, _| s == JobState::Done).await;
+        assert_eq!(new_hits.load(Ordering::SeqCst), 1);
+
+        // 2. MCP update_webhook to another server keeps FT2 waiting.
+        tool(
+            "update_webhook",
+            json!({
+                "name": "shop",
+                "url": format!("{old_base}/hook"),
+                "token": "old-secret-token-9999"
+            }),
+        )
+        .await;
+        enqueue(JobKind::Webhook, "shop", "FT2");
+        let ft2 = wait_job(JobKind::Webhook, "FT2", |s, a| s == JobState::Waiting && a >= 1).await;
+        tool(
+            "update_webhook",
+            json!({
+                "name": "shop",
+                "url": format!("{new_base}/hook"),
+                "token": "new-secret-token-8888"
+            }),
+        )
+        .await;
+        assert!(app
+            .jobs
+            .list(50, None)
+            .unwrap()
+            .iter()
+            .any(|j| j.id == ft2.id && j.state == JobState::Waiting));
+
+        // 3. REST DELETE webhook cancels waiting FT2 while keeping done FT1.
+        let (status, text) = send("DELETE", "/api/admin/webhooks/shop".into(), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let remaining = app.jobs.list(50, None).unwrap();
+        assert!(!remaining.iter().any(|j| j.id == ft2.id));
+        assert!(remaining
+            .iter()
+            .any(|j| j.id == ft1.id && j.state == JobState::Done));
+
+        // 4. MCP delete_webhook cancels waiting FT3.
+        let (status, text) = send(
+            "POST",
+            "/api/admin/webhooks".into(),
+            json!({
+                "name": "mcp_shop",
+                "url": format!("{old_base}/hook"),
+                "token": "mcp-secret-token-1234"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        enqueue(JobKind::Webhook, "mcp_shop", "FT3");
+        let ft3 = wait_job(JobKind::Webhook, "FT3", |s, a| s == JobState::Waiting && a >= 1).await;
+        tool("delete_webhook", json!({ "name": "mcp_shop" })).await;
+        assert!(!app.jobs.list(50, None).unwrap().iter().any(|j| j.id == ft3.id));
+
+        // 5. Bot PATCH destination keeps FT4 waiting; DELETE bot cancels FT4.
+        let (status, text) = send(
+            "POST",
+            "/api/admin/bots".into(),
+            json!({
+                "type": "DISCORD",
+                "discordUrl": "https://discord.com/api/webhooks/123/token-old-123456",
+                "enabled": false,
+                "payments": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        enqueue(JobKind::Bot, "discord_1", "FT4");
+        let ft4 = wait_job(JobKind::Bot, "FT4", |s, a| s == JobState::Waiting && a >= 1).await;
+        let (status, text) = send(
+            "PATCH",
+            "/api/admin/bots/discord_1".into(),
+            json!({
+                "discordUrl": "https://discord.com/api/webhooks/456/token-new-654321"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(app
+            .jobs
+            .list(50, None)
+            .unwrap()
+            .iter()
+            .any(|j| j.id == ft4.id && j.state == JobState::Waiting));
+        let (status, text) = send("DELETE", "/api/admin/bots/discord_1".into(), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(!app.jobs.list(50, None).unwrap().iter().any(|j| j.id == ft4.id));
     }
 }

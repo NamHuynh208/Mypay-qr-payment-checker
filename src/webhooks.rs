@@ -359,6 +359,10 @@ impl Webhooks {
 
     /// One delivery attempt; anything but a 2xx answer is an error.
     pub async fn deliver(&self, name: &str, payment: &Payment) -> Result<()> {
+        let hook = self.get(name)?;
+        if !hook.conditions.as_ref().is_none_or(|c| c.matches(payment)) {
+            return Err(AppError::not_found("Webhook no longer matches this payment"));
+        }
         match self.post(name, payment, 60).await?.error {
             Some(error) => Err(AppError::internal(error)),
             None => Ok(()),
