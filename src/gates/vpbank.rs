@@ -126,14 +126,33 @@ fn parse_feed(message: &str, own_account: &str) -> Result<Vec<Payment>> {
         .collect())
 }
 
+fn account_matches(account: &str, own_account: &str) -> bool {
+    if account.is_empty() || own_account.is_empty() {
+        return false;
+    }
+    if account.bytes().all(|byte| byte.is_ascii_digit()) {
+        return account == own_account;
+    }
+    if account.contains('*')
+        && account.bytes().all(|byte| byte.is_ascii_digit() || byte == b'*')
+        && account.bytes().any(|byte| byte.is_ascii_digit())
+    {
+        return account.len() == own_account.len()
+            && account
+                .bytes()
+                .zip(own_account.bytes())
+                .all(|(a, o)| a == b'*' || a == o);
+    }
+    false
+}
+
 fn parse_item(item: &str, own_account: &str) -> Option<Payment> {
     let mut parts = item.splitn(5, '|');
     let time = parts.next()?.replacen("VPB:", "", 1);
     let account = parts.next()?.trim();
     let amount = AMOUNT.captures(parts.next()?.trim()).ok()??;
     let content = parts.nth(1).unwrap_or_default().trim();
-    let is_number = !account.is_empty() && account.bytes().all(|byte| byte.is_ascii_digit());
-    if is_number && account != own_account {
+    if !account_matches(account, own_account) {
         return None;
     }
     let date = parse_vn_strict(time.trim(), "%d/%m/%Y %H:%M:%S")
@@ -222,5 +241,26 @@ mod tests {
         let base = crate::browser::tests::serve(router).await;
         let (cx, _dir) = crate::browser::tests::context(GateType::Vpbank);
         assert!(VpBank { base, jwt: None }.history(&cx).await.is_err());
+    }
+
+    #[test]
+    fn validates_masked_and_rejects_empty_or_prefixed_accounts() {
+        let accepts = |account: &str| {
+            let item = format!("VPB:29/12/2026 10:00:00|{account}|+50,000 VND|1VND|note");
+            parse_item(&item, "123456789").is_some()
+        };
+        assert!(accepts("123456789"));
+        assert!(accepts("12****789"));
+        for rejected in [
+            "99****111",
+            "12***789",
+            "12****788",
+            "*********",
+            "",
+            "ACCT999999999",
+            "999999999",
+        ] {
+            assert!(!accepts(rejected), "{rejected}");
+        }
     }
 }
