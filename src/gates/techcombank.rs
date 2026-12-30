@@ -259,6 +259,9 @@ fn map_transactions(transactions: &[Value], arrangements: &[Value], account: &st
     transactions
         .iter()
         .filter_map(|tx| {
+            if tx["creditDebitIndicator"] == "DBIT" || tx["type"] == "DBIT" {
+                return None;
+            }
             if tx["creditDebitIndicator"] != "CRDT" && tx["type"] != "CRDT" && tx["category"] != "Income" {
                 return None;
             }
@@ -272,6 +275,24 @@ fn map_transactions(transactions: &[Value], arrangements: &[Value], account: &st
                 .unwrap_or_default();
             let reference = text(&tx["reference"]);
             let amount = &tx["transactionAmountCurrency"]["amount"];
+            let currency = &tx["transactionAmountCurrency"]["currencyCode"];
+            let parsed_amount = if amount.is_null() || amount == "" {
+                0
+            } else {
+                integer(amount)?
+            };
+            match text(currency) {
+                Some(code) if code.eq_ignore_ascii_case("VND") => {}
+                Some(_) => return None,
+                None if parsed_amount > 0 => {
+                    tracing::error!(
+                        "Skipped a transfer without a currency: the bank may have changed its format"
+                    );
+                    return None;
+                }
+                None if !currency.is_null() => return None,
+                None => {}
+            }
             let content = [text(&tx["description"]), text(&info["PAY.DETAILS"]), reference]
                 .into_iter()
                 .flatten()
@@ -288,11 +309,7 @@ fn map_transactions(transactions: &[Value], arrangements: &[Value], account: &st
             };
             Some(Payment {
                 transaction_id: format!("techcombank-{id}"),
-                amount: if amount.is_null() || amount == "" {
-                    0
-                } else {
-                    integer(amount)?
-                },
+                amount: parsed_amount,
                 content,
                 date: transaction_date(tx, now)?,
                 gate: GateType::Techcombank,
@@ -398,7 +415,7 @@ mod tests {
     #[test]
     fn a_row_without_an_id_keeps_the_same_one() {
         let accounts = [json!({"id":"a","BBAN":"123"})];
-        let row = |id: Value, amount: u32| json!({"id":id,"type":"CRDT","arrangementId":"a","description":"DH1","creationTime":"2026-06-13T03:15:00","transactionAmountCurrency":{"amount":amount}});
+        let row = |id: Value, amount: u32| json!({"id":id,"type":"CRDT","arrangementId":"a","description":"DH1","creationTime":"2026-06-13T03:15:00","transactionAmountCurrency":{"amount":amount,"currencyCode":"VND"}});
         let ids = |rows: &[Value]| {
             map_transactions(rows, &accounts, "123")
                 .into_iter()
@@ -443,7 +460,7 @@ mod tests {
         })).route("/api/transaction-manager/client-api/v3/transactions",get(|headers:HeaderMap|async move {
             assert_eq!(headers["accept"],"application/json");
             if headers["authorization"]!="Bearer two" {return (StatusCode::UNAUTHORIZED,Json(json!(null)));}
-            (StatusCode::OK,Json(json!([{"type":"CRDT","reference":"r","transactionAmountCurrency":{"amount":"1500.00"},"arrangementId":"a","creationTime":"2026-06-13T03:15:00","additions":{"additionalInfo":"bad"}}])))
+            (StatusCode::OK,Json(json!([{"type":"CRDT","reference":"r","transactionAmountCurrency":{"amount":"1500.00","currencyCode":"VND"},"arrangementId":"a","creationTime":"2026-06-13T03:15:00","additions":{"additionalInfo":"bad"}}])))
         }))).await;
         bank.prepare(&cx).await?;
         let tx = bank.history(&cx).await?;
@@ -533,7 +550,7 @@ mod tests {
                 .route("/api/transaction-manager/client-api/v3/transactions", get(move || async move {
                     // As old as the last time someone asked.
                     let rows = asked.load(SeqCst);
-                    Json(json!(vec![json!({"id":"t","type":"CRDT","arrangementId":"a","creationTime":"2026-06-13T03:15:00","transactionAmountCurrency":{"amount":1}}); rows]))
+                    Json(json!(vec![json!({"id":"t","type":"CRDT","arrangementId":"a","creationTime":"2026-06-13T03:15:00","transactionAmountCurrency":{"amount":1,"currencyCode":"VND"}}); rows]))
                 })),
         )
         .await;
@@ -604,5 +621,93 @@ mod tests {
         bank.tab = Some(tab);
         let error = bank.prepare(&cx).await.unwrap_err();
         assert!(!error.is::<LoginRefused>(), "{error:#}");
+    }
+
+    #[test]
+    fn rejects_dbit_overrides_and_non_vnd_currency() {
+        let accounts = [json!({"id": "arr-1", "BBAN": "1234567890"})];
+        let base = |id: &str| {
+            json!({
+                "id": id,
+                "arrangementId": "arr-1",
+                "creditDebitIndicator": "CRDT",
+                "description": "PAY123",
+                "transactionAmountCurrency": { "amount": "100000", "currencyCode": "VND" },
+                "creationTime": "2026-06-13T16:18:32+07:00"
+            })
+        };
+        let mut dbit_income = base("dbit-income");
+        dbit_income["creditDebitIndicator"] = json!("DBIT");
+        dbit_income["category"] = json!("Income");
+
+        let mut dbit_type = base("dbit-type");
+        dbit_type["creditDebitIndicator"] = json!("DBIT");
+        dbit_type["type"] = json!("CRDT");
+
+        let mut type_dbit = base("type-dbit");
+        type_dbit["type"] = json!("DBIT");
+
+        let mut usd = base("usd");
+        usd["transactionAmountCurrency"]["currencyCode"] = json!("USD");
+
+        let mut missing_ccy = base("missing-ccy");
+        missing_ccy["transactionAmountCurrency"]
+            .as_object_mut()
+            .unwrap()
+            .remove("currencyCode");
+
+        let mut dbit_missing_ccy = base("dbit-missing-ccy");
+        dbit_missing_ccy["creditDebitIndicator"] = json!("DBIT");
+        dbit_missing_ccy["transactionAmountCurrency"]
+            .as_object_mut()
+            .unwrap()
+            .remove("currencyCode");
+
+        let mut zero_missing_ccy = base("zero-missing-ccy");
+        zero_missing_ccy
+            .as_object_mut()
+            .unwrap()
+            .remove("transactionAmountCurrency");
+
+        let valid = base("valid");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let writer = std::sync::Mutex::new(file.reopen().unwrap());
+        let found = tracing::subscriber::with_default(
+            tracing_subscriber::fmt()
+                .with_writer(writer)
+                .with_ansi(false)
+                .finish(),
+            || {
+                map_transactions(
+                    &[
+                        dbit_income,
+                        dbit_type,
+                        type_dbit,
+                        usd,
+                        missing_ccy,
+                        dbit_missing_ccy,
+                        zero_missing_ccy,
+                        valid,
+                    ],
+                    &accounts,
+                    "1234567890",
+                )
+            },
+        );
+        let ids: Vec<_> = found
+            .iter()
+            .map(|p| (p.transaction_id.as_str(), p.amount))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![("techcombank-zero-missing-ccy", 0), ("techcombank-valid", 100000)]
+        );
+        let log = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(
+            log.matches("Skipped a transfer without a currency: the bank may have changed its format")
+                .count(),
+            1,
+            "{log}"
+        );
     }
 }
