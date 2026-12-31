@@ -45,6 +45,9 @@ pub struct CheckoutRequest {
     pub payment: Option<Payment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
+    /// Bank checks that are running for this request.
+    #[serde(skip)]
+    checks: isize,
 }
 
 type Verification = Shared<BoxFuture<'static, Result<CheckoutRequest>>>;
@@ -155,6 +158,7 @@ impl Checkout {
             expires_at: now + TimeDelta::minutes(15),
             payment: None,
             failure_reason: None,
+            checks: 0,
         };
         {
             let mut state = self.state.lock().unwrap();
@@ -162,9 +166,7 @@ impl Checkout {
                 .requests
                 .retain(|_, r| r.created_at >= now - TimeDelta::days(1));
             if state.requests.len() >= MAX_REQUESTS {
-                state
-                    .requests
-                    .retain(|_, r| r.status == CheckoutStatus::Success || r.expires_at > now);
+                state.requests.retain(|_, r| !self.expire(r));
             }
             if state.requests.len() >= MAX_REQUESTS {
                 return Err(AppError::new(
@@ -189,13 +191,47 @@ impl Checkout {
     pub fn get(&self, id: &str) -> Result<CheckoutRequest> {
         let mut state = self.state.lock().unwrap();
         let request = state.requests.get_mut(id).ok_or_else(not_found)?;
+        self.expire(request);
+        Ok(request.clone())
+    }
+
+    /// Whether the request has expired, which is final. A check that is still running at the
+    /// deadline may finish first, or a customer who paid in time would see an expired request
+    /// become paid.
+    fn expire(&self, request: &mut CheckoutRequest) -> bool {
         let now = now();
-        if request.status != CheckoutStatus::Success && request.expires_at < now {
+        let late = now - request.expires_at;
+        let waits = request.checks > 0
+            && late
+                .to_std()
+                .is_ok_and(|late| late <= self.settings.payment_check_timeout);
+        let is_final = matches!(request.status, CheckoutStatus::Success | CheckoutStatus::Expired);
+        if !is_final && late > TimeDelta::zero() && !waits {
             request.status = CheckoutStatus::Expired;
             request.updated_at = now;
             request.failure_reason = Some("The payment request has expired".into());
         }
-        Ok(request.clone())
+        request.status == CheckoutStatus::Expired
+    }
+
+    /// Counts bank checks that start (1) or end (-1).
+    fn count_checks(&self, ids: &[String], change: isize) {
+        let mut state = self.state.lock().unwrap();
+        for id in ids {
+            if let Some(request) = state.requests.get_mut(id) {
+                request.checks += change;
+            }
+        }
+    }
+
+    /// Lets a transfer pay for the request. The caller holds the lock of the state, so the
+    /// request cannot expire between the claim and the confirmation.
+    fn pay(&self, request: &mut CheckoutRequest, payment: &Payment) -> anyhow::Result<bool> {
+        if self.expire(request) || !self.claim_transfer(payment, &request.description)? {
+            return Ok(false);
+        }
+        request.confirm(payment, now());
+        Ok(true)
     }
 
     /// Scans the bank until the transfer shows up or time runs out.
@@ -225,17 +261,26 @@ impl Checkout {
     }
 
     async fn verify_request(&self, id: &str) -> Result<CheckoutRequest> {
-        let request = self.get(id)?;
-        {
+        let request = {
             let mut state = self.state.lock().unwrap();
             let stored = state.requests.get_mut(id).ok_or_else(not_found)?;
-            if matches!(stored.status, CheckoutStatus::Success | CheckoutStatus::Expired) {
+            if self.expire(stored) || stored.status == CheckoutStatus::Success {
                 return Ok(stored.clone());
             }
             stored.status = CheckoutStatus::Checking;
             stored.failure_reason = None;
             stored.updated_at = now();
-        }
+            stored.checks += 1;
+            stored.clone()
+        };
+        let result = self.check_bank(&request).await;
+        self.count_checks(&[id.to_owned()], -1);
+        result?;
+        self.get(id)
+    }
+
+    async fn check_bank(&self, request: &CheckoutRequest) -> Result<()> {
+        let id = &request.id;
         let name = &request.target.gateway_name;
         let deadline = Instant::now() + self.settings.payment_check_timeout;
         let attempts = self.settings.payment_check_max_attempts;
@@ -253,15 +298,20 @@ impl Checkout {
                 None => None,
             };
             let rows = payments.as_deref().map_or(&[][..], Vec::as_slice);
-            let mut matched = None;
+            let mut matched = false;
             for payment in rows.iter().filter(|p| request.matches(p)) {
                 if !self.events.transfers_seen(std::slice::from_ref(payment)) {
                     return self.fail(id, NOT_STORED.into());
                 }
                 let payment = self.events.stored(payment);
-                match self.claim_transfer(&payment, &request.description) {
+                let paid = {
+                    let mut state = self.state.lock().unwrap();
+                    let stored = state.requests.get_mut(id).ok_or_else(not_found)?;
+                    self.pay(stored, &payment)
+                };
+                match paid {
                     Ok(true) => {
-                        matched = Some(payment);
+                        matched = true;
                         break;
                     }
                     Ok(false) => {}
@@ -275,15 +325,12 @@ impl Checkout {
                 gateway = name,
                 attempt,
                 payments = rows.len(),
-                matched = matched.is_some(),
+                matched,
                 timed_out = payments.is_none(),
                 "PaymentCheck"
             );
-            if let Some(payment) = &matched {
-                let mut state = self.state.lock().unwrap();
-                let stored = state.requests.get_mut(id).ok_or_else(not_found)?;
-                stored.confirm(payment, now());
-                return Ok(stored.clone());
+            if matched {
+                return Ok(());
             }
             if until > Instant::now() {
                 sleep_until(until).await;
@@ -296,7 +343,7 @@ impl Checkout {
         self.fail(id, "No matching transfer was found, please check again".into())
     }
 
-    fn fail(&self, id: &str, reason: String) -> Result<CheckoutRequest> {
+    fn fail(&self, id: &str, reason: String) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         let request = state.requests.get_mut(id).ok_or_else(not_found)?;
         // A concurrent fast scan may already have confirmed the transfer.
@@ -305,7 +352,7 @@ impl Checkout {
             request.updated_at = now();
             request.failure_reason = Some(reason);
         }
-        Ok(request.clone())
+        Ok(())
     }
 
     fn scan_interval(&self) -> Duration {
@@ -360,6 +407,7 @@ impl Checkout {
                     sleep(Duration::from_secs(5)).await;
                     continue;
                 }
+                checkout.count_checks(&waiting, 1);
                 let gates = checkout.gates.clone();
                 drop(checkout);
                 scans += 1;
@@ -376,19 +424,24 @@ impl Checkout {
                         let stored = checkout.publish(&name, &payments);
                         let mut state = checkout.state.lock().unwrap();
                         let state = &mut *state;
-                        for id in waiting.into_iter().filter(|_| stored) {
-                            let Some(request) = state.requests.get_mut(&id) else {
+                        for id in waiting.iter().filter(|_| stored) {
+                            let Some(request) = state.requests.get_mut(id) else {
                                 continue;
                             };
-                            let paying = payments
+                            let paying: Vec<_> = payments
                                 .iter()
                                 .filter(|p| request.matches(p))
-                                .map(|p| checkout.events.stored(p));
-                            let mut payment = None;
+                                .map(|p| checkout.events.stored(p))
+                                .collect();
                             for candidate in paying {
-                                match checkout.claim_transfer(&candidate, &request.description) {
+                                match checkout.pay(request, &candidate) {
                                     Ok(true) => {
-                                        payment = Some(candidate);
+                                        tracing::info!(
+                                            gateway = name,
+                                            source = "fast-scan",
+                                            matched = true,
+                                            "PaymentCheck"
+                                        );
                                         break;
                                     }
                                     Ok(false) => {}
@@ -397,15 +450,6 @@ impl Checkout {
                                         break;
                                     }
                                 }
-                            }
-                            if let Some(payment) = payment {
-                                request.confirm(&payment, now());
-                                tracing::info!(
-                                    gateway = name,
-                                    source = "fast-scan",
-                                    matched = true,
-                                    "PaymentCheck"
-                                );
                             }
                         }
                     }
@@ -416,6 +460,7 @@ impl Checkout {
                         tracing::error!("[{name}] Fast scan failed ({errors}): {error}");
                     }
                 }
+                checkout.count_checks(&waiting, -1);
                 drop(checkout);
                 sleep(delay).await;
             }
@@ -725,6 +770,54 @@ mod tests {
         sleep(Duration::from_secs(86400)).await;
         assert_eq!(c.create(Some(2000), "gate_1").unwrap().amount, 2000);
         assert!(c.get(&r.id).unwrap_err().is_not_found());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_running_at_the_deadline_finishes_first() {
+        // By a fast scan, then by the shop's own check.
+        for fast in [5, 0] {
+            for (paid, status) in [(true, Success), (false, Expired)] {
+                let (c, bank) = setup(fast);
+                let r = c.create(Some(50000), "gate_1").unwrap();
+                sleep(Duration::from_secs(890)).await;
+                *bank.delay.lock().unwrap() = Duration::from_secs(14);
+                if paid {
+                    bank.set(vec![Payment {
+                        date: now(),
+                        ..transfer(&r.description)
+                    }]);
+                }
+                let check = (fast == 0).then(|| {
+                    let (c, id) = (c.clone(), r.id.clone());
+                    tokio::spawn(async move { c.verify(&id).await.unwrap().status })
+                });
+                sleep(Duration::from_secs(11)).await;
+                let waiting = c.get(&r.id).unwrap().status;
+                assert!(matches!(waiting, Pending | Checking), "{fast} {paid} {waiting:?}");
+                sleep(Duration::from_secs(40)).await;
+                assert_eq!(c.get(&r.id).unwrap().status, status, "{fast} {paid}");
+                if let Some(check) = check {
+                    assert_eq!(check.await.unwrap(), status);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_request_never_becomes_paid() {
+        let (c, bank) = setup(5);
+        let r = c.create(Some(50000), "gate_1").unwrap();
+        let payment = transfer(&r.description);
+        sleep(Duration::from_secs(890)).await;
+        *bank.delay.lock().unwrap() = Duration::from_secs(60);
+        bank.set(vec![payment.clone()]);
+        sleep(Duration::from_secs(41)).await;
+        assert_eq!(c.get(&r.id).unwrap().status, Expired);
+        sleep(Duration::from_secs(60)).await;
+        // The transfer is still reported, and it is free to pay for something else.
+        assert!(bank.seen.lock().unwrap().contains(&payment));
+        assert_eq!(c.get(&r.id).unwrap().status, Expired);
+        assert!(c.claim_transfer(&payment, "OTHERCODE").unwrap());
     }
 
     #[tokio::test(start_paused = true)]

@@ -46,7 +46,7 @@ Answers 201:
 - Use `qrUrl` directly as an image `src`. For `test_bank` it is a `data:` image that cannot be scanned.
 - Errors look like `{"message": "..."}` with status 400 (invalid data) or 401 (wrong token).
 
-`GET /api/payment-requests/:id` with the same header returns the status `pending`, `checking`, `success`, `failed` or `expired`. Requests expire after 15 minutes, live in memory only and are lost when Mypay restarts. **Your application's database must hold the state of an order**, and the webhook is the main confirmation.
+`GET /api/payment-requests/:id` with the same header returns the status `pending`, `checking`, `success`, `failed` or `expired`. Requests expire after 15 minutes (up to 30 seconds later while a bank check is running), `expired` is final. They live in memory only and are lost when Mypay restarts. **Your application's database must hold the state of an order**, and the webhook is the main confirmation.
 
 ## When the application cannot reach Mypay
 

@@ -166,7 +166,8 @@ values, `settings.scan` in `config.yml` wins (`PUT /api/admin/settings/scan`), a
 - `src/checkout.rs`: creates VietQR requests, fast background scans, matching (`verify`)
   and `find_transfer()` for `POST /api/public/check`.
 
-Checkout requests live in memory, expire after 15 minutes (kept in the map for up to
+Checkout requests live in memory, expire after 15 minutes (for good, but a check that is still
+running finishes first, `Checkout::expire()`; kept in the map for up to
 24 hours) and are lost on restart. While a request is unpaid, `Checkout` scans its
 gateway every `ScanSettings::order_interval_in_sec` (default 5 s, backing off to 60 s on
 errors) and reports `transfers_seen` so webhooks and bots fire. It stops when nothing
@@ -392,6 +393,7 @@ When adding a field:
   `transaction_id` match exactly.
 - HTTP tests for the web, admin and MCP are in `tests/web.rs`.
 - npm package tests are in `npm/index.test.js`.
+- `translateMessage()` of the dashboard is tested in `tests/prefs.test.mjs` (`node --test tests/prefs.test.mjs`).
 - Parsers of HTML and API responses need tests for valid responses and for missing data.
 - Session expiry needs tests for logging in again and for the retry limit.
 - Editing in the admin needs a test that an empty string keeps the old credential. Secrets

@@ -20,7 +20,7 @@ Mọi lần gọi ở bước 2 đến 5 đều cần `Authorization: Bearer <GA
 
 Mypay chuyển mọi giao dịch mới qua bộ lọc của webhook và bot, nên một thông báo có thể thuộc về đơn khác.
 
-Yêu cầu hết hạn sau 15 phút (trạng thái thành `expired`). Yêu cầu nằm trong bộ nhớ và mất khi Mypay khởi động lại. Mypay giữ tối đa 20.000 yêu cầu và trả 429 khi vượt quá, nên đừng để robot tạo đơn trên web của bạn. Số tiền hợp lệ từ `2,000` đến `9,999,999,999,999` VND.
+Yêu cầu hết hạn sau 15 phút (trạng thái thành `expired` và không đổi nữa). Nếu lúc đó Mypay đang hỏi dở ngân hàng thì yêu cầu chờ có kết quả đã, tối đa `PAYMENT_CHECK_TIMEOUT_SEC` (mặc định 30 giây). Tiền vào sau đó vẫn được báo qua webhook. Yêu cầu nằm trong bộ nhớ và mất khi Mypay khởi động lại. Mypay giữ tối đa 20.000 yêu cầu và trả 429 khi vượt quá, nên đừng để robot tạo đơn trên web của bạn. Số tiền hợp lệ từ `2,000` đến `9,999,999,999,999` VND.
 
 ### Quét liên tục
 
