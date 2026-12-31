@@ -4,6 +4,8 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 If an AI tool of yours changes webhooks or banks through MCP, turn on **Let AI tools change webhooks and banks** on the **MCP** page after the update. If you use `ADMIN_AUTH_DISABLED=true` and open the dashboard by a name of your home network such as `my-pc.local`, add that name to `ADMIN_ALLOWED_HOSTS`.
 
 ### Security
@@ -11,6 +13,18 @@ If an AI tool of yours changes webhooks or banks through MCP, turn on **Let AI t
 - One transfer can no longer pay for two orders when Mypay restarts in between: which order a transfer has paid for is now stored in `mypay.db`.
 - The MCP tools that change webhooks or banks are off until you allow them on the **MCP** page, and transfer descriptions are marked as untrusted, so a stranger cannot use them to steer your AI tool so easily.
 - With `ADMIN_AUTH_DISABLED=true`, names of the home network no longer open the dashboard unless they are in `ADMIN_ALLOWED_HOSTS`, because a website could use such a name to reach Mypay. IP addresses still work.
+- A very long message or bank error can no longer crash Mypay while a notification is translated.
+
+### Added
+
+- **Let AI tools change webhooks and banks** on the **MCP** page.
+
+### Fixed
+
+- Deleting a webhook or a bot also cancels its waiting deliveries, and a delivery that no longer fits the conditions is not sent.
+- MB Bank and Techcombank: transfers in another currency and outgoing transfers are never read as incoming VND. A transfer without a currency is skipped, with an error in the log.
+
+Thanks to [@ThatThing871](https://github.com/ThatThing871) for reporting and fixing most of this.
 
 ## [0.3.0] - 2026-12-28
 
@@ -235,7 +249,8 @@ The first version, written in NestJS. It ran on the author's own server before t
 - The MCP server at `POST /mcp`.
 - Fast scans while a payment request is waiting, and `POST /api/public/check` for an "I have paid" button.
 
-[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.3.0...main
+[Unreleased]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/compare/v0.4.0...main
+[0.4.0]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.4.0
 [0.3.0]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.3.0
 [0.2.3]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.3
 [0.2.2]: https://github.com/NamHuynh208/Mypay-qr-payment-checker/releases/tag/v0.2.2
