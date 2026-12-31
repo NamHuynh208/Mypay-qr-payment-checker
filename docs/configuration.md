@@ -31,6 +31,7 @@ Banks, webhooks, bots and proxies are configured in `config/config.yml` or on th
 | `MYPAY_KEY_FILE`                 | Depends on the system | File with the key for the [encrypted passwords](installation.md#encrypted-passwords). Mypay creates it if it is missing. |
 | `CF_ACCESS_TEAM_DOMAIN`          | Empty               | Cloudflare Access team domain, for example `your-team.cloudflareaccess.com`. |
 | `CF_ACCESS_AUD`                  | Empty               | Application Audience (AUD) tag of the Access application. |
-| `ADMIN_AUTH_DISABLED`            | `false`             | `true` removes the dashboard login. For local use only, never on a public server. The dashboard then only opens at `localhost`, an IP address, a name of your home network such as `my-pc.local`, or `SERVICE_DOMAIN`. |
+| `ADMIN_AUTH_DISABLED`            | `false`             | `true` removes the dashboard login. For local use only, never on a public server. The dashboard then only opens at `localhost`, an IP address, `SERVICE_DOMAIN` or a name in `ADMIN_ALLOWED_HOSTS`. |
+| `ADMIN_ALLOWED_HOSTS`            | Empty               | Names of your home network that may open the dashboard while `ADMIN_AUTH_DISABLED=true`, separated by commas, for example `my-pc,nas.lan`. A leading dot allows every name with that ending (`.local`). |
 
 Since 0.2, transactions and the delivery queue are stored in `config/mypay.db` (SQLite). Mypay ignores `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `DISABLE_SYNC_REDIS` and `VCB_SIDECAR_URL` if they are still in an old `.env`.

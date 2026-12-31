@@ -162,7 +162,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": false
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"
@@ -201,7 +202,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": true
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"
@@ -224,7 +226,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": true
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"
@@ -247,7 +250,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": false
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"
@@ -274,7 +278,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": true
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"
@@ -329,7 +334,8 @@
   },
   "annotations": {
    "readOnlyHint": false,
-   "destructiveHint": false
+   "destructiveHint": true,
+   "openWorldHint": true
   },
   "execution": {
    "taskSupport": "forbidden"

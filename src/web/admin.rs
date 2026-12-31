@@ -11,6 +11,7 @@ use chrono::{NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use serde_norway::{Mapping, Value as Yaml};
+use std::sync::atomic::Ordering::Relaxed;
 
 /// A bank as the dashboard shows it: no password, no full login id.
 #[derive(Debug, Serialize)]
@@ -57,6 +58,7 @@ impl Web {
             "version": env!("CARGO_PKG_VERSION"),
             "scan": self.app.gates.scan_settings(),
             "simulator": self.app.gates.is_simulator_on(),
+            "mcpWrite": self.app.mcp_write.load(Relaxed),
         })
     }
 
@@ -84,6 +86,15 @@ impl Web {
         let entry = Mapping::from_iter([("enabled".into(), on.into())]);
         self.app.config.set("settings", "simulator", Some(entry)).await?;
         self.app.gates.set_simulator(on)?;
+        Ok(self.settings())
+    }
+
+    pub async fn save_mcp_write(&self, body: &Value) -> Result<Value> {
+        let on = super::enabled(body)?;
+        let _guard = self.editing_banks.lock().await;
+        let entry = Mapping::from_iter([("enabled".into(), on.into())]);
+        self.app.config.set("settings", "mcp_write", Some(entry)).await?;
+        self.app.mcp_write.store(on, Relaxed);
         Ok(self.settings())
     }
 

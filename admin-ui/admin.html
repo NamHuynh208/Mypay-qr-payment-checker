@@ -604,11 +604,26 @@
                     paid
                   </li>
                   <li><code>list_webhooks</code> List webhooks</li>
+                  <li><code>scan_gateway</code> Scan the bank history now</li>
+                </ul>
+                <div class="setting">
+                  <label for="setting-mcp-write">
+                    Let AI tools change webhooks and banks
+                    <small class="muted"
+                      >Strangers write the transfer descriptions and could try to trick
+                      your AI. Reconnect your AI tool after a change.</small
+                    >
+                  </label>
+                  <label class="switch">
+                    <input id="setting-mcp-write" type="checkbox" />
+                    <span></span>
+                  </label>
+                </div>
+                <ul class="tool-list">
                   <li><code>create_webhook</code> Create a webhook (generates a token)</li>
                   <li><code>update_webhook</code> / <code>delete_webhook</code> Update or delete a webhook</li>
                   <li><code>test_webhook</code> Send a sample transaction to a webhook</li>
                   <li><code>set_bank_enabled</code> Turn a bank gateway on or off</li>
-                  <li><code>scan_gateway</code> Scan the bank history now</li>
                 </ul>
               </article>
             </div>

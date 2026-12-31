@@ -384,6 +384,23 @@ function renderStart(transactions) {
   setHtml($('#start-steps'), html);
 }
 
+async function setMcpWrite(on) {
+  try {
+    await api('/settings/mcp-write', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: on }),
+    });
+    showToast(
+      on
+        ? t('AI tools may now change webhooks and banks')
+        : t('AI tools can no longer change webhooks and banks'),
+    );
+  } catch (error) {
+    $('#setting-mcp-write').checked = !on;
+    showToast(error.message);
+  }
+}
+
 async function setSimulator(on) {
   try {
     await api('/settings/simulator', {
@@ -1583,10 +1600,11 @@ function setPage(page) {
 let ownerTypesCaptcha = false;
 async function loadIdentity() {
   try {
-    const { user, simulator, captchaService, ...login } = await api('/me');
+    const { user, simulator, mcpWrite, captchaService, ...login } = await api('/me');
     ownerTypesCaptcha = !captchaService;
     renderConnectInfo(login);
     $('#setting-simulator').checked = simulator;
+    $('#setting-mcp-write').checked = mcpWrite;
     $('#simulator-banner').classList.toggle('hidden', !simulator);
     $('#simulator-form').classList.toggle('hidden', !simulator);
     const name = user.includes('@') ? user.split('@')[0] : user;
@@ -1755,6 +1773,9 @@ $('#start-hide').addEventListener('click', () => {
   prefs.set('start', 'hidden');
   $('#start-card').classList.add('hidden');
 });
+$('#setting-mcp-write').addEventListener('change', (event) =>
+  setMcpWrite(event.target.checked),
+);
 $('#setting-simulator').addEventListener('change', (event) =>
   setSimulator(event.target.checked),
 );

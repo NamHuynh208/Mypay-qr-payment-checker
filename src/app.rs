@@ -13,6 +13,7 @@ use crate::settings::{ScanSettings, Settings};
 use crate::types::Payment;
 use crate::webhooks::Webhooks;
 use serde::Deserialize;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 /// Everything the HTTP server needs.
@@ -27,11 +28,14 @@ pub struct App {
     pub gates: Arc<GateManager>,
     pub checkout: Arc<Checkout>,
     pub devices: DeviceFinder,
+    /// Whether MCP may change webhooks and banks. Off by default, because strangers write the
+    /// transfer descriptions that an AI reads.
+    pub mcp_write: AtomicBool,
 }
 
-/// `settings.simulator` in config.yml, which wins over the environment.
+/// `settings.simulator` (which wins over the environment) and `settings.mcp_write` in config.yml.
 #[derive(Deserialize)]
-struct SimulatorSetting {
+struct Switch {
     enabled: bool,
 }
 
@@ -39,9 +43,10 @@ impl App {
     /// Reads config.yml, opens the database and starts the background work.
     pub fn start(mut settings: Settings) -> anyhow::Result<Arc<Self>> {
         let config = PaymentConfig::new(&settings.config_path).with_key(settings.config_key.clone());
-        if let Some(simulator) = config.setting::<SimulatorSetting>("simulator")? {
+        if let Some(simulator) = config.setting::<Switch>("simulator")? {
             settings.simulator = simulator.enabled;
         }
+        let mcp_write = config.setting::<Switch>("mcp_write")?;
         let settings = Arc::new(settings);
         let gate_configs = config
             .section("gateways")?
@@ -89,6 +94,7 @@ impl App {
             gates,
             checkout,
             devices: DeviceFinder::default(),
+            mcp_write: AtomicBool::new(mcp_write.is_some_and(|switch| switch.enabled)),
         }))
     }
 }

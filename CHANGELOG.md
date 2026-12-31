@@ -4,9 +4,13 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+If an AI tool of yours changes webhooks or banks through MCP, turn on **Let AI tools change webhooks and banks** on the **MCP** page after the update. If you use `ADMIN_AUTH_DISABLED=true` and open the dashboard by a name of your home network such as `my-pc.local`, add that name to `ADMIN_ALLOWED_HOSTS`.
+
 ### Security
 
 - One transfer can no longer pay for two orders when Mypay restarts in between: which order a transfer has paid for is now stored in `mypay.db`.
+- The MCP tools that change webhooks or banks are off until you allow them on the **MCP** page, and transfer descriptions are marked as untrusted, so a stranger cannot use them to steer your AI tool so easily.
+- With `ADMIN_AUTH_DISABLED=true`, names of the home network no longer open the dashboard unless they are in `ADMIN_ALLOWED_HOSTS`, because a website could use such a name to reach Mypay. IP addresses still work.
 
 ## [0.3.0] - 2026-12-28
 

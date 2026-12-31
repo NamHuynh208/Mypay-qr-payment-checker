@@ -31,6 +31,7 @@ Ngân hàng, webhook, bot và proxy được cài trong `config/config.yml` ho�
 | `MYPAY_KEY_FILE`                 | Tùy hệ điều hành    | File chứa khóa của [mật khẩu đã mã hóa](installation.md#mật-khẩu-được-mã-hóa). Chưa có thì Mypay tự tạo. |
 | `CF_ACCESS_TEAM_DOMAIN`          | Trống               | Tên miền nhóm của Cloudflare Access, ví dụ `your-team.cloudflareaccess.com`. |
 | `CF_ACCESS_AUD`                  | Trống               | Mã Application Audience (AUD) của ứng dụng Access. |
-| `ADMIN_AUTH_DISABLED`            | `false`             | `true` bỏ đăng nhập dashboard. Chỉ dùng trên máy cá nhân, không bao giờ trên server công khai. Khi đó dashboard chỉ mở được qua `localhost`, địa chỉ IP, tên trong mạng nhà như `my-pc.local`, hoặc `SERVICE_DOMAIN`. |
+| `ADMIN_AUTH_DISABLED`            | `false`             | `true` bỏ đăng nhập dashboard. Chỉ dùng trên máy cá nhân, không bao giờ trên server công khai. Khi đó dashboard chỉ mở được qua `localhost`, địa chỉ IP, `SERVICE_DOMAIN` hoặc tên có trong `ADMIN_ALLOWED_HOSTS`. |
+| `ADMIN_ALLOWED_HOSTS`            | Trống               | Những tên trong mạng nhà được mở dashboard khi `ADMIN_AUTH_DISABLED=true`, cách nhau bằng dấu phẩy, ví dụ `my-pc,nas.lan`. Bắt đầu bằng dấu chấm là cho mọi tên có đuôi đó (`.local`). |
 
 Từ bản 0.2, giao dịch và hàng đợi gửi được lưu trong `config/mypay.db` (SQLite). Mypay bỏ qua `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `DISABLE_SYNC_REDIS` và `VCB_SIDECAR_URL` nếu chúng còn trong `.env` cũ.

@@ -1989,6 +1989,11 @@ html:has(.login-page) {
 }
 
 /* A legend cannot be a flex item. */
+.doc-card .setting {
+  flex-wrap: nowrap;
+  margin: 20px 0;
+}
+
 .setting legend {
   float: left;
   padding: 0;

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
@@ -44,6 +44,8 @@ pub struct Settings {
     pub cf_access_aud: Option<String>,
     pub admin_password: Option<String>,
     pub admin_auth_disabled: bool,
+    /// More names (or endings such as `.local`) that open the dashboard without a login.
+    pub admin_allowed_hosts: Vec<String>,
 }
 
 /// How often the banks are read. The environment gives the first values; the
@@ -156,6 +158,7 @@ impl Settings {
             cf_access_aud: text("CF_ACCESS_AUD"),
             admin_password,
             admin_auth_disabled: flag("ADMIN_AUTH_DISABLED", false)?,
+            admin_allowed_hosts: parse_allowed_hosts(text("ADMIN_ALLOWED_HOSTS"))?,
         })
     }
 
@@ -176,6 +179,47 @@ impl Settings {
     pub fn database_path(&self) -> PathBuf {
         self.config_path.with_file_name("mypay.db")
     }
+}
+
+fn parse_allowed_hosts(raw: Option<String>) -> Result<Vec<String>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut hosts = Vec::new();
+    for part in raw.split(',') {
+        let entry = part.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(rest) = entry.strip_prefix('[') {
+            let Some(inner) = rest.strip_suffix(']') else {
+                bail!("ADMIN_ALLOWED_HOSTS contains an invalid host: {entry}");
+            };
+            let Ok(ip) = inner.parse::<Ipv6Addr>() else {
+                bail!("ADMIN_ALLOWED_HOSTS contains an invalid host: {entry}");
+            };
+            hosts.push(ip.to_string());
+        } else if let Ok(ip) = entry.parse::<Ipv6Addr>() {
+            hosts.push(ip.to_string());
+        } else {
+            let lower = entry.to_ascii_lowercase();
+            let rest = lower.strip_prefix('.').unwrap_or(&lower);
+            let valid = !lower.starts_with("..")
+                && !lower.ends_with('.')
+                && !rest.is_empty()
+                && rest.split('.').all(|label| {
+                    !label.is_empty()
+                        && label
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                });
+            if !valid {
+                bail!("ADMIN_ALLOWED_HOSTS contains an invalid host: {entry}");
+            }
+            hosts.push(lower);
+        }
+    }
+    Ok(hosts)
 }
 
 /// Where the server listens. The health check needs only this.
@@ -465,6 +509,11 @@ mod tests {
             ("GATEWAY_API_TOKEN", "short"),
             ("ADMIN_PASSWORD", "short"),
             ("SIMULATOR", "yes"),
+            ("ADMIN_ALLOWED_HOSTS", "*"),
+            ("ADMIN_ALLOWED_HOSTS", "."),
+            ("ADMIN_ALLOWED_HOSTS", "my-pc:3001"),
+            ("ADMIN_ALLOWED_HOSTS", "http://my-pc.local"),
+            ("ADMIN_ALLOWED_HOSTS", "[not-ipv6]"),
             ("PORT", "abc"),
             ("MYPAY_HOST", "localhost"),
             ("PAYMENT_CHECK_TIMEOUT_SEC", "0"),
@@ -472,5 +521,25 @@ mod tests {
         ] {
             assert!(Settings::from_vars(&vars(&[token, bad])).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parses_admin_allowed_hosts() {
+        let token = ("GATEWAY_API_TOKEN", "abcdefghijabcdefghijabcdefghij12");
+        let defaults = Settings::from_vars(&vars(&[token])).unwrap();
+        assert!(defaults.admin_allowed_hosts.is_empty());
+
+        let configured = Settings::from_vars(&vars(&[
+            token,
+            (
+                "ADMIN_ALLOWED_HOSTS",
+                " .Local , .lan, my-pc , 192.168.1.5 , [FD00::0001] , fd00::2 ",
+            ),
+        ]))
+        .unwrap();
+        assert_eq!(
+            configured.admin_allowed_hosts,
+            vec![".local", ".lan", "my-pc", "192.168.1.5", "fd00::1", "fd00::2"]
+        );
     }
 }

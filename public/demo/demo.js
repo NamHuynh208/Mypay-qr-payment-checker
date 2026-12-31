@@ -404,6 +404,7 @@
       continuous_interval_in_sec: null,
     },
     simulator: Boolean(state.simulator),
+    mcpWrite: Boolean(state.mcpWrite),
   });
 
   Demo.start({
@@ -419,6 +420,7 @@
         passwordLogin: true,
         loginDisabled: false,
         simulator: Boolean(state.simulator),
+        mcpWrite: Boolean(state.mcpWrite),
         captchaService: false,
       })],
       ['GET', /^\/api\/admin\/settings$/, ({ state }) => settings(state)],
@@ -427,6 +429,14 @@
         /^\/api\/admin\/settings\/simulator$/,
         ({ state, body }) => {
           state.simulator = body.enabled;
+          return settings(state);
+        },
+      ],
+      [
+        'PUT',
+        /^\/api\/admin\/settings\/mcp-write$/,
+        ({ state, body }) => {
+          state.mcpWrite = body.enabled;
           return settings(state);
         },
       ],

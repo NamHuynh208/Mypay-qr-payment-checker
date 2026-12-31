@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -254,6 +255,7 @@ impl Web {
                 "passwordLogin": self.auth.uses_password(),
                 "loginDisabled": app.settings.admin_auth_disabled,
                 "simulator": app.gates.is_simulator_on(),
+                "mcpWrite": app.mcp_write.load(Relaxed),
                 "captchaService": !app.gates.needs_owner(GateType::Mbbank),
             })),
             ("GET", ["api", "admin", "settings"]) => ok(self.settings()),
@@ -263,6 +265,10 @@ impl Web {
             ("PUT", ["api", "admin", "settings", "simulator"]) => {
                 let body: Value = read(headers, body).await?;
                 ok(self.save_simulator(&body).await?)
+            }
+            ("PUT", ["api", "admin", "settings", "mcp-write"]) => {
+                let body: Value = read(headers, body).await?;
+                ok(self.save_mcp_write(&body).await?)
             }
             ("POST", ["api", "admin", "device-id"]) => {
                 let body: Value = read(headers, body).await?;
@@ -606,6 +612,7 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         let app = App::start(Settings::from_vars(&vars).unwrap()).unwrap();
+        app.mcp_write.store(true, Relaxed);
         let router = super::router(app.clone());
 
         let send = |method: &'static str, path: String, body: Value| {

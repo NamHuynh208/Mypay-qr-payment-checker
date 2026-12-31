@@ -221,7 +221,9 @@ deletes transactions older than 180 days and keeps at most the 500 latest in mem
 - `src/web/admin.rs`: overview, bank CRUD and toggle (answers `400` with a reason for
   invalid settings), interactive login, transactions, simulation.
 - `src/web/mcp.rs` and `src/web/mcp_tools.json`: stateless MCP Streamable HTTP at
-  `POST /mcp`.
+  `POST /mcp`. `WRITE_TOOLS` need `settings.mcp_write` in
+  `config.yml` (`PUT /api/admin/settings/mcp-write`, no MCP tool may change it); results with transfer descriptions go
+  through `untrusted()`.
 - `public/prefs.js`: language, theme and refresh interval, kept in `localStorage` and applied
   before the page is drawn. The server puts `public/vi.json` in front of it.
 - `public/guide/*.svg`: the pictures of the step by step guides in the **Add bank** dialog (`bankGuides` in

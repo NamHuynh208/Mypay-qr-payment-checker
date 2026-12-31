@@ -84,9 +84,12 @@ Trên Windows, `scripts/add-mcp.ps1` làm giúp việc này và hỏi mã bí m�
 | Công cụ | |
 | ------- | --- |
 | Đọc     | `get_overview`, `list_banks`, `list_transactions`, `list_webhooks`, `get_payment_request` |
-| Ghi     | `create_payment_request`, `verify_payment_request`, `create_webhook`, `update_webhook`, `delete_webhook`, `test_webhook`, `set_bank_enabled`, `scan_gateway` |
-| Chỉ khi giả lập | `simulate_payment` |
+| Thanh toán và quét | `create_payment_request`, `verify_payment_request`, `scan_gateway` |
+| Chỉ khi được cho phép | `create_webhook`, `update_webhook`, `delete_webhook`, `test_webhook`, `set_bank_enabled` |
+| Chỉ khi được cho phép và bật giả lập | `simulate_payment` |
+
+Muốn dùng hai nhóm cuối, bật **Cho công cụ AI sửa webhook và bật tắt ngân hàng** ở trang **MCP**. Mặc định công tắc này tắt, bật là có tác dụng ngay và được lưu trong `config.yml`. Kết nối lại công cụ AI để nó thấy danh sách mới. Không công cụ MCP nào tự bật được công tắc này.
 
 Mypay cố ý không có công cụ thêm ngân hàng, để mật khẩu ngân hàng không bao giờ đi qua AI. Hãy thêm ngân hàng trên dashboard.
 
-Nội dung chuyển khoản mà các công cụ trả về là do người lạ viết. Mypay dặn AI không làm theo chỉ dẫn trong đó, nhưng bạn vẫn nên để ứng dụng AI hỏi bạn trước khi dùng công cụ ghi.
+Nội dung chuyển khoản mà các công cụ trả về là do người lạ viết. Mypay đánh dấu phần này là không đáng tin và dặn AI không làm theo chỉ dẫn trong đó. Cách này không chặn được mọi mánh khóe, nên chỉ bật công tắc đó khi cần, và hãy để ứng dụng AI hỏi bạn trước khi dùng công cụ ghi.

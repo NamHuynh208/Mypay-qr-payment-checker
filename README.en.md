@@ -38,7 +38,7 @@ Mypay is a self-hosted tool that confirms [VietQR](https://vietqr.net) transfers
 - **Dashboard** for banks, transactions and webhooks, protected by a password created during installation (Cloudflare Access is optional). In Vietnamese by default, with English and dark mode in **Settings**.
 - **Simulator** with a fake bank, so you can build and test everything before connecting a real one.
 - **Telegram, Discord and email** notifications for payments and bank errors, with a daily report, set up on the dashboard.
-- **MCP server**, so Claude and other AI tools can read transactions and create payment requests.
+- **MCP server**, so Claude and other AI tools can read transactions and create payment requests. By default they cannot change webhooks or turn banks on or off; [allow it on the MCP page](docs/dashboard.md#mcp-server) if you need it.
 - **Embeddable** in a Node.js app, without running a server.
 
 ## Screenshots

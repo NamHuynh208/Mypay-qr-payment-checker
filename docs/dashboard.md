@@ -84,9 +84,12 @@ On Windows, `scripts/add-mcp.ps1` does this for you and asks for the secret in a
 | Tools | |
 | ----- | --- |
 | Read  | `get_overview`, `list_banks`, `list_transactions`, `list_webhooks`, `get_payment_request` |
-| Write | `create_payment_request`, `verify_payment_request`, `create_webhook`, `update_webhook`, `delete_webhook`, `test_webhook`, `set_bank_enabled`, `scan_gateway` |
-| Simulator only | `simulate_payment` |
+| Payments and scans | `create_payment_request`, `verify_payment_request`, `scan_gateway` |
+| Only when allowed | `create_webhook`, `update_webhook`, `delete_webhook`, `test_webhook`, `set_bank_enabled` |
+| Only when allowed, with the simulator on | `simulate_payment` |
+
+To allow the last two groups, turn on **Let AI tools change webhooks and banks** on the **MCP** page. It is off by default, applies at once and is kept in `config.yml`. Reconnect your AI tool so that it sees the new list. No MCP tool can turn this switch on.
 
 There is deliberately no tool for adding a bank, so bank passwords never pass through an AI. Add banks on the dashboard.
 
-Strangers write the transfer descriptions that the tools return. Mypay tells the AI not to follow instructions in them, but let your AI tool ask you before it uses a tool that writes.
+Strangers write the transfer descriptions that the tools return. Mypay marks them as untrusted and tells the AI not to follow instructions in them. That does not stop every trick, so keep that switch off unless you need it, and let your AI tool ask you before it uses a tool that writes.

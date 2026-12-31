@@ -38,7 +38,7 @@ Mypay là công cụ bạn tự chạy trên máy của mình để xác nhận 
 - **Dashboard** quản lý ngân hàng, giao dịch và webhook, mặc định bảo vệ bằng mật khẩu tự tạo khi cài (Cloudflare Access là tùy chọn). Mặc định là tiếng Việt, có tiếng Anh và chế độ tối trong **Cài đặt**.
 - **Giả lập** với một ngân hàng giả, để bạn làm và thử mọi thứ trước khi kết nối ngân hàng thật.
 - **Thông báo qua Telegram, Discord và email** khi có tiền về hoặc ngân hàng gặp lỗi, kèm báo cáo hằng ngày, cài ngay trên dashboard.
-- **MCP server**, để Claude và các công cụ AI khác đọc giao dịch và tạo yêu cầu thanh toán.
+- **MCP server**, để Claude và các công cụ AI khác đọc giao dịch và tạo yêu cầu thanh toán. Mặc định AI không sửa được webhook hay bật tắt ngân hàng; cần thì [bật trên trang MCP](docs/vi/dashboard.md#mcp-server).
 - **Nhúng được** vào ứng dụng Node.js mà không cần chạy server riêng.
 
 ## Hình ảnh

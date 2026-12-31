@@ -145,33 +145,94 @@ impl AdminAuth {
     }
 
     /// Without a login, any website could point a name of its own at this computer and use Mypay
-    /// through the browser of its visitor. So only names that nobody else can own are answered.
+    /// through the browser of its visitor. That needs a name, so IP addresses are safe. Other names
+    /// of the home network are only answered when they are in `ADMIN_ALLOWED_HOSTS`, also in
+    /// Docker, where Mypay listens on `0.0.0.0`.
     fn check_host(&self, headers: &HeaderMap) -> Result<()> {
-        let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
-        // Browsers always send one.
-        let Some(host) = host else { return Ok(()) };
-        let name = match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => name,
-            _ => host,
+        let forbidden = || {
+            AppError::new(
+                StatusCode::FORBIDDEN,
+                "With ADMIN_AUTH_DISABLED=true the dashboard only opens at localhost, an IP address, SERVICE_DOMAIN or ADMIN_ALLOWED_HOSTS",
+            )
         };
-        let name = name.to_ascii_lowercase();
-        let private = [".localhost", ".local", ".lan", ".internal", ".home.arpa"];
-        if !name.contains('.')
-            || name.starts_with('[')
-            || name.parse::<Ipv4Addr>().is_ok()
-            || private.iter().any(|end| name.ends_with(end))
-            || self
-                .settings
-                .service_domain
-                .as_ref()
-                .is_some_and(|domain| domain.eq_ignore_ascii_case(&name))
+        let Some(raw) = headers.get(header::HOST) else {
+            return Ok(());
+        };
+        let Ok(host) = raw.to_str() else {
+            return Err(forbidden());
+        };
+        let (name, bracketed_ipv6) = if let Some(rest) = host.strip_prefix('[') {
+            let Some((inner, after)) = rest.split_once(']') else {
+                return Err(forbidden());
+            };
+            if !after.is_empty()
+                && !after
+                    .strip_prefix(':')
+                    .is_some_and(|port| !port.is_empty() && port.bytes().all(|d| d.is_ascii_digit()))
+            {
+                return Err(forbidden());
+            }
+            let Ok(ip) = inner.parse::<std::net::Ipv6Addr>() else {
+                return Err(forbidden());
+            };
+            (ip.to_string(), Some(ip))
+        } else {
+            let name = match host.rsplit_once(':') {
+                Some((name, port)) if !port.is_empty() && port.bytes().all(|d| d.is_ascii_digit()) => name,
+                Some(_) => return Err(forbidden()),
+                None => host,
+            };
+            if name.contains(':') {
+                return Err(forbidden());
+            }
+            (name.to_ascii_lowercase(), None)
+        };
+        if name.is_empty() {
+            return Err(forbidden());
+        }
+        if self
+            .settings
+            .service_domain
+            .as_ref()
+            .is_some_and(|domain| domain.eq_ignore_ascii_case(&name))
         {
             return Ok(());
         }
-        Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            "With ADMIN_AUTH_DISABLED=true the dashboard only opens at localhost, an IP address or SERVICE_DOMAIN",
-        ))
+        let matches_suffix = |suffix: &str| {
+            name.len() > suffix.len()
+                && name.ends_with(suffix)
+                && !name.starts_with('.')
+                && !name.contains("..")
+        };
+        let is_safe = name == "localhost"
+            || matches_suffix(".localhost")
+            || name.parse::<Ipv4Addr>().is_ok()
+            || bracketed_ipv6.is_some();
+        if is_safe {
+            return Ok(());
+        }
+        let allowed = self.settings.admin_allowed_hosts.iter().any(|entry| {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                return false;
+            }
+            let entry_ip = entry
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .unwrap_or(entry);
+            if let Ok(want) = entry_ip.parse::<std::net::Ipv6Addr>() {
+                return bracketed_ipv6 == Some(want);
+            }
+            if entry.starts_with('.') && entry.len() > 1 {
+                return matches_suffix(&entry.to_ascii_lowercase());
+            }
+            entry.eq_ignore_ascii_case(&name)
+        });
+        if allowed {
+            Ok(())
+        } else {
+            Err(forbidden())
+        }
     }
 
     /// When the session in the cookies ends or ended; None without one that this server signed.
@@ -375,27 +436,90 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_login_only_private_names_are_answered() {
-        let auth = auth(|settings| {
-            settings.admin_auth_disabled = true;
-            settings.service_domain = Some("Pay.Example.com".into());
-        });
-        for (host, opens) in [
+        let strict_cases = [
             ("localhost:3001", true),
+            ("app.localhost:3001", true),
             ("127.0.0.1:3001", true),
-            ("192.168.1.5", true),
             ("[::1]:3001", true),
-            ("my-pc:3001", true),
-            ("my-pc.local:3001", true),
             ("Pay.example.com", true),
+            ("192.168.1.5", true),
+            ("my-pc:3001", false),
+            ("my-pc.local:3001", false),
+            ("nas.lan:3001", false),
+            ("box.internal:3001", false),
+            ("[fd00::1]:3001", true),
+            (".localhost:3001", false),
+            ("..localhost:3001", false),
+            ("[evil.example]", false),
             ("evil.example:3001", false),
             ("evil.example", false),
             ("127.0.0.1.evil.example", false),
             ("localhost.evil.example:3001", false),
-        ] {
-            let answer = auth.authenticate(&headers("host", host)).await;
-            assert_eq!(answer.is_ok(), opens, "{host}");
+            ("", false),
+        ];
+
+        let loopback = auth(|settings| {
+            settings.admin_auth_disabled = true;
+            settings.host = Ipv4Addr::LOCALHOST;
+            settings.service_domain = Some("Pay.Example.com".into());
+        });
+        for (host, opens) in strict_cases {
+            let answer = loopback.authenticate(&headers("host", host)).await;
+            assert_eq!(answer.is_ok(), opens, "loopback {host}");
         }
-        assert!(auth.authenticate(&HeaderMap::new()).await.is_ok());
+        let non_ascii = HeaderMap::from_iter([(
+            header::HOST,
+            axum::http::HeaderValue::from_bytes(b"\xff").unwrap(),
+        )]);
+        assert!(loopback.authenticate(&non_ascii).await.is_err());
+        assert!(loopback.authenticate(&HeaderMap::new()).await.is_ok());
+
+        // Docker binds to 0.0.0.0 inside the container: defaults stay strict.
+        let docker_default = auth(|settings| {
+            settings.admin_auth_disabled = true;
+            settings.host = Ipv4Addr::UNSPECIFIED;
+            settings.service_domain = Some("Pay.Example.com".into());
+        });
+        for (host, opens) in strict_cases {
+            let answer = docker_default.authenticate(&headers("host", host)).await;
+            assert_eq!(answer.is_ok(), opens, "0.0.0.0 default {host}");
+        }
+
+        // Opting in via ADMIN_ALLOWED_HOSTS enables LAN / mDNS / explicit hosts.
+        let lan = auth(|settings| {
+            settings.admin_auth_disabled = true;
+            settings.host = Ipv4Addr::UNSPECIFIED;
+            settings.service_domain = Some("Pay.Example.com".into());
+            settings.admin_allowed_hosts = [".local", ".lan", "my-pc", "192.168.1.5", "fd00::1"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        });
+        for (host, opens) in [
+            ("localhost:3001", true),
+            ("127.0.0.1:3001", true),
+            ("[::1]:3001", true),
+            ("Pay.example.com", true),
+            ("my-pc.local:3001", true),
+            ("MY-PC.LOCAL:3001", true),
+            ("nas.lan:3001", true),
+            ("my-pc:3001", true),
+            ("192.168.1.5:3001", true),
+            ("[fd00::1]:3001", true),
+            ("[FD00::0001]:3001", true),
+            (".local:3001", false),
+            ("..local:3001", false),
+            ("local:3001", false),
+            ("my-pc.local.evil.example:3001", false),
+            ("other-pc:3001", false),
+            ("192.168.1.6:3001", true),
+            ("[fd00::2]:3001", true),
+            ("[evil.example]", false),
+            ("evil.example:3001", false),
+        ] {
+            let answer = lan.authenticate(&headers("host", host)).await;
+            assert_eq!(answer.is_ok(), opens, "lan {host}");
+        }
     }
 
     #[test]
