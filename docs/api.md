@@ -20,7 +20,7 @@ Every call in steps 2 to 5 needs `Authorization: Bearer <GATEWAY_API_TOKEN>`. Ca
 
 Mypay passes every new transaction it finds to the webhook and bot filters, so a notification can belong to a different order.
 
-A request expires after 15 minutes (its status becomes `expired`). Requests live in memory and are lost when Mypay restarts. Mypay keeps 20,000 at most and answers 429 above that, so do not let a robot create orders on your website. Valid amounts are `2,000` to `9,999,999,999,999` VND.
+A request expires after 15 minutes (its status becomes `expired`, which is final). If a bank check is still running then, the request first waits for its result, for up to `PAYMENT_CHECK_TIMEOUT_SEC` (30 seconds by default). A transfer that arrives later still reaches your webhook. Requests live in memory and are lost when Mypay restarts. Mypay keeps 20,000 at most and answers 429 above that, so do not let a robot create orders on your website. Valid amounts are `2,000` to `9,999,999,999,999` VND.
 
 ### Continuous polling
 

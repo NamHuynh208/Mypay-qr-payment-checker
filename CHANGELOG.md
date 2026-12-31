@@ -4,6 +4,11 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+### Fixed
+
+- An expired payment request can no longer become paid. When a bank check is still running after 15 minutes, the request waits for its result, for up to `PAYMENT_CHECK_TIMEOUT_SEC` (30 seconds by default), before it expires.
+- A very long error message can no longer freeze the dashboard or stay hidden in Vietnamese.
+
 ## [0.4.0] - 2026-12-31
 
 If an AI tool of yours changes webhooks or banks through MCP, turn on **Let AI tools change webhooks and banks** on the **MCP** page after the update. If you use `ADMIN_AUTH_DISABLED=true` and open the dashboard by a name of your home network such as `my-pc.local`, add that name to `ADMIN_ALLOWED_HOSTS`.
