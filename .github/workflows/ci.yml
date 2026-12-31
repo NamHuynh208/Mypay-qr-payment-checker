@@ -39,6 +39,8 @@ jobs:
         run: cargo fmt --check
       - name: Dashboard and npm scripts
         run: git ls-files -z '*.js' '*.mjs' | xargs -0 -n1 node --check
+      - name: Dashboard translations
+        run: node --test tests/prefs.test.mjs
       - name: Shell scripts
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: PowerShell scripts

@@ -62,13 +62,17 @@
       ),
       VI[text],
     ]);
-  /** Translates a message of the server, where the values are already filled in. */
-  function translateMessage(message) {
+  /**
+   * Translates a message of the server, where the values are already filled in. The limits are
+   * those of `Language::message()`: a bank's own error text may be long and repeat itself.
+   */
+  function translateMessage(message, depth = 0) {
     if (!vietnamese || !message) return message;
     if (has(message)) return VI[message];
+    if (depth >= 4 || message.length > 1024) return message;
     for (const [pattern, translation] of patterns) {
       const match = pattern.exec(message);
-      if (match) return fill(translation, match.slice(1).map(translateMessage));
+      if (match) return fill(translation, match.slice(1).map((value) => translateMessage(value, depth + 1)));
     }
     return message;
   }
