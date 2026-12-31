@@ -1099,3 +1099,129 @@ async fn mcp() {
     assert!(failed && text.contains("not found"));
     server.app.gates.close();
 }
+
+#[tokio::test]
+async fn public_check_and_checkout_share_sqlite_claims() {
+    let server = start(&[
+        ("PAYMENT_CHECK_TIMEOUT_SEC", "1"),
+        ("PAYMENT_CHECK_INTERVAL_SEC", "1"),
+        ("PAYMENT_CHECK_MAX_ATTEMPTS", "1"),
+    ]);
+    let hook = json!({
+        "name": "shop_claims",
+        "url": "http://127.0.0.1:1/hook",
+        "token": "shop-token-claims-123456"
+    });
+    assert_eq!(server.call("POST", "/api/admin/webhooks", hook).await.status, 201);
+
+    let check = |content: &str, amount: i64| {
+        let body = json!({ "content": content, "amount": amount }).to_string();
+        let server = &server;
+        async move {
+            let headers = [
+                ("authorization", "Bearer shop-token-claims-123456"),
+                ("content-type", "application/json"),
+            ];
+            server.send("POST", "/api/public/check", &headers, body).await
+        }
+    };
+
+    // Case A: verify claims transfer -> /api/public/check rejects replay for another code.
+    let order1 = server
+        .call(
+            "POST",
+            "/api/payment-requests",
+            json!({ "amount": 50000, "gatewayName": "test_bank" }),
+        )
+        .await
+        .json();
+    let order1_id = order1["id"].as_str().unwrap();
+    let order1_desc = order1["description"].as_str().unwrap();
+    assert_eq!(
+        server
+            .call(
+                "POST",
+                "/api/admin/simulate",
+                json!({ "amount": 50000, "content": format!("{order1_desc} SHOPREPLAY1") }),
+            )
+            .await
+            .status,
+        201
+    );
+    // Simulate Case B transfer before Case A populates the 10-second /api/public/check scan cache.
+    assert_eq!(
+        server
+            .call(
+                "POST",
+                "/api/admin/simulate",
+                json!({ "amount": 60000, "content": "SHOPFIRST1 SHOPSECOND1" }),
+            )
+            .await
+            .status,
+        201
+    );
+    let verified1 = server
+        .call(
+            "POST",
+            &format!("/api/payment-requests/{order1_id}/verify"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(verified1.json()["status"], "success");
+    let replay_a = check("SHOPREPLAY1", 50000).await;
+    assert_eq!(replay_a.status, 200);
+    assert_eq!(replay_a.json(), json!({ "paid": false, "payment": null }));
+    let same_a = check(order1_desc, 50000).await;
+    assert_eq!(same_a.status, 200);
+    assert_eq!(same_a.json()["paid"], true);
+
+    // Case B: /api/public/check claims transfer -> replay via /api/public/check is rejected.
+    let first_b = check("SHOPFIRST1", 60000).await;
+    assert_eq!((first_b.status, &first_b.json()["paid"]), (200, &json!(true)));
+    let second_b = check("SHOPSECOND1", 60000).await;
+    assert_eq!(second_b.status, 200);
+    assert_eq!(second_b.json(), json!({ "paid": false, "payment": null }));
+
+    // Case C: claim already present in shared app.db -> verify fails closed.
+    let order2 = server
+        .call(
+            "POST",
+            "/api/payment-requests",
+            json!({ "amount": 70000, "gatewayName": "test_bank" }),
+        )
+        .await
+        .json();
+    let order2_id = order2["id"].as_str().unwrap();
+    let order2_desc = order2["description"].as_str().unwrap();
+    let sim2 = server
+        .call(
+            "POST",
+            "/api/admin/simulate",
+            json!({ "amount": 70000, "content": format!("{order2_desc} SHOPPRECLAIM") }),
+        )
+        .await
+        .json();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    assert!(server
+        .app
+        .db
+        .claim_transfer(
+            sim2["transaction_id"].as_str().unwrap(),
+            sim2["content"].as_str().unwrap(),
+            "SHOPPRECLAIM",
+            now_ms,
+            now_ms - 1000,
+        )
+        .unwrap());
+    let verified2 = server
+        .call(
+            "POST",
+            &format!("/api/payment-requests/{order2_id}/verify"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(verified2.json()["status"], "failed");
+    assert!(verified2.json().get("payment").is_none());
+
+    server.app.gates.close();
+}

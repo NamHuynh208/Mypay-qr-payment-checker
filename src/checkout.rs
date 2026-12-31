@@ -1,3 +1,4 @@
+use crate::db::Db;
 use crate::error::{AppError, Result};
 use crate::gates::manager::{Events, GateManager};
 use crate::settings::Settings;
@@ -53,61 +54,69 @@ const MAX_REQUESTS: usize = 20_000;
 const NOT_STORED: &str = "Could not store the transaction, please try again";
 const UNREADABLE: &str = "Could not read the bank history, try again later";
 
-/// Which code each transfer has paid for, so that one transfer never pays for two orders.
-/// Transfers are told apart by id and description, because banks use some ids again.
-// shortcut: in memory like the requests, so a restart forgets it; store it in mypay.db if shops
-// that only use `find_transfer` need more.
-#[derive(Default)]
-struct Claims(HashMap<[String; 2], (String, DateTime<Utc>)>);
-
-impl Claims {
-    /// False when another code already has the transfer.
-    fn claim(&mut self, payment: &Payment, code: &str) -> bool {
-        // Longer than a transfer can be found by its code.
-        self.0.retain(|_, (_, at)| *at >= now() - TimeDelta::days(3));
-        let transfer = [payment.transaction_id.clone(), payment.content.clone()];
-        let (owner, _) = self.0.entry(transfer).or_insert_with(|| (code.to_owned(), now()));
-        owner == code
-    }
-}
+/// How long a claimed transfer is remembered in SQLite (longer than `find_transfer`'s window).
+const CLAIM_RETENTION: TimeDelta = TimeDelta::days(3);
 
 #[derive(Default)]
 struct State {
     requests: HashMap<String, CheckoutRequest>,
-    claims: Claims,
     watched: HashSet<String>,
     watch_until: HashMap<String, Instant>,
     last_scans: HashMap<String, (Instant, Arc<Vec<Payment>>)>,
 }
 
 impl State {
-    /// Claims a transfer for a shop's own code, unless it names a payment request of Mypay.
-    fn claim_for_shop(&mut self, payment: &Payment, code: &str) -> bool {
+    /// Checks whether a shop's own code is allowed to claim a transfer (it must not take one
+    /// that names an active payment request of Mypay).
+    fn allows_shop_claim(&self, payment: &Payment, code: &str) -> bool {
         let requests = self.requests.values().filter(|request| request.matches(payment));
         let named: Vec<&str> = requests.map(|request| request.description.as_str()).collect();
-        (named.is_empty() || named.iter().any(|description| code.contains(description)))
-            && self.claims.claim(payment, code)
+        named.is_empty() || named.iter().any(|description| code.contains(description))
     }
 }
 
-/// VietQR payment requests, kept in memory for 24 hours.
+/// VietQR payment requests, kept in memory for 24 hours. Transfer claims are stored in SQLite
+/// so that one transfer can never pay for two orders across a restart.
 pub struct Checkout {
     settings: Arc<Settings>,
     gates: Arc<GateManager>,
     events: Arc<dyn Events>,
+    db: Arc<Db>,
     state: Mutex<State>,
     verifications: Mutex<HashMap<String, Verification>>,
 }
 
 impl Checkout {
-    pub fn new(settings: Arc<Settings>, gates: Arc<GateManager>, events: Arc<dyn Events>) -> Arc<Self> {
+    pub fn new(
+        settings: Arc<Settings>,
+        gates: Arc<GateManager>,
+        events: Arc<dyn Events>,
+        db: Arc<Db>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             settings,
             gates,
             events,
+            db,
             state: Mutex::default(),
             verifications: Mutex::default(),
         })
+    }
+
+    /// Records or checks the SQLite claim for `payment` under `code`.
+    /// Returns `Ok(false)` when another code already owns the transfer, and `Err` on DB failures
+    /// so callers always fail closed.
+    fn claim_transfer(&self, payment: &Payment, code: &str) -> anyhow::Result<bool> {
+        let current = now();
+        let now_ms = current.timestamp_millis();
+        let retain_since_ms = (current - CLAIM_RETENTION).timestamp_millis();
+        self.db.claim_transfer(
+            &payment.transaction_id,
+            &payment.content,
+            code,
+            now_ms,
+            retain_since_ms,
+        )
     }
 
     pub fn targets(&self) -> Vec<PaymentTarget> {
@@ -250,10 +259,16 @@ impl Checkout {
                     return self.fail(id, NOT_STORED.into());
                 }
                 let payment = self.events.stored(payment);
-                let mut state = self.state.lock().unwrap();
-                if state.claims.claim(&payment, &request.description) {
-                    matched = Some(payment);
-                    break;
+                match self.claim_transfer(&payment, &request.description) {
+                    Ok(true) => {
+                        matched = Some(payment);
+                        break;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::error!("Could not record transfer claim: {error}");
+                        return self.fail(id, NOT_STORED.into());
+                    }
                 }
             }
             tracing::info!(
@@ -365,11 +380,24 @@ impl Checkout {
                             let Some(request) = state.requests.get_mut(&id) else {
                                 continue;
                             };
-                            let mut paying = payments
+                            let paying = payments
                                 .iter()
                                 .filter(|p| request.matches(p))
                                 .map(|p| checkout.events.stored(p));
-                            let payment = paying.find(|p| state.claims.claim(p, &request.description));
+                            let mut payment = None;
+                            for candidate in paying {
+                                match checkout.claim_transfer(&candidate, &request.description) {
+                                    Ok(true) => {
+                                        payment = Some(candidate);
+                                        break;
+                                    }
+                                    Ok(false) => {}
+                                    Err(error) => {
+                                        tracing::error!("Could not record transfer claim: {error}");
+                                        break;
+                                    }
+                                }
+                            }
                             if let Some(payment) = payment {
                                 request.confirm(&payment, now());
                                 tracing::info!(
@@ -451,7 +479,7 @@ impl Checkout {
             let name = &target.gateway_name;
             match self.recent(name).await {
                 Ok(payments) => {
-                    let mut found = payments
+                    let found = payments
                         .iter()
                         .filter(|p| {
                             p.amount == amount
@@ -460,9 +488,18 @@ impl Checkout {
                                 && conditions.is_none_or(|c| c.matches(p))
                         })
                         .map(|p| self.events.stored(p));
-                    let paid = found.find(|p| self.state.lock().unwrap().claim_for_shop(p, &code));
-                    if paid.is_some() {
-                        return Ok(paid);
+                    for payment in found {
+                        if !self.state.lock().unwrap().allows_shop_claim(&payment, &code) {
+                            continue;
+                        }
+                        match self.claim_transfer(&payment, &code) {
+                            Ok(true) => return Ok(Some(payment)),
+                            Ok(false) => {}
+                            Err(error) => {
+                                tracing::error!("Could not record transfer claim: {error}");
+                                return Err(AppError::internal(NOT_STORED));
+                            }
+                        }
                     }
                 }
                 Err(error) => {
@@ -623,7 +660,7 @@ mod tests {
         }
     }
 
-    fn setup(fast: u64) -> (Arc<Checkout>, Arc<Fake>) {
+    fn setup_with_db(fast: u64, db: Arc<Db>) -> (Arc<Checkout>, Arc<Fake>) {
         let mut settings = Settings::for_embedding("config.yml".into());
         settings.payment_fast_scan_interval = Duration::from_secs(fast);
         let settings = Arc::new(settings);
@@ -632,7 +669,11 @@ mod tests {
         let mut config = GateConfig::for_test(GateType::Mbbank);
         config.account_name = Some("NGUYEN VAN A".into());
         gates.add_for_test(config, Box::new(fake.clone()));
-        (Checkout::new(settings, gates, fake.clone()), fake)
+        (Checkout::new(settings, gates, fake.clone(), db), fake)
+    }
+
+    fn setup(fast: u64) -> (Arc<Checkout>, Arc<Fake>) {
+        setup_with_db(fast, Arc::new(Db::in_memory().unwrap()))
     }
 
     fn transfer(content: &str) -> Payment {
@@ -837,7 +878,12 @@ mod tests {
         let (c, bank) = setup(0);
         let mut settings = Settings::for_embedding("config.yml".into());
         settings.payment_check_interval = Duration::ZERO;
-        let c = Checkout::new(Arc::new(settings), c.gates.clone(), bank.clone());
+        let c = Checkout::new(
+            Arc::new(settings),
+            c.gates.clone(),
+            bank.clone(),
+            Arc::new(Db::in_memory().unwrap()),
+        );
         let r = c.create(Some(50000), "gate_1").unwrap();
         *bank.delay.lock().unwrap() = Duration::from_secs(3600);
         let start = Instant::now();
@@ -858,8 +904,8 @@ mod tests {
         }
         let (c, bank) = setup(0);
         let db = Arc::new(crate::db::Db::in_memory().unwrap());
-        let store = Arc::new(Stored(crate::payments::Payments::open(db).unwrap()));
-        let c = Checkout::new(c.settings.clone(), c.gates.clone(), store.clone());
+        let store = Arc::new(Stored(crate::payments::Payments::open(db.clone()).unwrap()));
+        let c = Checkout::new(c.settings.clone(), c.gates.clone(), store.clone(), db);
         // The bank uses the number of an older transfer again.
         assert!(store.transfers_seen(&[Payment {
             date: Utc::now() - TimeDelta::days(7),
@@ -1068,5 +1114,203 @@ mod tests {
             }]);
             assert_eq!(c.verify(&r.id).await.unwrap().status, status);
         }
+    }
+
+    fn bank_gates(fake: Arc<Fake>) -> Arc<GateManager> {
+        let settings = Arc::new(Settings::for_embedding("config.yml".into()));
+        let gates = GateManager::new(settings, fake.clone(), Proxies::default(), fake.clone());
+        let mut config = GateConfig::for_test(GateType::Mbbank);
+        config.account_name = Some("NGUYEN VAN A".into());
+        gates.add_for_test(config, Box::new(fake));
+        gates
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn claims_persist_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("mypay.db");
+        let db1 = Arc::new(Db::open(&db_path).unwrap());
+        let (c1, bank) = setup_with_db(0, db1);
+        bank.set(vec![transfer("ORDER1 ORDER2")]);
+        assert!(c1
+            .find_transfer("ORDER1", Some(50000), None)
+            .await
+            .unwrap()
+            .is_some());
+        drop(c1);
+
+        // Simulate restart: reopen the same SQLite database with a fresh Checkout instance.
+        let db2 = Arc::new(Db::open(&db_path).unwrap());
+        let c2 = Checkout::new(
+            Arc::new(Settings::for_embedding(dir.path().join("config.yml"))),
+            bank_gates(bank.clone()),
+            bank.clone(),
+            db2,
+        );
+        assert!(c2
+            .find_transfer("ORDER2", Some(50000), None)
+            .await
+            .unwrap()
+            .is_none());
+        // Asking again for the original order still returns the transfer.
+        assert!(c2
+            .find_transfer("ORDER1", Some(50000), None)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cross_flow_claims_block_replay_between_checkout_and_find_transfer() {
+        // (1) verify claims a transfer -> find_transfer on same and fresh Checkout rejects replay.
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (c1, bank) = setup_with_db(0, db.clone());
+        let a = c1.create(Some(50000), "gate_1").unwrap();
+        bank.set(vec![transfer(&format!("{} ORDER2", a.description))]);
+        assert_eq!(c1.verify(&a.id).await.unwrap().status, Success);
+        assert!(c1
+            .find_transfer("ORDER2", Some(50000), None)
+            .await
+            .unwrap()
+            .is_none());
+        let c2 = Checkout::new(
+            c1.settings.clone(),
+            bank_gates(bank.clone()),
+            bank.clone(),
+            db.clone(),
+        );
+        assert!(c2
+            .find_transfer("ORDER2", Some(50000), None)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(c2
+            .find_transfer(&a.description, Some(50000), None)
+            .await
+            .unwrap()
+            .is_some());
+
+        // (2) watch fast-scan claims a transfer -> find_transfer on fresh Checkout rejects replay.
+        let db_watch = Arc::new(Db::in_memory().unwrap());
+        let (c_watch, bank_watch) = setup_with_db(5, db_watch.clone());
+        let w = c_watch.create(Some(50000), "gate_1").unwrap();
+        bank_watch.set(vec![transfer(&format!("{} ORDER3", w.description))]);
+        sleep(Duration::from_secs(12)).await;
+        assert_eq!(c_watch.get(&w.id).unwrap().status, Success);
+        let c_shop_watch = Checkout::new(
+            Arc::new(Settings::for_embedding("config.yml".into())),
+            bank_gates(bank_watch.clone()),
+            bank_watch.clone(),
+            db_watch,
+        );
+        assert!(c_shop_watch
+            .find_transfer("ORDER3", Some(50000), None)
+            .await
+            .unwrap()
+            .is_none());
+        c_watch.gates.close();
+
+        // (3) Reverse direction: find_transfer claims -> watch and verify must both reject.
+        let db_rev = Arc::new(Db::in_memory().unwrap());
+        let (c_fast, bank_rev) = setup_with_db(5, db_rev.clone());
+        let paused = crate::settings::ScanSettings {
+            order_interval_in_sec: 0.0,
+            ..c_fast.gates.scan_settings()
+        };
+        let running = crate::settings::ScanSettings {
+            order_interval_in_sec: 5.0,
+            ..c_fast.gates.scan_settings()
+        };
+        c_fast.gates.set_scan_settings(paused);
+        let b = c_fast.create(Some(50000), "gate_1").unwrap();
+        bank_rev.set(vec![transfer(&format!("ORDER4 {}", b.description))]);
+        let c_shop = Checkout::new(
+            Arc::new(Settings::for_embedding("config.yml".into())),
+            bank_gates(bank_rev.clone()),
+            bank_rev.clone(),
+            db_rev,
+        );
+        assert!(c_shop
+            .find_transfer("ORDER4", Some(50000), None)
+            .await
+            .unwrap()
+            .is_some());
+        c_fast.gates.set_scan_settings(running);
+        sleep(Duration::from_secs(12)).await;
+        assert_eq!(c_fast.get(&b.id).unwrap().status, Pending);
+        assert_eq!(c_fast.verify(&b.id).await.unwrap().status, Failed);
+        c_fast.gates.close();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn claim_failures_are_fail_closed() {
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (c, bank) = setup_with_db(0, db.clone());
+        let r = c.create(Some(50000), "gate_1").unwrap();
+        let paid = transfer(&format!("{} ORDER1", r.description));
+        bank.set(vec![paid.clone()]);
+        let c_shop = Checkout::new(
+            Arc::new(Settings::for_embedding("config.yml".into())),
+            bank_gates(bank.clone()),
+            bank.clone(),
+            db.clone(),
+        );
+
+        db.connection
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON;")
+            .unwrap();
+
+        let err = c_shop
+            .find_transfer("ORDER1", Some(50000), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let verified = c.verify(&r.id).await.unwrap();
+        assert_eq!(verified.status, Failed);
+        assert!(verified.payment.is_none());
+
+        // Fast scan also fails closed when SQLite rejects writes.
+        let (c_fast, bank_fast) = setup_with_db(5, db.clone());
+        let r2 = c_fast.create(Some(50000), "gate_1").unwrap();
+        let paid2 = transfer(&format!("{} ORDER2", r2.description));
+        bank_fast.set(vec![paid2.clone()]);
+        let c_shop_fast = Checkout::new(
+            Arc::new(Settings::for_embedding("config.yml".into())),
+            bank_gates(bank_fast.clone()),
+            bank_fast.clone(),
+            db.clone(),
+        );
+        sleep(Duration::from_secs(12)).await;
+        assert_eq!(c_fast.get(&r2.id).unwrap().status, Pending);
+        assert!(c_fast.get(&r2.id).unwrap().payment.is_none());
+
+        // Re-enable writes, pre-claim in SQLite, and confirm both flows reject.
+        db.connection
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = OFF;")
+            .unwrap();
+        let now_ms = now().timestamp_millis();
+        assert!(db
+            .claim_transfer(
+                &paid2.transaction_id,
+                &paid2.content,
+                "PRECLAIMED",
+                now_ms,
+                now_ms - 1000
+            )
+            .unwrap());
+        assert!(c_shop_fast
+            .find_transfer("ORDER2", Some(50000), None)
+            .await
+            .unwrap()
+            .is_none());
+        let verified2 = c_fast.verify(&r2.id).await.unwrap();
+        assert_eq!(verified2.status, Failed);
+        assert!(verified2.payment.is_none());
+        c_fast.gates.close();
     }
 }

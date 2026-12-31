@@ -72,7 +72,7 @@ impl App {
                 .map_err(|reason| anyhow::anyhow!("config.yml is invalid: {reason} on settings.scan"))?;
             gates.set_scan_settings(scan);
         }
-        let checkout = Checkout::new(settings.clone(), gates.clone(), hub);
+        let checkout = Checkout::new(settings.clone(), gates.clone(), hub, db.clone());
 
         jobs.start(webhooks.clone(), bots.clone());
         bots.start(&gates, payments.clone());

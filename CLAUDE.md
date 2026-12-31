@@ -175,8 +175,9 @@ running for 5 more minutes and reuses scan results for up to 10 seconds. Verific
 follows `PAYMENT_CHECK_TIMEOUT_SEC`, `PAYMENT_CHECK_INTERVAL_SEC` and
 `PAYMENT_CHECK_MAX_ATTEMPTS`. A match needs the receiving account, the amount, the
 description (normalized to uppercase ASCII letters and digits) and the time
-(`>= created_at - 120s`, or the same day when the bank gives no time). `Claims` remembers in
-memory which code each transfer has paid for, so it never pays for two. A shop's own code never
+(`>= created_at - 120s`, or the same day when the bank gives no time). `Db::claim_transfer()`
+stores which code each transfer has paid for before anything is confirmed, so it never pays for two,
+also after a restart. A shop's own code never
 takes a transfer that names a payment request, and `names()` keeps `DH1234` out of `DH12345`.
 
 ### Embedded library (`npm/` and `src/embed.rs`)
@@ -201,7 +202,7 @@ GateManager / Checkout
 `Payments` (`src/payments.rs`) removes duplicates by `transaction_id` in SQLite (the same id
 with another amount, or 3 days apart, is another transfer and gets `#<day>-<amount>` added; with
 another account and description too, `#<day>-<amount>-<account>`),
-`Events::stored()` gives the record as it was stored, which checkout needs for `Claims`,
+`Events::stored()` gives the record as it was stored, which checkout needs for `claim_transfer()`,
 deletes transactions older than 180 days and keeps at most the 500 latest in memory.
 
 ### Web, admin and MCP

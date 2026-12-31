@@ -124,6 +124,10 @@ struct Engine {
 
 impl Engine {
     fn start(options: Options, captcha: Arc<CaptchaFromApp>) -> anyhow::Result<Self> {
+        Self::start_with_db(options, captcha, Arc::new(Db::in_memory()?))
+    }
+
+    fn start_with_db(options: Options, captcha: Arc<CaptchaFromApp>, db: Arc<Db>) -> anyhow::Result<Self> {
         let mut settings = Settings::for_embedding("config.yml".into());
         settings.gateway_auto_cron = options.auto_scan;
         settings.gateway_prelogin = false;
@@ -151,7 +155,7 @@ impl Engine {
             .collect::<Result<Vec<_>>>()?;
         check_unique_names(&configs)?;
 
-        let payments = Payments::open(Arc::new(Db::in_memory()?))?;
+        let payments = Payments::open(db.clone())?;
         if let Some(saved) = options.saved {
             // Before the gateways start, so a first scan cannot report known transfers again.
             let mut saved: Vec<Payment> = serde_json::from_str(&saved)?;
@@ -173,7 +177,7 @@ impl Engine {
             Proxies::new(options.proxies),
             events.clone(),
         );
-        let checkout = Checkout::new(settings, gates.clone(), events);
+        let checkout = Checkout::new(settings, gates.clone(), events, db);
         gates.start(configs);
         Ok(Self { gates, checkout })
     }
@@ -261,4 +265,85 @@ pub async fn run() -> anyhow::Result<()> {
     }
     engine.gates.close();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn embed_checkout_shares_claims_with_shared_db() {
+        let db = Arc::new(Db::in_memory().unwrap());
+        let engine = Engine::start_with_db(
+            Options {
+                simulator: true,
+                ..Default::default()
+            },
+            Arc::new(CaptchaFromApp::default()),
+            db.clone(),
+        )
+        .unwrap();
+
+        // Embed verifies r1 -> claim must appear in the shared Arc<Db>.
+        let r1 = engine
+            .call(
+                "createPaymentRequest",
+                &json!({ "amount": 50000, "gatewayName": "test_bank" }),
+            )
+            .await
+            .unwrap();
+        let r1_id = r1["id"].as_str().unwrap().to_owned();
+        let r1_desc = r1["description"].as_str().unwrap().to_owned();
+        engine
+            .call(
+                "simulatePayment",
+                &json!({ "amount": 50000, "content": format!("{r1_desc} ORDER2") }),
+            )
+            .await
+            .unwrap();
+        let verified1 = engine
+            .call("verifyPaymentRequest", &json!({ "id": r1_id }))
+            .await
+            .unwrap();
+        assert_eq!(verified1["status"], "success");
+        let tx_id = verified1["payment"]["transaction_id"].as_str().unwrap();
+        let content = verified1["payment"]["content"].as_str().unwrap();
+        let now_ms = crate::types::now().timestamp_millis();
+        assert!(!db
+            .claim_transfer(tx_id, content, "ORDER2", now_ms, now_ms - 1000)
+            .unwrap());
+        assert!(db
+            .claim_transfer(tx_id, content, &r1_desc, now_ms, now_ms - 1000)
+            .unwrap());
+
+        // Reverse: claim already in shared Arc<Db> -> embed verify must reject.
+        let r2 = engine
+            .call(
+                "createPaymentRequest",
+                &json!({ "amount": 60000, "gatewayName": "test_bank" }),
+            )
+            .await
+            .unwrap();
+        let r2_id = r2["id"].as_str().unwrap().to_owned();
+        let r2_desc = r2["description"].as_str().unwrap().to_owned();
+        let sim2 = engine
+            .call(
+                "simulatePayment",
+                &json!({ "amount": 60000, "content": format!("{r2_desc} MAINORDER") }),
+            )
+            .await
+            .unwrap();
+        let tx2_id = sim2["transaction_id"].as_str().unwrap();
+        let content2 = sim2["content"].as_str().unwrap();
+        assert!(db
+            .claim_transfer(tx2_id, content2, "MAINORDER", now_ms, now_ms - 1000)
+            .unwrap());
+        let verified2 = engine
+            .call("verifyPaymentRequest", &json!({ "id": r2_id }))
+            .await
+            .unwrap();
+        assert_eq!(verified2["status"], "failed");
+
+        engine.gates.close();
+    }
 }

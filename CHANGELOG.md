@@ -4,6 +4,10 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## [Unreleased]
 
+### Security
+
+- One transfer can no longer pay for two orders when Mypay restarts in between: which order a transfer has paid for is now stored in `mypay.db`.
+
 ## [0.3.0] - 2026-12-28
 
 The first start encrypts the passwords in `config.yml`, which removes the comments in that file. To go back to 0.2.3 or earlier afterwards, run `mypay decrypt-config` first.
